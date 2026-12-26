@@ -283,8 +283,8 @@ func copyOutputs(target string, step planStep) string {
 			return fmt.Sprintf("could not store output %s: %v", rel, err)
 		}
 	}
-	sums := outputSums(replacement)
-	if sums == nil {
+	sums, err := fileEvidence(replacement, step.Outputs)
+	if err != nil {
 		return "could not read declared outputs"
 	}
 	// Cache copies follow the local umask; authoritative live modes must come from the producer.
@@ -294,6 +294,9 @@ func copyOutputs(target string, step planStep) string {
 		info, err := os.Lstat(filepath.Join(target, filepath.FromSlash(rel)))
 		if err != nil {
 			return err.Error()
+		}
+		if info.IsDir() != (value == artifactDirectory) {
+			return "declared output changed file type while copied: " + rel
 		}
 		if info.Mode().IsRegular() {
 			digest, _, _ := strings.Cut(value, ":")

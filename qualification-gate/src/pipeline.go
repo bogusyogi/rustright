@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -185,7 +186,7 @@ func lastBuiltFile(rkey, wsID string) string {
 
 // fileEvidence is every file below root as a sealed output: its digest and mode, or the link it is. A file the gate
 // cannot read is an error, not a gap.
-func fileEvidence(root string, outputs ...string) (M, error) {
+func fileEvidence(root string, artifactRoots []string, outputs ...string) (M, error) {
 	type file struct {
 		rel, path, value string
 		mode             os.FileMode
@@ -196,11 +197,18 @@ func fileEvidence(root string, outputs ...string) (M, error) {
 			return err
 		}
 		rel, err := filepath.Rel(root, path)
-		if err != nil || info.IsDir() {
+		rel = filepath.ToSlash(rel)
+		if err != nil || info.IsDir() && !slices.ContainsFunc(artifactRoots, func(output string) bool {
+			output = filepath.ToSlash(filepath.Clean(filepath.FromSlash(output)))
+			return output == "." || rel == output || strings.HasPrefix(rel, output+"/")
+		}) {
 			return err
 		}
 		one := &file{rel: rel, path: path, mode: info.Mode()}
-		if !one.mode.IsRegular() {
+		switch {
+		case one.mode.IsDir():
+			one.value = artifactDirectory
+		case !one.mode.IsRegular():
 			link, err := os.Readlink(path)
 			if err != nil {
 				return fmt.Errorf("%s is not a regular file", rel)
@@ -236,7 +244,7 @@ func fileEvidence(root string, outputs ...string) (M, error) {
 		if one.value == "" {
 			return nil, fmt.Errorf("%s could not be read", one.rel)
 		}
-		files[filepath.ToSlash(one.rel)] = one.value + either(one.mode.IsRegular(), ":"+one.mode.String(), "")
+		files[one.rel] = one.value + either(one.mode.IsRegular(), ":"+one.mode.String(), "")
 	}
 	return files, nil
 }
@@ -255,10 +263,8 @@ func fileDigest(path string) string {
 }
 
 func stepName(class string, n int) string { return fmt.Sprintf("%s:%d", class, n+1) }
-func outputSums(root string) M {
-	files, err := fileEvidence(root)
-	return either(err == nil, files, nil)
-}
+
+const artifactDirectory = "directory" // internal topology, not a digest or a mode
 
 func sumsFile(k string) string { return p("artifacts", k+".sums.json") }
 
@@ -302,7 +308,7 @@ func inputRefs(repo, sha string, cfg *Config, ws *Workspace) ([]inputRef, error)
 				ref.Key = step.Key
 				if step.Hit { // the producer plan verified the verdict and the stored files
 					sum := str(sealedOutputs(step.Key, "stored"), in.Output)
-					if sum == "" || strings.HasPrefix(sum, "link to ") { // a folder's sums are its files'; a link has none
+					if sum == "" || sum == artifactDirectory || strings.HasPrefix(sum, "link to ") { // a folder's sums are its files'; a link has none
 						return nil, fmt.Errorf("input %s of %s is a folder or a link: an input is one file", in.Output, in.Workspace)
 					}
 					ref.Sha256, _, _ = strings.Cut(sum, ":")
@@ -320,7 +326,8 @@ func stored(step planStep) M {
 	if len(step.Outputs) == 0 || len(sums) == 0 {
 		return nil
 	}
-	for rel, v := range sums { // sealedOutputs returns a freshly decoded map; do not recopy it.
+	maps.DeleteFunc(sums, func(_ string, value any) bool { return value == artifactDirectory }) // Each decode gives this call its own map.
+	for rel, v := range sums {
 		value, _ := v.(string)
 		digest, _, _ := strings.Cut(value, ":") // public hashes omit the recorded mode
 		sums[rel] = either(strings.HasPrefix(value, "link to "), value, digest)
@@ -334,5 +341,9 @@ func outputsStored(k string, outputs []string) bool {
 		return false
 	}
 	want := sealedOutputs(k, "stored")
-	return len(want) > 0 && reflect.DeepEqual(want, outputSums(p("artifacts", k))) && used(p("artifacts", k), sumsFile(k))
+	if len(want) == 0 {
+		return false
+	}
+	got, err := fileEvidence(p("artifacts", k), outputs)
+	return err == nil && reflect.DeepEqual(want, got) && used(p("artifacts", k), sumsFile(k))
 }

@@ -104,7 +104,7 @@ func rewrittenOutputs(target string, steps []planStep, report []M, after int, fu
 
 // Compare the whole declared product, not other files in its target directory.
 func rewrittenProduct(target string, outputs []string, sealed M) string {
-	live, err := fileEvidence(target, outputs...)
+	live, err := fileEvidence(target, outputs, outputs...)
 	if err != nil {
 		return err.Error()
 	}
