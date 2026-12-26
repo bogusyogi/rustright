@@ -125,12 +125,14 @@ func readJSONInto(path string, v any) []byte {
 	return either(err == nil && json.Unmarshal(b, v) == nil, b, nil)
 }
 
-// readJSON returns nil when the file is missing, unreadable or not an object.
-func readJSON(path string) M {
-	var m M
-	raw := readJSONInto(path, &m)
-	return either(raw == nil, nil, m)
+// readState exposes only complete typed decodes, never the Unmarshal destination on an error.
+func readState[T any](path string) (zero T) {
+	var value T
+	complete := readJSONInto(path, &value) != nil
+	return either(complete, value, zero)
 }
+
+func readJSON(path string) M { return readState[M](path) }
 
 func encodeJSON(v any) []byte {
 	var buf bytes.Buffer

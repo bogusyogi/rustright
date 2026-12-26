@@ -162,7 +162,7 @@ func (r *stageRun) runPreflight() error {
 		return refusal{"could not write snapshot.json: " + err.Error()}
 	}
 	raw := encodeJSON(r.preflight)
-	if err := writeBytes(resultFile(r.rkey, r.tree, "preflight"), raw); err != nil {
+	if err := writeBytes(resultFile(r.rkey, r.tree, "preflight"), raw, fileDigest); err != nil {
 		return refusal{"could not write preflight.json: " + err.Error()}
 	}
 	r.preflightDigest, r.preflightReceipt = sha256Hex(raw), string(raw)

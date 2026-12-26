@@ -408,11 +408,10 @@ func cmdStored(args []string) int {
 	}
 	stage := func(name string) (M, string) {
 		var receipt M
-		raw := readJSONInto(resultFile(rkey, tree, name), &receipt)
-		if raw == nil {
-			return nil, resultDigest(rkey, tree, name) // a malformed existing record must not fall back to the verdict cache
+		if raw := readJSONInto(resultFile(rkey, tree, name), &receipt); raw != nil {
+			return receipt, sha256Hex(raw)
 		}
-		return receipt, sha256Hex(raw)
+		return nil, resultDigest(rkey, tree, name) // a malformed existing record must not fall back to the verdict cache
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")

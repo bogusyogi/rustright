@@ -8,7 +8,7 @@ import (
 )
 
 func TestVerifiedAtomicWriteChecksExactStageReceiptReadback(t *testing.T) {
-	for _, name := range []string{"build.json", "test.json"} {
+	for _, name := range []string{"preflight.json", "build.json", "test.json"} {
 		for _, fault := range []string{"exact", "missing", "replaced"} {
 			t.Run(name+"/"+fault, func(t *testing.T) {
 				path := filepath.Join(t.TempDir(), name)

@@ -185,6 +185,7 @@ func (c cargoTest) missingNamedTarget(exes []testExe) int {
 	return -1
 }
 
+func (s *testSet) hasDocs() bool { return s != nil && s.Lib }
 func hasTestMetadata(set testSet) bool {
 	return !slices.ContainsFunc(set.Exes, func(e testExe) bool { return e.Test == nil })
 }
@@ -310,10 +311,12 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	if left() <= 0 {
 		return "Rust runtime library lookup ran over the step's time"
 	}
-	all := map[string]testSet{}
-	readJSONInto(testExesFile(target), &all)
-	all[c.key()] = set
-	delete(all, c.docKey())
+	all, docKey := readState[map[string]*testSet](testExesFile(target)), c.docKey()
+	if all == nil {
+		all = map[string]*testSet{}
+	}
+	all[c.key()] = &set
+	maps.DeleteFunc(all, func(k string, s *testSet) bool { return s == nil || k == docKey })
 	if err := writeJSON(testExesFile(target), all); err != nil {
 		return "could not keep the test executables: " + err.Error()
 	}
@@ -324,7 +327,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 || timedOut {
 		return either(timedOut, "the doctests ran over the step's time", "the doctests failed (exit "+fmt.Sprint(code)+"):\n"+logTail(logPath))
 	}
-	all[c.docKey()] = testSet{Lib: true}
+	all[docKey] = &testSet{Lib: true}
 	if err := writeJSON(testExesFile(target), all); err != nil {
 		return "could not keep the passing doctest result: " + err.Error()
 	}
@@ -339,12 +342,11 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	if endOnStop && stopping.Load() {
 		return stepCancelExit, 0, false, true
 	}
-	all := map[string]testSet{}
-	readJSONInto(testExesFile(target), &all)
+	all := readState[map[string]*testSet](testExesFile(target))
 	// The broker supplies only this plan's admitted Stage 2 producers.
-	maps.DeleteFunc(all, func(k string, _ testSet) bool { return len(retained) != 0 && !retained[0][k] })
+	maps.DeleteFunc(all, func(k string, s *testSet) bool { return s == nil || len(retained) != 0 && !retained[0][k] })
 	if unsupported, extraBare := c.format != "" && c.format != "human", len(c.filters) > 1; c.doc || c.noRun || unsupported || extraBare {
-		proved := all[c.docKey()].Lib && !c.noRun && !unsupported && len(c.kinds)+len(c.filters)+len(c.tail) == 0
+		proved := all[c.docKey()].hasDocs() && !c.noRun && !unsupported && len(c.kinds)+len(c.filters)+len(c.tail) == 0
 		why := either(extraBare, "Cargo accepts at most one bare TESTNAME; put additional test arguments after --", either(proved, "the matching doctests passed in Stage 2", "no passing Stage 2 doctest evidence for this command"))
 		appendLine(logPath, "$ "+cmd+"\ngate: "+either(c.noRun, "Stage 3 must run tests, not use --no-run", either(unsupported, "Stage 3 runs test executables directly and cannot emit this Cargo message format", why)))
 		return either(proved, 0, 101), 0, false, true
@@ -354,7 +356,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		best, broad, lib, prefix := "", len(c.kinds) == 0 || slices.Contains(c.scope(), "test/"), slices.Contains(c.kinds, "lib"), c.prefix()
 		for k, candidate := range all {
 			scope, same := strings.CutPrefix(k, prefix)
-			if same && (best == "" || k < best) && coversTestScope(strings.Fields(scope), c.scope()) && (!broad || hasTestMetadata(candidate)) && (!lib || slices.ContainsFunc(candidate.Exes, func(e testExe) bool { return e.cargoKind() == "lib" })) {
+			if same && (best == "" || k < best) && coversTestScope(strings.Fields(scope), c.scope()) && (!broad || hasTestMetadata(*candidate)) && (!lib || slices.ContainsFunc(candidate.Exes, func(e testExe) bool { return e.cargoKind() == "lib" })) {
 				best, set = k, candidate
 			}
 		}
@@ -426,25 +428,22 @@ func testExesKept(target, cmd string) bool {
 	if !keeps {
 		return true
 	}
-	all := map[string]testSet{}
-	readJSONInto(testExesFile(target), &all)
-	set, found := all[c.key()]
-	return found && (len(c.kinds) != 0 && !slices.Contains(c.kinds, "all") || hasTestMetadata(set)) && (!set.Lib || all[c.docKey()].Lib) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
+	all := readState[map[string]*testSet](testExesFile(target))
+	set := all[c.key()]
+	return set != nil && (len(c.kinds) != 0 && !slices.Contains(c.kinds, "all") || hasTestMetadata(*set)) && (!set.Lib || all[c.docKey()].hasDocs()) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
 }
 
 func withPath(env Env, name string, dirs ...string) Env { // env is the caller's private child environment
-	list := slices.DeleteFunc(append(slices.Clone(dirs), env[name]), func(d string) bool { return d == "" })
-	env[name] = strings.Join(list, string(os.PathListSeparator))
+	env[name] = strings.Join(slices.DeleteFunc(slices.Concat(dirs, []string{env[name]}), func(d string) bool { return d == "" }), string(os.PathListSeparator))
 	return env
 }
 
 func noCargoDir() string {
 	dir := p("state", "no-cargo")
 	for _, tool := range []string{"cargo", "rustc"} {
-		path, body, mode := filepath.Join(dir, tool+exeSuffix), "#!/bin/sh\necho 'gate: "+tool+" is not available to the tests: Stage 3 runs the executables Stage 2 built' >&2\nexit 127\n", os.FileMode(0o755)
-		if !isFile(path) {
+		if path := filepath.Join(dir, tool+exeSuffix); !isFile(path) {
 			_ = os.MkdirAll(dir, 0o755)
-			_ = os.WriteFile(path, []byte(body), mode)
+			_ = os.WriteFile(path, []byte("#!/bin/sh\necho 'gate: "+tool+" is not available to the tests: Stage 3 runs the executables Stage 2 built' >&2\nexit 127\n"), 0o755)
 		}
 	}
 	return dir
