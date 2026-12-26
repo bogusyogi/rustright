@@ -38,6 +38,7 @@ func readsRepoA(t *testing.T) (repo, sha, target string) {
 	target = t.TempDir()
 	dep := filepath.Join(target, "release", "app") + ": " + filepath.Join(r.dir, "dist", "a.txt") + " " + filepath.Join(r.dir, "src", "lib.rs") + " " + filepath.Join(r.dir, "gone.txt") + "\n"
 	writeReadsA(t, filepath.Join(target, "release", "app.d"), dep)
+	writeReadsA(t, filepath.Join(target, "release", "app"), "program\n") // the finished program the dep-info stands beside (26 December 2026)
 	return r.dir, sha, target
 }
 

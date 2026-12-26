@@ -185,6 +185,30 @@ func crateCount(log string) string {
 	return fmt.Sprintf("  crates: %d built, %d reused (%d%%)", len(lines)-reused, reused, 100*reused/len(lines))
 }
 
+// unitLineA is a unit a Cargo log names when it compiles, checks or finds it fresh: its name and its version.
+var unitLineA = regexp.MustCompile(`(?m)^ *(Compiling|Checking|Fresh) ([A-Za-z0-9_-]+) v(\S+)`)
+
+// unitTallyA counts the units the logs name, each once (P029, 26 December 2026): a unit that any of them compiled or checked is built, and a unit
+// that only Fresh lines name is reused. A unit a build and a test both name is counted once, not once per log.
+// A profile is not in the line, so two profiles' units of one name and version count as one.
+func unitTallyA(logs []string) (built, reused int) {
+	isBuilt := map[string]bool{}
+	for _, text := range logs {
+		for _, m := range unitLineA.FindAllStringSubmatch(text, -1) {
+			key := m[2] + " " + m[3]
+			isBuilt[key] = isBuilt[key] || m[1] != "Fresh"
+		}
+	}
+	for _, b := range isBuilt {
+		if b {
+			built++
+		} else {
+			reused++
+		}
+	}
+	return built, reused
+}
+
 func printSteps(steps []M, indent string) {
 	for _, step := range steps {
 		status := str(step, "status")

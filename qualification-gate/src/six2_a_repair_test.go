@@ -126,3 +126,17 @@ func TestSix2A7MissingFileThatAppearsIsAChange(t *testing.T) {
 		t.Fatalf("a file that appeared after the pass was not named as changed: %v", changed)
 	}
 }
+
+// TestSix2A8ProgramThatIsNotThereCountsAsNeverBuilt (26 December 2026): a dep-info whose program is not there (the step did not link it) makes
+// every listed file later than the start a change: no pass is kept on what was not made.
+func TestSix2A8ProgramThatIsNotThereCountsAsNeverBuilt(t *testing.T) {
+	repo, sha, target := readsRepoA(t)
+	base := six2Base()
+	if err := os.Remove(filepath.Join(target, "release", "app")); err != nil {
+		t.Fatal(err)
+	}
+	setTimeA(t, filepath.Join(repo, "dist", "a.txt"), base.Add(5*time.Second))
+	if got, err := changedDuringA(repo, sha, target, base); err != nil || !slices.Equal(got, []string{"dist/a.txt"}) {
+		t.Fatalf("with no program, a file later than the start was not named: %v %v", got, err)
+	}
+}

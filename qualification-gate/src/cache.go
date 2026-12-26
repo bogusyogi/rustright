@@ -45,7 +45,8 @@ func cacheKey(kind, ident, cmd string, inputs [][2]string, extra any) string {
 		schema = 6 // 5: per-invocation Node results and direct Rust compiler admission
 	case "check", "test":
 		// 26 December 2026: a pass now also says that no refused compile was swallowed and that tests ran (P120, P165). What an older Gate
-		// stored does not say that, so checks and tests run once more after the update; builds are kept.
+		// stored does not say that, so checks and tests run once more after the update. Builds keep their passes, except a Rust build stored before the reads list
+		// (26 December 2026): it has no list, so it runs once more, as a Rust build stored by Gate 0.6.39 does.
 		schema = 6
 	}
 	return digestOf(struct {
@@ -110,7 +111,9 @@ func profileDepFilesA(target string) []string {
 }
 
 // namesRustA is a step that compiles Rust by its command: cargo, rustc, or a Tauri build.
-var namesRustA = regexp.MustCompile(`\b(?:cargo|rustc|tauri)\b`)
+// The discovered app and journey steps are right-release's build-app and journeys-build, which compile Rust (26 December 2026); web-build is the web
+// step the setup runs, and names no Rust.
+var namesRustA = regexp.MustCompile(`\b(?:cargo|rustc|tauri)\b|\bright-release\s+(?:build-app|journeys-build)\b`)
 
 // listsReadsA is whether a step's stored pass keeps the files its units read: every step of a workspace that is not Go or node, and any step that
 // names Rust (26 December 2026). Other steps keep their passes as before, and no list is asked of them.
@@ -385,11 +388,7 @@ func digestA(path string) (string, error) {
 	if info.IsDir() {
 		return "", fmt.Errorf("%s is a folder, not a file", path)
 	}
-	key := strings.Join([]string{path, strconv.FormatInt(info.Size(), 10), strconv.FormatInt(info.ModTime().UnixNano(), 10)}, "\x00")
-	if known, ok := sumMemoA.Load(key); ok {
-		return known.(string), nil
-	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // opened first, so a file that cannot be read now is an error even when its sum is remembered (26 December 2026)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil
@@ -397,6 +396,10 @@ func digestA(path string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
+	key := strings.Join([]string{path, strconv.FormatInt(info.Size(), 10), strconv.FormatInt(info.ModTime().UnixNano(), 10)}, "\x00")
+	if known, ok := sumMemoA.Load(key); ok {
+		return known.(string), nil
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
