@@ -514,7 +514,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	noMore := sync.OnceFunc(func() { close(tests) })
 	defer testers.Wait() // before the parts are stopped
 	defer noMore()
-	if r.cfg.Parallel && to == "build" {
+	if ok && r.cfg.Parallel && to == "build" {
 		noCargoDir() // made once first: a test could run a half-written stand-in
 		if budget > 1 {
 			tester()
@@ -522,7 +522,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	for turn, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
 		broken := ""
-		if turn == 2 && r.cfg.Parallel && to == "build" { // the longest tests first: one of 18 s was compiled last and ran alone (RightKit, 25 December 2026)
+		if ok && turn == 2 && r.cfg.Parallel && to == "build" { // the longest tests first: one of 18 s was compiled last and ran alone (RightKit, 25 December 2026)
 			long := make([]float64, len(selected))
 			for i, ws := range selected {
 				for _, step := range ws.Tests {

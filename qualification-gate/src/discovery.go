@@ -88,8 +88,8 @@ func (b *blobReader) read(rel string) string {
 		b.err = fmt.Errorf("git cat-file answered %q for %s (%v)", strings.TrimSpace(header), rel, err)
 		return ""
 	}
-	body := make([]byte, size+1) // the blob, and the newline that ends it
-	if _, err := io.ReadFull(b.out, body); err != nil || body[size] != '\n' {
+	body, err := io.ReadAll(io.LimitReader(b.out, int64(size)+1)) // allocate only as bytes arrive
+	if err != nil || len(body) != size+1 || body[size] != '\n' {
 		b.err = fmt.Errorf("git cat-file did not finish the blob record for %s (%v)", rel, err)
 		return ""
 	}

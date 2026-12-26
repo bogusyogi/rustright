@@ -61,6 +61,8 @@ func TestClassBFailureDoesNotPlanUnstartedJointLints(t *testing.T) {
 		t.Fatal("eligible success-side joint planning did not exercise the real marker observation")
 	}
 	old = reset()
+	run.cfg.Parallel = true
+	standIn := p("state", "no-cargo", "cargo"+exeSuffix)
 	code, doc := run.buildAndTest("build", selected, false)
 	if code == exitOK || str(doc, "status") != "fail" {
 		t.Fatalf("Class B did not fail the request: exit=%d doc=%v", code, doc)
@@ -70,5 +72,17 @@ func TestClassBFailureDoesNotPlanUnstartedJointLints(t *testing.T) {
 	}
 	if got := modTime(); !got.Equal(old) {
 		t.Errorf("unstarted joint lint unnecessarily observed its target: %v changed to %v", old, got)
+	}
+	if _, err := os.Stat(standIn); !os.IsNotExist(err) {
+		t.Errorf("unstarted parallel tests should not create their Cargo stand-in: %v", err)
+	}
+
+	// A successful Class B must still run parallel-build initialization.
+	// A lint-only request exercises the initialization without using Cargo.
+	t.Setenv("GATE_HOME", t.TempDir())
+	run.began, run.cfg.Checks, run.asked = 0, nil, nil
+	code, doc = run.buildAndTest("build", nil, false)
+	if code != exitOK || str(doc, "status") != "pass" || !isFile(p("state", "no-cargo", "cargo"+exeSuffix)) {
+		t.Fatalf("admitted parallel build did not prepare its stand-in: exit=%d doc=%v", code, doc)
 	}
 }

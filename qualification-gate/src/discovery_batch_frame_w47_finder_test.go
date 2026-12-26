@@ -69,3 +69,32 @@ func TestDiscoveryBatchMemoizesCompleteRecordForRequestedBlob(t *testing.T) {
 		})
 	}
 }
+
+type observedBatchReads struct {
+	src     io.Reader
+	largest int
+}
+
+func (r *observedBatchReads) Read(dst []byte) (int, error) {
+	r.largest = max(r.largest, len(dst))
+	return r.src.Read(dst)
+}
+
+func TestDiscoveryBatchUsesOnlyArrivingBodyBytes(t *testing.T) {
+	const claimed = 1 << 20
+	id := sha256Hex([]byte(t.Name()))
+	t.Cleanup(func() { blobTexts.Delete(id) })
+	var requests strings.Builder
+	short := &observedBatchReads{src: strings.NewReader(fmt.Sprintf("%s blob %d\nhel", id, claimed))}
+	buffer := bufio.NewReader(short)
+	reader := &blobReader{
+		blobs: map[string]string{"fixture": id},
+		cmd:   &exec.Cmd{}, in: syntheticBatchInput{&requests}, out: buffer,
+	}
+	got := reader.read("fixture")
+	_, stored := blobTexts.Load(id)
+	if requests.String() != id+"\n" || got != "" || reader.err == nil || stored || short.largest != buffer.Size() {
+		t.Fatalf("short blob must fail without a declared-size buffer read: requested=%q got=%q error=%v stored=%v largest read=%d ordinary buffer=%d",
+			requests.String(), got, reader.err, stored, short.largest, buffer.Size())
+	}
+}
