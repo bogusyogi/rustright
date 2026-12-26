@@ -281,10 +281,10 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	entries, err := commitEntries(repo, sha)
+	tree, err := commitTreeOf(repo, sha)
 	if err != nil {
 		return nil, err
-	} else if _, err := lsFiles(repo, sha, paths); err != nil {
+	} else if err := submoduleUnder(tree, paths); err != nil {
 		return nil, err
 	}
 	result := make([][2]string, len(paths))
@@ -292,37 +292,120 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 		name := cleanOrDot(path)
 		result[i] = [2]string{name, "absent"}
 		if name == "." {
-			if id, err := gitLine(repo, "rev-parse", sha+"^{tree}"); err == nil {
-				result[i][1] = id
+			if tree.root != "" {
+				result[i][1] = tree.root
 			}
-		} else if entry, ok := entries[name]; ok {
+		} else if entry, ok := tree.entries[name]; ok {
 			result[i][1] = either(entry[0] == "blob", entry[2]+":"+entry[1], entry[1])
 		}
 	}
 	return result, nil
 }
 
-// commitEntries is everything at that commit, folders included, by path: (type, id, mode). One git call for the commit.
-func commitEntries(repo, sha string) (map[string][3]string, error) {
+// commitTree is one commit's listing: its entries by path (type, id, mode), its root tree id ("" if git cannot say), and the submodules in it.
+type commitTree struct {
+	entries map[string][3]string
+	root    string
+	subs    []string
+}
+
+// commitLoad is one commit's listing being read: the goroutines that ask for the same commit wait for one read.
+type commitLoad struct {
+	once sync.Once
+	tree *commitTree
+	err  error
+}
+
+// commitTrees holds each full commit's listing for the process. A commit's id names its tree, so its listing never changes; a name
+// that can move (a branch) is read every time. A failed read is not kept.
+var commitTrees = struct {
+	sync.Mutex
+	byKey map[string]*commitLoad
+}{byKey: map[string]*commitLoad{}}
+
+// commitTreeOf is the listing of a commit, read once for each repository and commit in a process: every caller reads it, none changes it.
+func commitTreeOf(repo, sha string) (*commitTree, error) {
+	if !fullID(sha) {
+		return loadCommit(repo, sha)
+	}
+	key := repo + "\x00" + sha
+	commitTrees.Lock()
+	ld, ok := commitTrees.byKey[key]
+	if !ok {
+		ld = &commitLoad{}
+		commitTrees.byKey[key] = ld
+	}
+	commitTrees.Unlock()
+	ld.once.Do(func() { ld.tree, ld.err = loadCommit(repo, sha) })
+	if ld.err != nil {
+		commitTrees.Lock()
+		if commitTrees.byKey[key] == ld {
+			delete(commitTrees.byKey, key)
+		}
+		commitTrees.Unlock()
+	}
+	return ld.tree, ld.err
+}
+
+// fullID is a full object id: 40 hex digits, or 64 for a repository that uses SHA-256.
+func fullID(text string) bool {
+	raw, err := hex.DecodeString(text)
+	return err == nil && (len(text) == 40 || len(text) == 64) && len(raw)*2 == len(text)
+}
+
+// loadCommit reads a commit's listing: one git call for the entries and one for the root tree id.
+func loadCommit(repo, sha string) (*commitTree, error) {
 	text, err := git(repo, "ls-tree", "-r", "-t", "-z", sha)
 	if err != nil {
 		return nil, err
 	}
-	entries := map[string][3]string{}
+	tree := &commitTree{entries: map[string][3]string{}}
 	for _, item := range strings.Split(text, "\x00") {
 		if meta, path, ok := strings.Cut(item, "\t"); ok {
 			if parts := strings.Fields(meta); len(parts) == 3 {
-				entries[path] = [3]string{parts[1], parts[2], parts[0]}
+				tree.entries[path] = [3]string{parts[1], parts[2], parts[0]}
+				if parts[1] == "commit" {
+					tree.subs = append(tree.subs, path)
+				}
 			}
 		}
 	}
-	return entries, nil
+	slices.Sort(tree.subs)
+	if root, err := gitLine(repo, "rev-parse", sha+"^{tree}"); err == nil {
+		tree.root = root
+	}
+	return tree, nil
+}
+
+// commitEntries is everything at that commit, folders included, by path: (type, id, mode). Read once for each commit; a caller only reads it.
+func commitEntries(repo, sha string) (map[string][3]string, error) {
+	tree, err := commitTreeOf(repo, sha)
+	if err != nil {
+		return nil, err
+	}
+	return tree.entries, nil
+}
+
+// submoduleUnder is the refusal for a submodule at or under one of those paths: the gate reads only the commit's own files.
+func submoduleUnder(tree *commitTree, paths []string) error {
+	var names []string
+	for _, path := range paths {
+		names = append(names, cleanOrDot(path))
+	}
+	for _, sub := range tree.subs {
+		if slices.ContainsFunc(names, func(n string) bool { return n == "." || sub == n || strings.HasPrefix(sub, n+"/") }) {
+			return fmt.Errorf("%s is a submodule: the gate reads only the commit's own files", sub)
+		}
+	}
+	return nil
 }
 
 // lsFiles is every file under those paths at that commit, as (path, blob id). A submodule under them is an error.
 func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
-	entries, err := commitEntries(repo, sha)
+	tree, err := commitTreeOf(repo, sha)
 	if err != nil {
+		return nil, err
+	} else if err := submoduleUnder(tree, paths); err != nil {
 		return nil, err
 	}
 	var names []string
@@ -333,12 +416,8 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 		return slices.ContainsFunc(names, func(n string) bool { return n == "." || path == n || strings.HasPrefix(path, n+"/") })
 	}
 	var out [][2]string
-	for path, entry := range entries {
-		if !under(path) {
-			continue
-		} else if entry[0] == "commit" {
-			return nil, fmt.Errorf("%s is a submodule: the gate reads only the commit's own files", path)
-		} else if entry[0] == "blob" {
+	for path, entry := range tree.entries {
+		if entry[0] == "blob" && under(path) {
 			out = append(out, [2]string{path, entry[2] + ":" + entry[1]})
 		}
 	}

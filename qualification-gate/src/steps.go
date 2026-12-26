@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -18,11 +17,12 @@ import (
 func minimumMacOS(repo, sha, dir string) string {
 	entries, _ := commitEntries(repo, sha)
 	var confs []string
-	for _, rel := range slices.Sorted(maps.Keys(entries)) {
+	for rel := range entries {
 		if path.Base(rel) == "tauri.conf.json" && !isFixturePath(rel) {
 			confs = append(confs, rel)
 		}
 	}
+	slices.Sort(confs)                                   // the same order as before: the matches sorted, then the workspace's own app first
 	slices.SortStableFunc(confs, func(a, b string) int { // the workspace's own app first
 		own := func(rel string) int { return either(strings.HasPrefix(rel, cleanOrDot(dir)+"/"), 0, 1) }
 		return own(a) - own(b)
