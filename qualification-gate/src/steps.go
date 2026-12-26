@@ -19,14 +19,12 @@ func minimumMacOS(repo, sha, dir string) string {
 	confs := slices.DeleteFunc(slices.Sorted(maps.Keys(entries)), func(rel string) bool {
 		return path.Base(rel) != "tauri.conf.json" || isFixturePath(rel)
 	})
-	slices.SortStableFunc(confs, func(a, b string) int { // the workspace's own app first
-		own := func(rel string) int { return either(strings.HasPrefix(rel, cleanOrDot(dir)+"/"), 0, 1) }
-		return own(a) - own(b)
-	})
 	if len(confs) == 0 {
 		return ""
 	}
-	for _, rel := range []string{path.Join(path.Dir(confs[0]), "tauri.macos.conf.json"), confs[0]} {
+	own := cleanOrDot(dir) + "/"
+	confPath := confs[max(0, slices.IndexFunc(confs, func(rel string) bool { return strings.HasPrefix(rel, own) }))]
+	for _, rel := range []string{path.Join(path.Dir(confPath), "tauri.macos.conf.json"), confPath} {
 		var conf struct {
 			Bundle struct {
 				MacOS struct{ MinimumSystemVersion string }

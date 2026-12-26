@@ -1,7 +1,7 @@
 // Content-keyed passes; schema changes invalidate only affected evidence.
 package main
 
-import "sort"
+import "slices"
 
 // Schema 3 binds per-file checks to all inputs. Change the schema only when pass semantics change.
 const keySchema = 3
@@ -20,9 +20,7 @@ type Extra struct {
 
 func sortedPairs(inputs [][2]string) [][2]string {
 	out := append([][2]string{}, inputs...)
-	sort.Slice(out, func(i, j int) bool {
-		return out[i][0] < out[j][0] || (out[i][0] == out[j][0] && out[i][1] < out[j][1])
-	})
+	slices.SortFunc(out, func(a, b [2]string) int { return slices.Compare(a[:], b[:]) })
 	return out
 }
 

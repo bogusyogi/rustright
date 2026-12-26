@@ -35,10 +35,8 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
 			strings.Contains(text, "git describe") || strings.Contains(text, "git tag") ||
 			strings.Contains(text, `"git"`) && (strings.Contains(text, `"describe"`) || strings.Contains(text, `"tag"`))
 	}
-	reads := false
-	for _, steps := range [][]Step{ws.B, ws.Build, ws.Package, ws.Tests} {
-		reads = reads || slices.ContainsFunc(steps, func(st Step) bool { return readsTags(st.Cmd) })
-	}
+	readsCommand := func(st Step) bool { return readsTags(st.Cmd) }
+	reads := slices.ContainsFunc([][]Step{ws.B, ws.Build, ws.Package, ws.Tests}, func(steps []Step) bool { return slices.ContainsFunc(steps, readsCommand) })
 	files, _ := lsFiles(repo, sha, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}))
 	for _, f := range files {
 		if reads || filepath.Base(f[0]) != "build.rs" {

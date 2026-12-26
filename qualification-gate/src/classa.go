@@ -122,7 +122,6 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 				files = slices.DeleteFunc(files, func(f [2]string) bool {
 					return slices.ContainsFunc(check.Skips, func(skip string) bool { return inside(f[0], skip) })
 				})
-				slices.SortFunc(files, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
 				id = digestOf(files)
 			}
 			item.inputs = append(item.inputs, [2]string{name, id})

@@ -188,15 +188,16 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			}
 			code = 1
 		}
-		entry["status"] = "fail"
-		entry["exit"] = code
-		entry["timed_out"] = timedOut
-		if stepCancelled(code) {
-			entry["reason"] = "cancelled"
-		}
+		stepFailure(entry, code, timedOut)
 		entry["tail"] = either(problem != "", problem, logTail(logPath))
-		report = append(report, entry)
-		return report, false
+		return append(report, entry), false
 	}
 	return report, true
+}
+
+func stepFailure(entry M, code int, timedOut bool) {
+	entry["status"], entry["exit"], entry["timed_out"] = "fail", code, timedOut
+	if stepCancelled(code) {
+		entry["reason"] = "cancelled"
+	}
 }

@@ -865,12 +865,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			} else {
 				failed = true
 				noteUnfinished()
-				entry["status"] = "fail"
-				entry["exit"] = code
-				entry["timed_out"] = timedOut
-				if stepCancelled(code) {
-					entry["reason"] = "cancelled"
-				}
+				stepFailure(entry, code, timedOut)
 				entry["tail"] = either(problem != "", problem, logTail(logPath)) + changedNote(job, "\nfiles changed while this ran, which may be why: ")
 			}
 		}
