@@ -393,7 +393,9 @@ func submoduleUnder(tree *commitTree, paths []string) error {
 		names = append(names, cleanOrDot(path))
 	}
 	for _, sub := range tree.subs {
-		if slices.ContainsFunc(names, func(n string) bool { return n == "." || sub == n || strings.HasPrefix(sub, n+"/") }) {
+		if slices.ContainsFunc(names, func(n string) bool {
+			return n == "." || sub == n || strings.HasPrefix(sub, n+"/") || strings.HasPrefix(n, sub+"/")
+		}) {
 			return fmt.Errorf("%s is a submodule: the gate reads only the commit's own files", sub)
 		}
 	}
