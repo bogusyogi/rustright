@@ -164,6 +164,9 @@ func endGroup(pid int) {
 // was never given (attack 23).
 func processGoneB(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == syscall.ESRCH }
 
+// identityReadableB is whether a process's start can be read: on Unix an empty start is an unanswered question (attack 23).
+func identityReadableB() bool { return true }
+
 // signalRunB sends a run's process its signal, and killOwnedB ends a process a run owns; a test replaces them (attack 21, 4; attack 22, 4).
 var signalRunB = syscall.Kill
 

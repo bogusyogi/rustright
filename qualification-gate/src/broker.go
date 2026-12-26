@@ -950,7 +950,7 @@ func outcomeOf(result M) string {
 				_, stderr, _ := strings.Cut(failure, "\n  --- stderr\n")
 				missing := code == 101 && step["timed_out"] != true && (missingSystemLibrary.MatchString(stderr) || refusedWrite.MatchString(tail))
 				setup := strings.HasPrefix(str(step, "name"), "setup:") && (step["cmd"] == nil || step["reason"] != nil || step["timed_out"] == true || unreachable.MatchString(tail))
-				if setup || missing || toolMissing(int(code), tail) {
+				if setup || missing || toolMissing(int(code), tail) || int(code) == machineFaultB {
 					return "infrastructure"
 				}
 				return "code-failure"

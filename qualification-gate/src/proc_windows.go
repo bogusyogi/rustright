@@ -219,8 +219,12 @@ func giveWay(*exec.Cmd) {}
 
 func leaderStart(pid int) string { return "" }
 
-// processGoneB on Windows is the absence of any start: a process there has no identity to read, so none is gone by the system's word (attack 23).
-func processGoneB(pid int) bool { return leaderStart(pid) == "" }
+// processGoneB on Windows is false: the system gives no word that a process is gone, since Windows reads no start for one. A run's lock says it
+// instead, in liveRuns, and identityReadableB says so (six2, look).
+func processGoneB(pid int) bool { return false }
+
+// identityReadableB is whether a process's start can be read, so that an empty start is an unanswered question (Unix) or none at all (Windows).
+func identityReadableB() bool { return false }
 
 // stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
 // stopRun asks, as SIGTERM does: Windows has no signal for a process without a console, so the request is a file its run looks for. The run was

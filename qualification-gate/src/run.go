@@ -125,7 +125,7 @@ func runLoggedEnded(cmd string, direct bool, cwd string, env Env, logPath string
 	out, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil { // a log that cannot be written is no missing tool: 127 would blame the machine's programs (P051, 26 December 2026)
 		eprint("gate: the step's log cannot be opened: " + logPath + ": " + err.Error())
-		return exitFailed, since(), false, false
+		return machineFaultB, since(), false, false
 	}
 	defer out.Close()
 	if detachedID != "" && cancelAsked(detachedID) { // a stop asked for while the run was between steps ends it before this one (attack 20, 2)
@@ -154,7 +154,7 @@ func runLoggedEnded(cmd string, direct bool, cwd string, env Env, logPath string
 		if err := recordLine(stepsFile, "pending"); err != nil {
 			fmt.Fprintf(out, "could not start: the step's owner record could not be written: %v\n", err)
 			tree.close()
-			return exitFailed, since(), false, false // not a missing tool: the machine's disk, not the code's program (six1, 2)
+			return machineFaultB, since(), false, false // not a missing tool, and not the code's fault: the machine's disk (six1, 2; six2, 3)
 		}
 	}
 	if err := tree.start(c); err != nil {
@@ -166,7 +166,9 @@ func runLoggedEnded(cmd string, direct bool, cwd string, env Env, logPath string
 		giveWay(c)
 	}
 	if stepsFile != "" {
-		_ = recordLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid))) // the file was written to a moment ago
+		if err := recordPidB(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid))); err != nil { // the step runs on; a kill of its run cannot find it (six2, 4)
+			fmt.Fprintf(out, "gate: the step's pid could not be recorded, so a kill of its run does not reach it: %v\n", err)
+		}
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
@@ -216,6 +218,13 @@ func runLoggedEnded(cmd string, direct bool, cwd string, env Env, logPath string
 	}
 	return code, since(), false, killed
 }
+
+// machineFaultB is the exit code of a step that could not start for want of its log or its owner record: a disk fault, which outcomeOf calls
+// infrastructure. No program's exit is -2 (six2, 3).
+const machineFaultB = -2
+
+// recordPidB writes a step's pid to its owner record; a seam for the tests (six2, 4).
+var recordPidB = func(path, line string) error { return recordLine(path, line) }
 
 // toolMissing says a command ended because this machine has no such program, or could not start it: the machine is at fault and not the code.
 func toolMissing(code int, tail string) bool {
