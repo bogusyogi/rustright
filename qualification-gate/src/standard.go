@@ -823,10 +823,20 @@ func stdItem(text string) (string, bool) {
 	return "", false
 }
 
-// stdNoComment is a line's text up to a comment.
+// stdNoComment is a line's text up to a comment: a `#` after a space, outside quotes, so "PR #1" and ${#x} keep their text (six3).
 func stdNoComment(text string) string {
-	if i := strings.Index(text, " #"); i >= 0 {
-		return strings.TrimSpace(text[:i])
+	quote := byte(0)
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '#' && i > 0 && (text[i-1] == ' ' || text[i-1] == '\t'):
+			return strings.TrimSpace(text[:i])
+		}
 	}
 	return text
 }

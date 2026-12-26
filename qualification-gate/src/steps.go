@@ -197,13 +197,44 @@ func cargoTailC(run cargoRun) string {
 	for _, arg := range run.tail {
 		for _, flag := range []string{"-c", "-z", "-l"} {
 			if strings.HasPrefix(arg, flag) {
-				return flag
+				return map[string]string{"-c": "-C", "-z": "-Z", "-l": "-L or -l"}[flag]
 			}
 		}
 		for _, flag := range []string{"--cfg", "--check-cfg"} {
 			if strings.HasPrefix(arg, flag) {
 				return flag
 			}
+		}
+	}
+	return ""
+}
+
+// cargoTailWayC is the way out of a compiler flag after `--` that the gate refuses (six3, 26 December 2026): the standard accepts no
+// compiler flag and a profile only as strip = "symbols", so -C and -Z have none in the repository; a cfg is a feature; a link path is a build script's.
+func cargoTailWayC(flag string) string {
+	switch flag {
+	case "-C", "-Z":
+		return "the standard accepts no compiler flag, and a profile in Cargo.toml is limited to strip = \"symbols\": drop it"
+	case "-L or -l":
+		return "a build script (build.rs) that prints the link path with cargo:rustc-link-search, or a link name with cargo:rustc-link-lib"
+	}
+	return "declare what it switches on as `features` under [workspace.<id>] in .gate.toml, with the cfg in the source"
+}
+
+// cargoCapC is a lint cap or a blanket allow after `--` that makes the lint say nothing: --cap-lints, -A warnings, --allow warnings
+// (six3, 26 December 2026), or "".
+func cargoCapC(run cargoRun) string {
+	if !slices.Contains([]string{"rustc", "rustdoc", "clippy"}, run.verb) {
+		return ""
+	}
+	for n, arg := range run.tail {
+		switch {
+		case strings.HasPrefix(arg, "--cap-lints"):
+			return "--cap-lints"
+		case arg == "-awarnings" || arg == "--allow=warnings":
+			return "-A warnings"
+		case (arg == "-a" || arg == "--allow") && n+1 < len(run.tail) && run.tail[n+1] == "warnings":
+			return "-A warnings"
 		}
 	}
 	return ""
@@ -250,14 +281,16 @@ func cargoProblem(cmd, class string) string {
 			return "sets a Cargo variable of its own: the gate sets the job count (80% of the cores, util.go jobsFor) and the build folder itself (broker.go), so remove the variable and let the gate set it"
 		case rustcVariable.MatchString(run.before):
 			return "sets a rustc variable (RUSTFLAGS, RUSTC, RUSTC_WRAPPER or RUSTC_BOOTSTRAP) that changes what is compiled, and the standard accepts no compiler flag in a step or in the repository: declare what it switched on as a feature: `features` under [workspace.<id>] in .gate.toml, with the cfg in the source"
+		case cargoCapC(run) != "":
+			return "passes " + cargoCapC(run) + " to the compiler after `--`: the lint says nothing for the whole crate; name the lints it allows, as the standard's R6 does for the sources"
 		case cargoTailC(run) != "":
-			return "passes " + cargoTailC(run) + " to the compiler after `--`: compiler flags are the gate's, so set the feature or cfg it stands for as `features` under [workspace.<id>] in .gate.toml, with the cfg in the source"
+			return "passes " + cargoTailC(run) + " to the compiler after `--`: compiler flags are the gate's; " + cargoTailWayC(cargoTailC(run))
 		case cargoFolderC(run) != "":
 			return cargoFolderC(run)
 		case toolchain:
 			return "names a toolchain of its own: the pin is rust-toolchain.toml"
 		case flag:
-			return "passes --config, -j or -Z: -j takes cores that are the gate's to give (80% of them, util.go jobsFor), so drop it and the gate sets the count; --config and -Z can change what is compiled, so put that setting in the repository's committed Cargo configuration"
+			return "passes --config, -j or -Z: -j takes cores that are the gate's to give (80% of them, util.go jobsFor), so drop it and the gate sets the count; --config can change what is compiled, so put that setting in the repository's committed Cargo configuration; -Z has no way out in the repository, as the standard accepts no unstable flag"
 		case run.verb == "package":
 			return "packages a crate, which compiles it outside the build folder"
 		case leavesFolder.MatchString(run.before):
@@ -281,7 +314,7 @@ var goMisuse = regexp.MustCompile(`(?:^|[\s;&|(])go\s+(?:clean\b|env\s+-[wu]\b|[
 var goEnvMisuse = regexp.MustCompile(`(?i)\bGOFLAGS\s*=(?:"[^"]*?|'[^']*?|[^\s"']*?)-(?:toolexec|exec|overlay|mod=mod|ldflags)\b`)
 
 // goToolchain is the GOTOOLCHAIN a command sets; Gate sets local itself (config.go), and any other names a toolchain of its own.
-var goToolchain = regexp.MustCompile(`(?i)\bGOTOOLCHAIN\s*=\s*([^\s;&|"']*)`)
+var goToolchain = regexp.MustCompile(`(?i)\bGOTOOLCHAIN\s*=\s*["']?([^\s;&|"']*)`) // the value without its quotes (six3)
 
 // goProblem is why a step's Go command is not allowed, or "" (P127).
 func goProblem(cmd string) string {
