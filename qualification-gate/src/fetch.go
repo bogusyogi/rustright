@@ -148,6 +148,29 @@ func endRow(row M, logPath string, code int, timedOut bool) (M, int) {
 	return row, exitOK
 }
 
+// An optional fetch input absent from the commit must also be absent on disk.
+func uncommittedFetchInput(repo, rel string, committed map[string]bool) bool {
+	if committed[rel] {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(rel)))
+	return !os.IsNotExist(err)
+}
+
+// Cargo reads each checkout ancestor starting in the selected manifest's directory.
+func uncommittedCargoConfig(repo, dir string, committed map[string]bool) string {
+	for at := dir; ; at = path.Dir(at) {
+		for _, name := range []string{".cargo/config", ".cargo/config.toml"} {
+			if rel := path.Join(at, name); uncommittedFetchInput(repo, rel, committed) {
+				return rel
+			}
+		}
+		if at == "." {
+			return ""
+		}
+	}
+}
+
 // manifestsEdited says which files that decide what is fetched are not as the commit has them, or "".
 func manifestsEdited(repo, sha string, deadline float64) string {
 	tree, err := gitRunUntil(repo, nil, "", deadline, "rev-parse", sha+"^{tree}")
@@ -385,13 +408,16 @@ func execDependency(repoPath, rev, lane string, want []string, offline bool, tim
 	runID, deadline := sha[:12]+"-"+newID(), now()+float64(timeoutS)
 	return forEach(repo, sha, lane, selected, reply, deadline, func(ws *Workspace, lock string) (M, int) {
 		if lane == "fetch" {
-			if (ws.Kind == "" || ws.Kind == "cargo") && !cfg.committed[lock] {
-				return M{"workspace": ws.ID, "kind": "cargo", "status": "fail", "tail": "no committed Cargo.lock beside " + ws.Dir}, exitFailed
-			}
-			if ws.Kind == "go" {
-				sum := path.Join(ws.Dir, "go.sum")
-				_, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(sum)))
-				if !cfg.committed[path.Join(ws.Dir, "go.mod")] || !cfg.committed[sum] && !os.IsNotExist(err) {
+			switch ws.Kind {
+			case "", "cargo":
+				if !cfg.committed[lock] {
+					return M{"workspace": ws.ID, "kind": "cargo", "status": "fail", "tail": "no committed Cargo.lock beside " + ws.Dir}, exitFailed
+				}
+				if rel := uncommittedCargoConfig(repo, path.Dir(lock), cfg.committed); rel != "" {
+					return M{"workspace": ws.ID, "kind": "cargo", "status": "fail", "tail": "Cargo config does not belong to the selected commit: " + rel}, exitFailed
+				}
+			case "go":
+				if !cfg.committed[path.Join(ws.Dir, "go.mod")] || uncommittedFetchInput(repo, path.Join(ws.Dir, "go.sum"), cfg.committed) {
 					return M{"workspace": ws.ID, "kind": "go", "status": "fail", "tail": "go.mod and any go.sum must belong to the selected commit: " + ws.Dir}, exitFailed
 				}
 			}
