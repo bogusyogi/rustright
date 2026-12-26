@@ -858,8 +858,19 @@ func tellFlags(every time.Duration, row func() M, tell func(string)) func() {
 	return func() { close(stop); <-done }
 }
 
-// forecast is how long these workspaces of this repository took to build here: the middle of their last five passing builds, and how many it
-// had. Adrian, 16 October 2026: "We should be able to properly estimate how long a build will take, capture and refine constantly".
+// ranSix1 is whether a passing row ran any step. A build answered wholly from the store took seconds and tells nothing of a compile (six, 26 December 2026).
+// A row written before steps_run is taken as before, unless it built no crate and worked under 5 s: that is a build answered from the store.
+func ranSix1(row M) bool {
+	if steps, ok := num(row, "steps_run"); ok {
+		return steps > 0
+	}
+	worked, _ := num(row, "worked_seconds")
+	built, _ := num(row, "crates_built")
+	return built > 0 || worked >= 5
+}
+
+// forecast is how long these workspaces of this repository took to build here: the middle of their last five passing builds that ran
+// a step, and how many it had. Adrian, 16 October 2026: "We should be able to properly estimate how long a build will take, capture and refine constantly".
 // It also tells what each test command took when it last ran in a passing build of the repository here.
 func forecast(repo, asked string) (float64, int, map[string]float64) {
 	took, tests := []float64(nil), map[string]float64{}
@@ -871,9 +882,11 @@ func forecast(repo, asked string) (float64, int, map[string]float64) {
 		}
 		ran, _ := row["test_seconds"].(M)
 		for name := range ran {
-			tests[name], _ = num(ran, name)
+			if seconds, _ := num(ran, name); seconds > 0 { // a test answered from the store has no time: it keeps the last real one (six, 26 December 2026)
+				tests[name] = seconds
+			}
 		}
-		if worked, _ := num(row, "worked_seconds"); str(row, "workspaces") == asked {
+		if worked, _ := num(row, "worked_seconds"); str(row, "workspaces") == asked && ranSix1(row) {
 			took = append(took, worked)
 		}
 	}

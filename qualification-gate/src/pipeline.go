@@ -159,6 +159,11 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:
 			// a test's deleted or altered output was answered as stored).
 			hit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
+			// A stored pass counts only while the files its units read (inside the repository, ignored or not) still hold the sums it recorded:
+			// else the step is planned to run, and readsStandA says which file changed (26 December 2026).
+			if hit && listsReadsA(ws, step.Cmd) && !readsStandA(repo, k) {
+				hit = false
+			}
 			if passed && !hit && runner { // P006: a stored pass for this key that cannot be used is named, with the part that differs
 				part := either(!setupOK(), "the setup it was built on is not as it was", either(class != "test" && str(lastBuilt, stepName(class, n)) != k,
 					"the target holds no result of this build", "a stored output is missing or changed"))
