@@ -14,6 +14,8 @@ type stagedConsumerFixture struct {
 	runLog      string
 	scratch     string
 	switchFile  string
+	goTrace     string
+	wrongGoCWD  string
 }
 
 func newStagedConsumerFixture(t *testing.T, setupCommand ...string) stagedConsumerFixture {
@@ -50,6 +52,7 @@ func newStagedConsumerFixture(t *testing.T, setupCommand ...string) stagedConsum
 	toolBin, swaps := t.TempDir(), t.TempDir()
 	runLog, switchFile := filepath.Join(swaps, "consumer.log"), filepath.Join(swaps, "switch")
 	toolSettings := filepath.Join(swaps, "go-settings.json")
+	goTrace, wrongGoCWD := filepath.Join(swaps, "go-trace"), filepath.Join(swaps, "wrong-go-cwd")
 	t.Setenv("FINDER_STAGED_NATIVE", toolSettings)
 	cfg.Env = []string{"FINDER_STAGED_NATIVE"}
 	plans, err := workspacePlan(r.dir, sha, cfg, &cfg.Workspaces[0], "build", false)
@@ -59,7 +62,7 @@ func newStagedConsumerFixture(t *testing.T, setupCommand ...string) stagedConsum
 	producer := plans[0]
 	current, currentSeal := p("artifacts", producer.Key, "payload"), sumsFile(producer.Key)
 	next, nextSeal := filepath.Join(swaps, "next"), filepath.Join(swaps, "next-seal")
-	if err := writeJSON(toolSettings, M{"switch": switchFile, "next": next, "next_seal": nextSeal, "current": current, "current_seal": currentSeal}); err != nil {
+	if err := writeJSON(toolSettings, M{"switch": switchFile, "next": next, "next_seal": nextSeal, "current": current, "current_seal": currentSeal, "trace": goTrace, "wrong_cwd": wrongGoCWD}); err != nil {
 		t.Fatal(err)
 	}
 	slowTool(t, "go") // Native fixture binary, not a Windows batch file passed to exec.Command.
@@ -104,7 +107,7 @@ func newStagedConsumerFixture(t *testing.T, setupCommand ...string) stagedConsum
 			"steps_digest": cfg.digest(), "list": stepList(func() (*Config, string, error) { return cfg, "fixture", nil })}
 		return execute(job, t.TempDir(), func() {})
 	}
-	return stagedConsumerFixture{run, putProducer, runLog, filepath.Join(r.dir, "consumer", ".gate-inputs"), switchFile}
+	return stagedConsumerFixture{run, putProducer, runLog, filepath.Join(r.dir, "consumer", ".gate-inputs"), switchFile, goTrace, wrongGoCWD}
 }
 
 func TestActiveConsumerStagesEachAdmittedProducerGeneration(t *testing.T) {
@@ -142,6 +145,18 @@ func stagedNativeGo(settings string) int {
 		return 0
 	}
 	data := readJSON(settings)
+	if len(os.Args) == 3 && os.Args[1] == "env" && os.Args[2] == "GOVERSION" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return 2
+		}
+		inWorkspace := filepath.Base(cwd) == "consumer"
+		appendLine(str(data, "trace"), either(inWorkspace, "workspace", "selection"))
+		if inWorkspace && exists(str(data, "wrong_cwd")) {
+			fmt.Println("go1.0.1")
+			return 0
+		}
+	}
 	switchFile := str(data, "switch")
 	if exists(switchFile) {
 		for dst, src := range map[string]string{"current": "next", "current_seal": "next_seal"} {

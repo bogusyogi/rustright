@@ -1,7 +1,9 @@
 package e2e_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,6 +56,42 @@ func TestStoredCarriedWorkspaceRetainsItsOwnAdmittingPreflight(t *testing.T) {
 			stored["tests_status"] != "pass" {
 			t.Errorf("carried alpha belongs to its original admission, not beta's: got %v, want digest %v", stored, one["preflight_digest"])
 		}
+
+		// Simulate loss of Alpha's embedded admission only. The new linked
+		// build/test pair still names exactly the same artifact and test rows.
+		pairDir := j.resultsOf(two)
+		buildPath, testPath := filepath.Join(pairDir, "build.json"), filepath.Join(pairDir, "test.json")
+		priorBuild, priorTest := readText(t, buildPath), readText(t, testPath)
+		pair := readResult(t, pairDir, "build")
+		proofs, ok := pair["preflight_receipts"].(map[string]any)
+		alphaDigest, _ := one["preflight_digest"].(string)
+		if !ok || proofs[alphaDigest] == nil {
+			t.Fatalf("the fixture must carry Alpha's independently admitted bytes: %v", pair)
+		}
+		delete(proofs, alphaDigest)
+		changedBuild := must(json.Marshal(pair))
+		linked := readResult(t, pairDir, "test")
+		linked["build_digest"] = fmt.Sprintf("%x", sha256.Sum256(changedBuild))
+		write := func(path string, raw []byte) {
+			t.Helper()
+			if err := os.WriteFile(path, raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(buildPath, changedBuild)
+		write(testPath, must(json.Marshal(linked)))
+		if code, got := gateJSON(t, j.envBox, "stored", "--workspace", "alpha", "--to", "build"); code == 0 || got["preflight_digest"] != "" {
+			t.Fatalf("the damaged Alpha admission is not valid before carry: %d %v", code, got)
+		}
+		projected := j.ask(0, "build", "--workspace", "beta")
+		if alpha := at(projected, "build", "workspaces", "alpha"); alpha != nil {
+			t.Errorf("fresh Beta evidence adopted Alpha without its admitting preflight: %v", alpha)
+		}
+		if latest := j.ask(0, "stored", "--workspace", "beta", "--to", "build"); latest["tests_status"] != "pass" {
+			t.Errorf("independent Beta evidence should still qualify: %v", latest)
+		}
+		write(buildPath, []byte(priorBuild))
+		write(testPath, []byte(priorTest))
 
 		// Do not parse a neighboring schema as v1 or promote its rows just
 		// by rewriting the current pair. Everything except the schema still

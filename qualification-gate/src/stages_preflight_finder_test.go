@@ -36,3 +36,43 @@ func TestBuildReceiptKeepsAdmittedPreflightDigestAfterReplacement(t *testing.T) 
 		t.Fatalf("build linked the wrong preflight: got %q, admitted %q", got, original)
 	}
 }
+
+// This seeds one planner cache identity, not a release verdict. Even when
+// independent Class A passes, an unknown admission envelope cannot become
+// the preflight_digest of a build or hosted dispatch.
+func TestStoredPreflightAdmitsOnlyCurrentReceiptSchema(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ws := Workspace{ID: "alpha"}
+	run := &stageRun{
+		repo: t.TempDir(), rkey: "repo", tree: "files", sha: "first-commit",
+		cfg:   &Config{Workspaces: []Workspace{ws}, Checks: []Check{{ID: "synthetic-check", Cmd: "never invoked here"}}},
+		named: []string{ws.ID}, asked: []string{ws.ID},
+	}
+	plan, err := planChecks(run.repo, run.sha, run.cfg, run.named, false)
+	if err != nil || len(plan) != 1 {
+		t.Fatalf("one cache identity expected, got %v: %v", plan, err)
+	}
+	cachePut(plan[0].key, "check", "synthetic-check", run.sha, "", 0, "")
+	if !classAPassed(run.repo, run.sha, run.cfg, run.named, false) {
+		t.Fatal("fixture must have an independent Class A cache pass")
+	}
+
+	path := resultFile(run.rkey, run.tree, "preflight")
+	for _, schema := range []string{"rustright.preflight/1", "rustright.preflight/0", ""} {
+		doc := M{"schema": schema, "commit": run.sha, "tree": run.tree, "trunk": "", "status": "pass",
+			"named": run.named, "checks": []M{{"id": "synthetic-check", "status": "pass", "cached": true,
+				"reason": "", "seconds": 0, "log": ""}}, "counts": M{"pass": 1, "fail": 0, "total": 1}}
+		if err := writeJSON(path, doc); err != nil {
+			t.Fatal(err)
+		}
+		run.preflightDigest, run.preflightReceipt = "", ""
+		got := run.preflightPassed()
+		if schema == "rustright.preflight/1" {
+			if !got || run.preflightReceipt != readText(path) || run.preflightDigest != resultDigest(run.rkey, run.tree, "preflight") {
+				t.Fatal("current receipt failed to preserve its exact bytes and digest")
+			}
+		} else if got || run.preflightDigest != "" || run.preflightReceipt != "" {
+			t.Errorf("unknown preflight schema %q was admitted despite independent cache being a separate proof", schema)
+		}
+	}
+}
