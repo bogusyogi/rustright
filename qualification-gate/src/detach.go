@@ -277,10 +277,8 @@ func cancelProcess(pid int, held func() bool) bool {
 	return !held()
 }
 
-// cmdCancel stops a named run and its owned steps. A run that has not ended after 20 seconds is killed.
-func cmdCancel(args []string) int { return cancelObserved(args, observeRun) }
-
-func cancelObserved(args []string, observe func(string, bool) (M, bool, bool)) int {
+// cancelObserved stops a named run and its owned steps. A run still held after 20 seconds is killed.
+func cancelObserved(args []string, observe func(string, bool) (M, bool, bool), process func(int, func() bool) bool) int {
 	if len(args) != 1 {
 		eprint("usage: gate cancel <run_id>")
 		return exitUsage
@@ -303,12 +301,15 @@ func cancelObserved(args []string, observe func(string, bool) (M, bool, bool)) i
 		eprint("gate cancel: could not record the request: " + err.Error())
 		return exitFailed
 	}
-	pid, _ := num(rec, "pid")
-	for end := time.Now().Add(5 * time.Second); pid == 0 && lockHeld(detachLock(id), true) && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		pid, _ = num(readJSON(detachFile(id)), "pid")
-	}
 	lock := &OsLock{path: detachLock(id)}
-	if !cancelProcess(int(pid), func() bool { return lockHeld(lock.path, true) }) || !lock.acquire() {
+	var pid float64
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		rec = readJSON(detachFile(id))
+		if pid, _ = num(rec, "pid"); str(rec, "run_id") != id || rec["state"] != "running" || rec["status"] != "running" || pid != 0 || !lockHeld(lock.path, true) || !time.Now().Before(end) {
+			break
+		}
+	}
+	if str(rec, "run_id") != id || rec["state"] == "running" && (rec["status"] != "running" || pid > 1 && (pid > 1<<31-1 || pid != float64(int(pid)) || !process(int(pid), func() bool { return lockHeld(lock.path, true) }))) || !lock.acquire() {
 		return cancelAnswer(label, false)
 	}
 	defer lock.release()
@@ -317,7 +318,7 @@ func cancelObserved(args []string, observe func(string, bool) (M, bool, bool)) i
 	}
 	finishRun(id, "cancelled", exitUsage, "cancelled by name")
 	rec = readJSON(detachFile(id))
-	return cancelAnswer(label, str(rec, "run_id") == id && rec["state"] == "cancelled" && rec["exit_code"] == float64(exitUsage))
+	return cancelAnswer(label, str(rec, "run_id") == id && rec["state"] == "cancelled" && rec["status"] == "cancelled" && rec["exit_code"] == float64(exitUsage))
 }
 
 func cancelAnswer(label string, stopped bool) int {

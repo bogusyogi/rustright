@@ -24,7 +24,7 @@ func TestCancelNeverMakesADetachedMarkerForObservedForeground(t *testing.T) {
 					t.Fatal(err)
 				}
 				return observeRun(selected, preferAsked)
-			})
+			}, nil)
 			if code != exitFailed || isFile(detachCancel(id)) || readText(path) != string(data) || !lockHeld(lease.path) {
 				t.Fatalf("foreground run used detached effects or lost its held state: exit=%d marker=%t", code, isFile(detachCancel(id)))
 			}

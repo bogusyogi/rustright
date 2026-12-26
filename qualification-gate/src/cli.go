@@ -442,7 +442,7 @@ func cmdStored(args []string) int {
 	}
 	spaces, required, legacy, authored := M{}, map[string]string{}, "pass", str(build, "commit")
 	verdict, dirtyPair := map[string]string{}, to != "package" && authored == tree && authored != sha
-	if str(tests, "schema") == testReceiptSchema && authored == sha && str(build, "tree") == tree && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
+	if str(tests, "schema") == testReceiptSchema && authored == sha && out["build_status"] != "missing" && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
 		for _, row := range objs(tests["outcomes"]) {
 			if str(row, "status") == "pass" {
 				verdict[str(row, "workspace")+"\x00"+str(row, "name")] = str(row, "key")
@@ -488,13 +488,13 @@ func cmdStored(args []string) int {
 		}
 		space := resultWorkspace(build, ws.ID)
 		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, tree, ws.ID)}
-		if str(build, "tree") == tree && slices.ContainsFunc(objs(space["steps"]), func(s M) bool { return s["status"] == "fail" && !strings.HasPrefix(str(s, "name"), "package:") }) {
+		if out["build_status"] != "missing" && slices.ContainsFunc(objs(space["steps"]), func(s M) bool { return s["status"] == "fail" && !strings.HasPrefix(str(s, "name"), "package:") }) {
 			code = exitFailed // a lint is no step of the workspace: one that failed was a pass where every step was stored and there was no test (25 December 2026)
 		}
 	}
 	if to != "check" {
-		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			status := either(authored != "" && str(build, "tree") == tree && authored == str(tests, "commit") && (authored == sha || dirtyPair), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
+		if out["test_digest"] != "" || buildDigest != "" && out["build_status"] == "missing" { // the stage record is read: a test with no passing outcome is refused (OD-10)
+			status := either(authored != "" && out["build_status"] != "missing" && authored == str(tests, "commit") && (authored == sha || dirtyPair), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
 			out["tests_status"], code = either(dirtyPair && len(required) == 0 && status == "pass", "not-required", status), either(status != "pass", exitUsage, code)
 		} else if _, err := os.Lstat(resultFile(rkey, tree, "test")); to == "package" || !os.IsNotExist(err) {
 			out["tests_status"], code = "missing", exitUsage // packages need Stage 3; an unreadable receipt is not legacy absence
@@ -529,7 +529,7 @@ func admittedPreflight(build M, id string) (string, string) {
 
 func storedBuildStatus(doc M, tree, workspace string) string {
 	status := str(either(workspace != "", resultWorkspace(doc, workspace), doc), "status")
-	return either(str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
+	return either(str(doc, "schema") == "rustright.build/1" && str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
 }
 
 // OD-10: validate linked receipt structure and selected outcomes; nil required checks structure only.
@@ -663,7 +663,7 @@ func cmdVersion(rest []string) int {
 
 // The standard commands share one lookup; routes below add lifecycle recording only to staged commands.
 var directCommands = map[string]func([]string) int{
-	"wait": cmdWait, "status": cmdStatus, "cancel": cmdCancel,
+	"wait": cmdWait, "status": cmdStatus, "cancel": func(args []string) int { return cancelObserved(args, observeRun, cancelProcess) },
 	"stored": cmdStored, "standard": cmdStandard, "fetch": cmdFetch, "lock": cmdLock,
 	"doctor": cmdDoctor, "standin": cmdStandin, "version": cmdVersion,
 }

@@ -94,3 +94,6 @@ func TestDetachedCancelDoesNotPublishWhileLeaseRemainsHeld(t *testing.T) {
 
 // Historical direct-owned-step witnesses inspect without stopping.
 func stepsLeft(id string) string { return ownedSteps(id, false) }
+
+// The same observer/stop behavior as the production cancel dispatch.
+func cmdCancel(args []string) int { return cancelObserved(args, observeRun, cancelProcess) }
