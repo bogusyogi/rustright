@@ -4,7 +4,7 @@ import "testing"
 
 func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 	for _, tc := range []struct {
-		name, commit, badSchema                                string
+		name, commit, badSchema, malformedRow                  string
 		torn, foreign, missing, unbound, stamped, schemaAbsent bool
 	}{
 		{name: "same commit", commit: "earlier"},
@@ -16,6 +16,8 @@ func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 		{name: "test not linked", commit: "earlier", unbound: true},
 		{name: "future test schema", commit: "earlier", badSchema: "rustright.test/2"},
 		{name: "untagged test schema", commit: "earlier", schemaAbsent: true},
+		{name: "valid v1 donor mixed with a scalar row", commit: "earlier", malformedRow: "scalar"},
+		{name: "valid v1 donor mixed with an unidentified row", commit: "earlier", malformedRow: "unidentified"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("GATE_HOME", t.TempDir())
@@ -57,6 +59,10 @@ func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 			} else if tc.schemaAbsent {
 				delete(donorTest, "schema")
 			}
+			if tc.malformedRow != "" {
+				real := donorTest["outcomes"].([]M)[0]
+				donorTest["outcomes"] = []any{real, either[any](tc.malformedRow == "scalar", false, M{"status": "pass"})}
+			}
 			if !tc.missing {
 				store("test", donorTest)
 			}
@@ -65,7 +71,7 @@ func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 			// Merging unnamed rows must not relabel their commit provenance.
 			// Standalone evidence or cache reuse for identical trees is governed
 			// separately by the rules for that evidence; it is not a donor merge.
-			want := tc.commit == donor.sha && !tc.torn && !tc.foreign && !tc.missing && !tc.unbound && tc.badSchema == "" && !tc.schemaAbsent
+			want := tc.commit == donor.sha && !tc.torn && !tc.foreign && !tc.missing && !tc.unbound && tc.badSchema == "" && !tc.schemaAbsent && tc.malformedRow == ""
 			_, carried := build["workspaces"].(M)[alpha.ID]
 			if carried != want || len(objs(test["outcomes"])) != either(want, 2, 1) {
 				t.Fatalf("carry = %v, want %v; outcomes = %v", carried, want, test["outcomes"])
