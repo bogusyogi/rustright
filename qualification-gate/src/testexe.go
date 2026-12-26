@@ -192,7 +192,15 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 	for sc.Scan() {
 		line := sc.Text()
 		var m cargoMessage
-		if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &m) != nil || m.Reason == "" {
+		decodeErr := json.Unmarshal([]byte(line), &m)
+		if strings.HasPrefix(line, "{") && decodeErr != nil {
+			var generic map[string]any
+			if json.Unmarshal([]byte(line), &generic) == nil && generic["reason"] == "compiler-artifact" { // attack 20: a message of Cargo this reader cannot read names programs it drops
+				f.Close()
+				return nil, false, fmt.Errorf("a message of Cargo could not be read (%v), so the test programs it names are unknown", decodeErr)
+			}
+		}
+		if !strings.HasPrefix(line, "{") || decodeErr != nil || m.Reason == "" {
 			out.WriteString(line + "\n")
 			continue
 		}

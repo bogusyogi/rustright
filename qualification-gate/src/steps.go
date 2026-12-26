@@ -111,18 +111,19 @@ func rewrittenOutputs(target string, steps []planStep, report []M) {
 }
 
 var (
-	shellCaret    = strings.NewReplacer("^", "", `"`, "", "'", "") // cmd's escape, and quotes that the shell takes away from a word
+	shellCaret    = strings.NewReplacer("^", "", `"`, "", "'", "")    // cmd's escape, and quotes that the shell takes away from a word
+	shellEnds     = strings.NewReplacer("`", " ", "<", " ", ">", " ") // A20-3: a backtick or a redirection ends a word, so npm publish>log.txt is a publish
 	shellJoin     = regexp.MustCompile(`\\\r?\n`)
 	shellWhich    = regexp.MustCompile(`\$\(\s*which\s+([^)\s]+)\s*\)`)
 	shellProgram  = regexp.MustCompile(`(^|&&|\|\||[;&|(\n])(\s*(?:[a-z_][a-z0-9_]*=\S*\s+)*)([^\s;&|()]+)`)
 	shellSegments = regexp.MustCompile(`&&|\|\||[;&|()\n]`)
 )
 
-// shellRead is a command as the shell reads it, before any rule looks at it: quotes and cmd's ^ are gone, a line that ends in a
+// shellRead is a command as the shell reads it, before any rule looks at it: quotes and cmd's ^ are gone, a backtick or a redirection ends a word, a line that ends in a
 // backslash is joined, $(which x) is x, the letters are lower case, and each program keeps neither its folder nor .exe or .cmd.
 // A script file or an npm script that publishes is not seen in the text; that is a separate problem.
 func shellRead(cmd string) string {
-	text := strings.ToLower(shellCaret.Replace(shellWhich.ReplaceAllString(shellJoin.ReplaceAllString(cmd, " "), "$1")))
+	text := strings.ToLower(shellEnds.Replace(shellCaret.Replace(shellWhich.ReplaceAllString(shellJoin.ReplaceAllString(cmd, " "), "$1"))))
 	return shellProgram.ReplaceAllStringFunc(text, func(m string) string {
 		sub := shellProgram.FindStringSubmatch(m)
 		word := sub[3]
@@ -196,11 +197,11 @@ func cargoProblem(cmd, class string) string {
 		case folder || ownFolder.MatchString(run.before):
 			return "names a build folder of its own: the machine has one"
 		case cargoVariable.MatchString(run.before):
-			return "sets a Cargo variable of its own: what is compiled is the release profile and nothing else"
+			return "sets a Cargo variable of its own: the gate sets the job count (80% of the cores, util.go jobsFor) and the build folder itself (broker.go), so remove the variable and let the gate set it"
 		case toolchain:
 			return "names a toolchain of its own: the pin is rust-toolchain.toml"
 		case flag:
-			return "passes --config, -j or -Z: what is compiled is the release profile and nothing else"
+			return "passes --config, -j or -Z: -j takes cores that are the gate's to give (80% of them, util.go jobsFor), so drop it and the gate sets the count; --config and -Z can change what is compiled, so put that setting in the repository's committed Cargo configuration"
 		case run.verb == "package":
 			return "packages a crate, which compiles it outside the build folder"
 		case leavesFolder.MatchString(run.before):
