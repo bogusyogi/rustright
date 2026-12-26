@@ -34,10 +34,9 @@ type basicLimit struct {
 	Affinity                   uintptr
 	Priority, Scheduling       uint32
 }
-type ioCounters struct{ Read, Write, Other, ReadBytes, WriteBytes, OtherBytes uint64 }
 type extendedLimit struct {
 	Basic                                          basicLimit
-	IO                                             ioCounters
+	IO                                             [6]uint64 // IO_COUNTERS has six contiguous ULONG64 fields
 	ProcessMemory, JobMemory, PeakProcess, PeakJob uintptr
 }
 
@@ -52,11 +51,9 @@ const (
 	createBreakawayFromJob = 0x01000000
 )
 
-func comspec() string { return cmp.Or(os.Getenv("COMSPEC"), "cmd.exe") }
-
 // /s strips the outer wrapper quotes and preserves the command's own quotes.
 func shellCommand(cmd string) *exec.Cmd {
-	shell := comspec()
+	shell := cmp.Or(os.Getenv("COMSPEC"), "cmd.exe")
 	c := exec.Command(shell)
 	quiet(c)
 	c.SysProcAttr.CmdLine = `"` + shell + `" /d /s /c "` + cmd + `"`

@@ -255,10 +255,7 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 		}
 		switch {
 		case m.Reason == "compiler-message":
-			out.WriteString(m.Message.Rendered)
-			if !strings.HasSuffix(m.Message.Rendered, "\n") {
-				out.WriteString("\n")
-			}
+			fmt.Fprintln(&out, strings.TrimSuffix(m.Message.Rendered, "\n"))
 		case m.Reason == "compiler-artifact" && m.Profile.Test && m.Executable != "":
 			dir := filepath.Dir(m.ManifestPath)
 			if rel, e := filepath.Rel(cwd, dir); e == nil && !strings.HasPrefix(rel, "..") {
