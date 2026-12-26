@@ -518,7 +518,8 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		log, waits := filepath.Join(j.home, "logs", "builds.jsonl"), 0
 		for _, line := range strings.Split(strings.TrimSpace(readText(t, log)), "\n") {
 			var row map[string]any
-			if err := json.Unmarshal([]byte(line), &row); err != nil || row["worked_seconds"] == nil || row["crates_built"] == nil || row["crates_reused"] == nil {
+			// A preflight's row has its own figure (preflight_seconds) and none of a build's: it is checked for that alone (26 December 2026).
+			if err := json.Unmarshal([]byte(line), &row); err != nil || row["preflight_seconds"] == nil && (row["worked_seconds"] == nil || row["crates_built"] == nil || row["crates_reused"] == nil) {
 				t.Errorf("a build's record: %v %q", err, line)
 			}
 			if waited, _ := row["in_line_seconds"].(float64); waited >= 1 {
