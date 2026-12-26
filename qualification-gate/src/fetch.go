@@ -73,7 +73,10 @@ func execFetch(path, rev string, want []string, timeoutS int) (M, int) {
 	if err != nil {
 		return M{"status": "error", "error": err.Error()}, exitUsage
 	}
-	changes, _ := dirty(repo)
+	changes, err := dirty(repo)
+	if err != nil { // attack 20 sweep: an unread status is no "0 uncommitted" and no pass
+		return M{"status": "error", "error": "git status could not be read, so the uncommitted files are unknown: " + err.Error()}, exitFailed
+	}
 	reply := M{"repo": repo, "commit": sha, "steps_from": source, "uncommitted": len(changes), "status": "pass", "workspaces": []M{}}
 	if len(selected) == 0 {
 		return reply, exitOK
@@ -286,7 +289,10 @@ var goReplaceTarget = regexp.MustCompile(`=>\s*["\x60]?((?:[./\\]|[A-Za-z]:[/\\]
 
 // goReplaceOutside names the first replace in the workspace's go.mod whose folder lies outside the commit, or "" when none does.
 func goReplaceOutside(repo, sha, dir string) string {
-	text, _ := readCommitFile(repo, sha, path.Join(dir, "go.mod"))
+	text, inCommit := readCommitFile(repo, sha, path.Join(dir, "go.mod"))
+	if !inCommit { // attack 20: a go.mod on disk that the commit does not hold is refused as a committed one is, never read as having no replace
+		return "go.mod of this workspace is not in the commit, so its replaces cannot be read: commit it first"
+	}
 	for _, m := range goReplaceTarget.FindAllStringSubmatch(text, -1) {
 		// Judged the same on every system, and before it is joined: joined to a workspace's folder, "/x" is no longer absolute (26 December 2026).
 		named := strings.ReplaceAll(m[1], `\`, "/")
