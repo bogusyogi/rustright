@@ -19,7 +19,7 @@ func TestHostedDuplicateRefusesBeforeAnyProviderRequest(t *testing.T) {
 			firstGH, firstCalls := j.installMockGH()
 			secondGH, secondCalls := duplicate.installMockGH()
 			j.git("remote", "add", "origin", "https://github.com/example/app.git")
-			j.write("fixture.txt", "source\n")
+			j.write("src.txt", "source\n")
 			j.writeConfig(map[string]any{
 				"checks": []map[string]any{check("ok", j.note("preflight"))},
 				"workspaces": []map[string]any{space("app", map[string]any{
@@ -47,7 +47,7 @@ func TestHostedDuplicateRefusesBeforeAnyProviderRequest(t *testing.T) {
 				args = append(args, "--workspace", "app")
 			}
 			going := j.start(j.repo, args...)
-			until(t, "first request reaches the hosted watcher", func() bool {
+			going.reaches("first request reaches the hosted watcher", func() bool {
 				return strings.Contains(readOr(firstCalls), "/actions/runs/27100000001")
 			})
 
