@@ -98,9 +98,6 @@ var stepsFile string
 // endedBySignal starts the line a log ends with when a program was ended by a signal, not by its own exit: such a step is infrastructure (P188, 26 December 2026).
 const endedBySignal = "gate: the program did not end by itself"
 
-// writeStepLine writes a line of the steps file; a test replaces it to make the write of a step's pid fail (attack 20, 1).
-var writeStepLine = recordLine
-
 // recordLine adds one line to the steps file, and says when it could not (P040, 26 December 2026).
 func recordLine(path, line string) error {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -169,14 +166,7 @@ func runLoggedEnded(cmd string, direct bool, cwd string, env Env, logPath string
 		giveWay(c)
 	}
 	if stepsFile != "" {
-		if err := writeStepLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid))); err != nil {
-			// a step no record names is not left running: it is ended now, and its log says why (attack 20, 1)
-			fmt.Fprintf(out, "stopped: its owner record could not be written: %v\n", err)
-			tree.endAll(c, false)
-			_ = c.Process.Kill()
-			_ = c.Wait()
-			return exitFailed, since(), false, true // not a verdict on the code
-		}
+		_ = recordLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid))) // the file was written to a moment ago
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()

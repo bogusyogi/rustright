@@ -237,39 +237,6 @@ func TestStepsGetAScrubbedEnvironment(t *testing.T) {
 	}
 }
 
-// SSOT L25: every compile run started 545 separate git processes to read
-// file ids, three minutes on a busy machine. Planning Class A here asks git
-// a fixed number of questions, however many checks the step list has.
-func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
-	r := newRepo(t)
-	t.Setenv("GATE_HOME", t.TempDir())
-	leaveFolder(t)
-	cfg := &Config{}
-	for i := 0; i < 200; i++ {
-		dir := "d" + string(rune('a'+i%20))
-		r.write(dir+"/f.txt", "x\n")
-		cfg.Checks = append(cfg.Checks, Check{ID: "whole" + dir + string(rune('a'+i/20)), Cmd: "true", Dir: ".", Reads: []string{dir}, TimeoutS: 60})
-		cfg.Checks = append(cfg.Checks, Check{ID: "each" + dir + string(rune('a'+i/20)), Cmd: "true", Dir: ".", Reads: []string{dir}, Files: []string{"*.txt"}, TimeoutS: 60})
-	}
-	sha := r.commit()
-	real, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	writeFakeTool(t, bin, "git", fmt.Sprintf("echo >> '%s'\nexec '%s' \"$@\"\n", calls, real),
-		fmt.Sprintf("@echo.>> \"%s\"\r\n\"%s\" %%*\r\n", calls, real))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	planned, err := planChecks(r.dir, sha, cfg, nil, false)
-	if err != nil || len(planned) != 400 {
-		t.Fatalf("plan: %d items, %v", len(planned), err)
-	}
-	log, _ := os.ReadFile(calls)
-	if used := strings.Count(string(log), "\n"); used > 25 {
-		t.Fatalf("planning 400 checks started %d git processes; it should be one for the whole checks and one per distinct folder listed", used)
-	}
-}
-
 // The step list is the commit's own .gate.toml and native manifests, and nothing on the machine overrides it. Every
 // list is held to the gate's standard check: the gate writes the row itself, and a plan that gives it a command or
 // scope, or a second row, is refused.

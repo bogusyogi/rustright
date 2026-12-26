@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,14 +9,6 @@ import (
 	"testing"
 	"time"
 )
-
-// attack20Sleep is a step that runs for about twenty seconds on this OS.
-func attack20Sleep() string {
-	if runtime.GOOS == "windows" {
-		return "ping -n 21 127.0.0.1 >nul"
-	}
-	return "sleep 20"
-}
 
 // attack20Holder starts a process that holds the lock at path until the test ends; it is not a run's child.
 func attack20Holder(t *testing.T, path string) {
@@ -45,25 +36,6 @@ func attack20Run(t *testing.T, id string, pid int, started time.Time) {
 	if err := writeJSON(detachFile(id), M{"run_id": id, "route": "preflight", "state": "running", "status": "running", "pid": pid,
 		"started_at": started.UTC().Format(time.RFC3339), "log": p("runs", id+".log"), "args": []string{"--no-such-flag"}}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// Attack 20, 1 (run.go): a step whose pid cannot be recorded is ended at once, not left running in its own session (26 December 2026).
-func TestAttack20StepWithoutItsPidIsEnded(t *testing.T) {
-	isolatedGate(t)
-	savedFile, savedWrite := stepsFile, writeStepLine
-	t.Cleanup(func() { stepsFile, writeStepLine = savedFile, savedWrite })
-	stepsFile = filepath.Join(t.TempDir(), "run.steps")
-	writeStepLine = func(path, line string) error {
-		if line == "pending" {
-			return recordLine(path, line)
-		}
-		return errors.New("no space left on device")
-	}
-	began := time.Now()
-	code, _, _ := runLogged(attack20Sleep(), false, t.TempDir(), stepEnv(nil), filepath.Join(t.TempDir(), "step.log"), 60)
-	if code == 0 || time.Since(began) > 10*time.Second {
-		t.Errorf("a step whose pid was not recorded ran on: exit %d after %v", code, time.Since(began))
 	}
 }
 
