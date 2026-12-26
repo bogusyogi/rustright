@@ -126,6 +126,15 @@ jobs:
           ENTRY: ${{ toJSON(matrix) }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: "$PYTHON .github/scripts/qualify.py run --root ."
+      # A mutate piece writes each break's result as it finishes; this keeps them when the piece is cancelled (26 December 2026).
+      - name: The results of this mutate piece, kept even when it is cancelled
+        if: ${{ always() && matrix.part == 'mutate' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mutate-piece-${{ matrix.piece }}
+          path: ${{ runner.temp }}/mutate-piece-${{ matrix.piece }}.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
       # The tests of the release and qualification scripts are Python; until 26 December 2026 no run on GitHub started them.
       - name: The tests of the scripts
         if: ${{ matrix.system == 'linux' && matrix.part == 'small' }}
