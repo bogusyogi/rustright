@@ -261,7 +261,7 @@ func cmdStatus(args []string) int {
 		return exitUsage
 	}
 	ensureHome()
-	rec, ok := runStatus(a.pos[0])
+	rec, ok := runStatusByID(runOf(a.pos[0]))
 	if !ok {
 		eprint("gate status: no such run: " + a.pos[0])
 		return exitUsage
@@ -287,11 +287,12 @@ func cmdWait(args []string) int {
 	pending := a.pos
 	worst, changed := exitOK, false
 	for len(pending) > 0 && time.Now().Before(deadline) {
-		pending = slices.DeleteFunc(pending, func(id string) bool {
-			rec, ok := runStatus(id)
+		pending = slices.DeleteFunc(pending, func(label string) bool {
+			id := runOf(label)
+			rec, ok := runStatusByID(id)
 			switch {
 			case !ok:
-				eprint("gate wait: no such run: " + id)
+				eprint("gate wait: no such run: " + label)
 				worst = max(worst, exitUsage)
 			case rec["state"] == "running" || isFile(detachFile(id)) && lockHeld(detachLock(id)): // an end on record is no answer while the run still lives (L113)
 				return false

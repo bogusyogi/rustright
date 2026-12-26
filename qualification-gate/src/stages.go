@@ -931,6 +931,11 @@ func runCI(a *parsed, route string) int {
 		return refused(a, refusal{why})
 	}
 	ref := run.dispatchRef()
+	unclaim, err := held.claimBuild(run.rkey, selected)
+	if err != nil {
+		return refused(a, err)
+	}
+	defer unclaim()
 	slug, why := remoteSource(run.repo, run.sha, ref)
 	if why != "" {
 		return refused(a, refusal{why})
@@ -938,11 +943,6 @@ func runCI(a *parsed, route string) int {
 	if kind, err := ghRun("api", "repos/"+slug+"/contents/.github/workflows/"+run.cfg.CI.Workflow, "--jq", ".type"); err != nil || kind != "file" {
 		return refused(a, refusal{"cannot verify " + run.cfg.CI.Workflow + " on GitHub's default branch, as workflow dispatch requires"})
 	}
-	unclaim, err := held.claimBuild(run.rkey, selected)
-	if err != nil {
-		return refused(a, err)
-	}
-	defer unclaim()
 	if pass, err := run.preflightInTurn(false); err != nil {
 		return refused(a, err)
 	} else if !pass {

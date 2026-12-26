@@ -26,7 +26,7 @@ func TestDetachedCancelUsesCanonicalRunReceipt(t *testing.T) {
 				t.Fatal(err)
 			}
 			query := either(viaAlias, alias, id)
-			if rec, ok := runStatus(query); !ok || rec["run_id"] != id || rec["state"] != "running" {
+			if rec, ok := runStatusByID(runOf(query)); !ok || rec["run_id"] != id || rec["state"] != "running" {
 				t.Fatalf("control did not resolve %s to the live canonical run: %v", query, rec)
 			}
 			done := make(chan bool, 1)

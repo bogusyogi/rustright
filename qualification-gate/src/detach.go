@@ -201,10 +201,8 @@ func runDetached(id string) (code int) {
 	return route(strs(rec["args"]))
 }
 
-// runStatus is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
+// runStatusByID is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
 // cancelled, and what its steps left running is ended. ok is false for an id that is no run's.
-func runStatus(id string) (M, bool) { return runStatusByID(runOf(id)) }
-
 func runStatusByID(id string) (rec M, ok bool) {
 	if id == "" || strings.ContainsAny(id, `/\`) {
 		return nil, false
