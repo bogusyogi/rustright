@@ -17,19 +17,6 @@ import (
 // Each Windows job terminates all of its processes on close.
 const exeSuffix = ".exe"
 
-func started(pid int) int64 {
-	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
-	if err != nil {
-		return 0
-	}
-	defer syscall.CloseHandle(h)
-	var created, exited, kernel, user syscall.Filetime
-	if syscall.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
-		return 0
-	}
-	return created.Nanoseconds()
-}
-
 var (
 	k32          = syscall.NewLazyDLL("kernel32.dll")
 	createJob    = k32.NewProc("CreateJobObjectW")

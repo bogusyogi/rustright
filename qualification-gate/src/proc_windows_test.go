@@ -262,3 +262,17 @@ func TestEveryCommandTheGateOwnsOrQuietsOpensNoWindow(t *testing.T) {
 		}
 	}
 }
+
+// Historical fixture identity probe; production uses its native ownership path.
+func started(pid int) int64 {
+	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+	if err != nil {
+		return 0
+	}
+	defer syscall.CloseHandle(h)
+	var created, exited, kernel, user syscall.Filetime
+	if syscall.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+		return 0
+	}
+	return created.Nanoseconds()
+}

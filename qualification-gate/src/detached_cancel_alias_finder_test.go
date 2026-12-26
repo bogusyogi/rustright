@@ -12,7 +12,7 @@ func TestDetachedCancelUsesCanonicalRunReceipt(t *testing.T) {
 	for _, viaAlias := range []bool{false, true} {
 		t.Run(either(viaAlias, "job alias", "direct run id control"), func(t *testing.T) {
 			t.Setenv("GATE_HOME", t.TempDir())
-			const id, alias, pid = "canonical-run", "workspace-job", 1
+			const id, alias = "canonical-run", "workspace-job"
 			lease := &OsLock{path: detachLock(id)}
 			if !lease.acquire() {
 				t.Fatal("could not give the detached fixture its canonical lock")
@@ -33,10 +33,9 @@ func TestDetachedCancelUsesCanonicalRunReceipt(t *testing.T) {
 			go func() {
 				deadline := time.Now().Add(2 * time.Second)
 				for time.Now().Before(deadline) {
-					if rec := readJSON(detachFile(id)); rec["cancel_requested"] == true {
-						lease.release()
-						rec["pid"] = pid
-						done <- writeJSON(detachFile(id), rec) == nil
+					if isFile(detachCancel(id)) {
+						lease.release() // The pending child acknowledges the request without starting.
+						done <- true
 						return
 					}
 					time.Sleep(5 * time.Millisecond)
@@ -88,7 +87,10 @@ func TestDetachedCancelDoesNotPublishWhileLeaseRemainsHeld(t *testing.T) {
 	code := cmdCancel([]string{id})
 	rec := readJSON(detachFile(id))
 	if code != exitFailed || rec["state"] != "running" || rec["status"] != "running" ||
-		rec["cancel_requested"] != true || !lockHeld(detachLock(id)) {
+		!isFile(detachCancel(id)) || !lockHeld(detachLock(id)) {
 		t.Fatalf("must retain live state and acknowledge only the request: exit=%d receipt=%v", code, rec)
 	}
 }
+
+// Historical direct-owned-step witnesses inspect without stopping.
+func stepsLeft(id string) string { return ownedSteps(id, false) }

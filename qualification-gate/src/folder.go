@@ -287,12 +287,14 @@ func liveRuns(dir string) (runs []M) {
 			id := strings.TrimSuffix(filepath.Base(file), ".json")
 			if pid, _ := num(rec, "pid"); pid > 1 && !holdsIn("asked", id) && !holdsIn("running", id) {
 				if live := processBirth(leaderStart(int(pid))); live == "" || str(rec, "pid_start") != "" && live != processBirth(str(rec, "pid_start")) { // the pid may be another's by now
-					endOrphans(id)
+					if ownedSteps(id, true) != "" {
+						continue
+					}
 					remove(stepsOf(id))
 					if !isFile(detachFile(id)) {
 						recordEnd(str(rec, "run_id"), rec, "cancelled", exitUsage, "the run's process ended without a result")
 					}
-				} else if left := stepsLeft(id); left != "" { // not proven dead, so nothing is ended: it is named, and its record stays
+				} else if left := ownedSteps(id, false); left != "" { // not proven dead, so nothing is ended: it is named, and its record stays
 					eprint(fmt.Sprintf("left running: %s of run %s in %s, whose process %d gave up its lock but still exists", left, id, str(rec, "folder"), int(pid)))
 					continue
 				}
@@ -329,27 +331,17 @@ func runsIn(path string) (runs, waiting []M) {
 }
 
 // cancelHeld stops a run by its id, a foreground one and one that waits in line too: it is asked to stop, and killed after 20 seconds.
-func cancelHeld(id string) bool {
+func cancelHeld(id string) (found, stopped bool) {
 	live := append(liveRuns("asked"), liveRuns("running")...)
 	at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
 	if at < 0 {
-		return false
+		return false, false
 	}
 	pid, _ := num(live[at], "pid")
-	ends := func(within time.Duration) bool { // a build holds both: one while it is in line and at work, one while it works in the folder
-		for end := time.Now().Add(within); holdsIn("asked", id) || holdsIn("running", id); time.Sleep(100 * time.Millisecond) {
-			if time.Now().After(end) {
-				return false
-			}
-		}
-		return true
-	}
-	stopRun(int(pid))
-	if !ends(20 * time.Second) {
-		killRun(int(pid))
-		ends(5 * time.Second)
+	if !cancelProcess(int(pid), func() bool { return holdsIn("asked", id) || holdsIn("running", id) }) {
+		return true, false
 	}
 	liveRuns("asked") // what a killed one left is ended, and its end recorded, before anyone is told
 	liveRuns("running")
-	return true
+	return true, ownedSteps(id, false) == ""
 }

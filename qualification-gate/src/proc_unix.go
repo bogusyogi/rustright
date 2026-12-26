@@ -41,16 +41,6 @@ func procStat(pid int) (string, []string) {
 	return "", nil
 }
 
-// Bind process numbers to their start times. An unknown start is zero.
-func started(pid int) int64 {
-	if _, fields := procStat(pid); len(fields) > 19 {
-		n, _ := strconv.ParseInt(fields[19], 10, 64)
-		return n
-	}
-	t, err := time.Parse("Mon Jan _2 15:04:05 2006", leaderStart(pid))
-	return either(err == nil, t.Unix(), 0)
-}
-
 // An alternate shell may create its own session. On cancellation, observe current descendants before the live step leader loses its children. Read only numeric
 // identities and system start times, never command strings.
 func detached(root int) map[int]string {

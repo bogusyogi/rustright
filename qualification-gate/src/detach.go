@@ -51,32 +51,30 @@ func processBirth(start string) string {
 	return start
 }
 
-// endOrphans ends the steps a run started that are still going, when the run itself is gone: each step leads a session of its own, so killing the run alone does not end
-// them. A step is ended only if it is still the process that was recorded, by its start time.
-func endOrphans(id string) {
-	for _, line := range splitLines(readText(stepsOf(id))) {
-		pid, start, _ := strings.Cut(line, " ")
-		if n, err := strconv.Atoi(pid); err == nil && processBirth(start) != "" && processBirth(leaderStart(n)) == processBirth(start) {
-			endGroup(n)
-			for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && processBirth(leaderStart(n)) == processBirth(start); time.Sleep(20 * time.Millisecond) {
-			}
-		}
-	}
-}
-
-// stepsLeft names the steps of a run that are still going.
-func stepsLeft(id string) string {
+// ownedSteps reports matching process identities, ending them first only after the run is gone.
+func ownedSteps(id string, stop bool) string {
 	var left []string
 	for _, line := range splitLines(readText(stepsOf(id))) {
 		pid, start, _ := strings.Cut(line, " ")
-		if n, err := strconv.Atoi(pid); err == nil && processBirth(start) != "" && processBirth(leaderStart(n)) == processBirth(start) {
+		n, err := strconv.Atoi(pid)
+		birth := processBirth(start)
+		if err != nil || birth == "" || processBirth(leaderStart(n)) != birth {
+			continue
+		}
+		if stop {
+			endGroup(n)
+			for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && processBirth(leaderStart(n)) == birth; time.Sleep(20 * time.Millisecond) {
+			}
+		}
+		if !stop || processBirth(leaderStart(n)) == birth {
 			left = append(left, "process "+pid)
 		}
 	}
 	return strings.Join(left, ", ")
 }
 
-func detachLock(id string) string { return p("runs", id+".lock") }
+func detachLock(id string) string   { return p("runs", id+".lock") }
+func detachCancel(id string) string { return p("runs", id+".cancel") }
 
 // runState says how an exit code ends a run.
 func runState(code int) string {
@@ -121,7 +119,8 @@ func finishRun(id, state string, code int, why string) {
 	if rec == nil || rec["state"] != "running" {
 		return
 	}
-	if rec["cancel_requested"] == true {
+	if rec["cancel_requested"] == true || isFile(detachCancel(id)) {
+		rec["cancel_requested"] = true
 		state, code, why = "cancelled", exitUsage, either(why != "", why, "cancelled by name")
 	}
 	if held != nil && detachedID == id {
@@ -153,12 +152,19 @@ func recordEnd(id string, run M, state string, code int, why string) {
 // the route, and records the exit code. A child killed outright leaves no end on record and no lock held.
 func runDetached(id string) (code int) {
 	lock := &OsLock{path: detachLock(id)}
-	rec := readJSON(detachFile(id))
-	route := routes[str(rec, "route")]
-	if rec == nil || route == nil || !lock.acquire() {
+	if !lock.acquire() {
 		return exitDown
 	}
 	defer lock.release()
+	rec := readJSON(detachFile(id))
+	route := routes[str(rec, "route")]
+	if rec["state"] != "running" || route == nil {
+		return exitDown
+	}
+	if rec["cancel_requested"] == true || isFile(detachCancel(id)) {
+		finishRun(id, "cancelled", exitUsage, "cancelled before start")
+		return exitUsage
+	}
 	stepsFile, detachedID, pinned = stepsOf(id), id, rec["pinned"] == true
 	rec["pid"] = os.Getpid()
 	_ = writeJSON(detachFile(id), rec)
@@ -203,10 +209,13 @@ func runStatusByID(id string) (rec M, ok bool) {
 	}
 	started, _ := time.Parse(time.RFC3339, str(rec, "started_at"))
 	// The child takes the run's lock before it records its pid, so a lock nobody holds is a dead child once there is a pid.
-	if pid, _ := num(rec, "pid"); rec["state"] == "running" && !lockHeld(detachLock(id)) && (pid > 0 || time.Since(started) > 10*time.Second) {
-		endOrphans(id)
-		finishRun(id, "cancelled", exitUsage, "the run's process ended without a result")
-		rec = readJSON(detachFile(id))
+	lock := &OsLock{path: detachLock(id)}
+	if pid, _ := num(rec, "pid"); rec["state"] == "running" && (pid > 0 || time.Since(started) > 10*time.Second) && lock.acquire() {
+		defer lock.release()
+		if ownedSteps(id, true) == "" {
+			finishRun(id, "cancelled", exitUsage, "the run's process ended without a result")
+			rec = readJSON(detachFile(id))
+		}
 	}
 	return rec, true
 }
@@ -223,6 +232,21 @@ func printRunStatus(rec M) {
 	}
 }
 
+func cancelProcess(pid int, held func() bool) bool {
+	if pid > 1 {
+		for attempt, signal := range []func(int){stopRun, killRun} {
+			if !held() {
+				return true
+			}
+			signal(pid)
+			budget := either(attempt == 0, 20*time.Second, 5*time.Second)
+			for end := time.Now().Add(budget); time.Now().Before(end) && held(); time.Sleep(100 * time.Millisecond) {
+			}
+		}
+	}
+	return !held()
+}
+
 // cmdCancel stops a named run and its owned steps. A run that has not ended after 20 seconds is killed.
 func cmdCancel(args []string) int {
 	if len(args) != 1 {
@@ -231,9 +255,10 @@ func cmdCancel(args []string) int {
 	}
 	ensureHome()
 	label, id := args[0], runOf(args[0])
-	if id != "" && !strings.ContainsAny(id, `/\`) && !isFile(detachFile(id)) && cancelHeld(id) { // in the foreground
-		fmt.Printf("cancelled run %s\n", label)
-		return exitOK
+	if id != "" && !strings.ContainsAny(id, `/\`) && !isFile(detachFile(id)) { // in the foreground
+		if found, stopped := cancelHeld(id); found {
+			return cancelAnswer(label, stopped)
+		}
 	}
 	rec, ok := runStatusByID(id)
 	if !ok {
@@ -244,23 +269,31 @@ func cmdCancel(args []string) int {
 		fmt.Printf("run %s is not running (%s); nothing to cancel\n", label, str(rec, "state"))
 		return exitFailed
 	}
-	rec["cancel_requested"] = true
-	_ = writeJSON(detachFile(id), rec)
+	if err := writeBytes(detachCancel(id), nil); err != nil {
+		eprint("gate cancel: could not record the request: " + err.Error())
+		return exitFailed
+	}
 	pid, _ := num(rec, "pid")
-	for end := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); pid == 0 && lockHeld(detachLock(id)) && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		pid, _ = num(readJSON(detachFile(id)), "pid")
 	}
-	if pid > 1 {
-		stopRun(int(pid))
-		for end := time.Now().Add(20 * time.Second); lockHeld(detachLock(id)) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		}
-		if lockHeld(detachLock(id)) {
-			killRun(int(pid))
-			time.Sleep(200 * time.Millisecond)
-		}
+	lock := &OsLock{path: detachLock(id)}
+	if !cancelProcess(int(pid), func() bool { return lockHeld(lock.path) }) || !lock.acquire() {
+		return cancelAnswer(label, false)
 	}
-	endOrphans(id)
+	defer lock.release()
+	if ownedSteps(id, true) != "" {
+		return cancelAnswer(label, false)
+	}
 	finishRun(id, "cancelled", exitUsage, "cancelled by name")
+	return cancelAnswer(label, readJSON(detachFile(id))["state"] == "cancelled")
+}
+
+func cancelAnswer(label string, stopped bool) int {
+	if !stopped {
+		eprint("gate cancel: requested but not confirmed: " + label)
+		return exitFailed
+	}
 	fmt.Printf("cancelled run %s\n", label)
 	return exitOK
 }
