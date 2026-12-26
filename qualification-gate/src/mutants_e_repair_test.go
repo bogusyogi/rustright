@@ -259,7 +259,7 @@ func TestMutantsStepThatCannotStartIs127AndSaysWhy(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "log.txt")
 	code, _, _ := runLogged("echo hi", false, t.TempDir(), Env{"PATH": os.Getenv("PATH")}, logPath, 30)
 	raw, _ := os.ReadFile(logPath)
-	if code != 127 || !strings.Contains(string(raw), "could not start: the step's owner record could not be written") {
+	if code != machineFaultB || !strings.Contains(string(raw), "could not start: the step's owner record could not be written") { // the disk's fault, not a missing program (run.go:155, 26 December 2026)
 		t.Errorf("a step without its owner record gave exit %d and log %q", code, raw)
 	}
 	stepsFile = ""

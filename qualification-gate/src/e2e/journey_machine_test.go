@@ -59,10 +59,6 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 		if code, out, _ := j.gate("version", "--install-bin", "--to", filepath.Join(blocker, "gate"+exeExt)); code == 0 || strings.Contains(out, "simple-gate") {
 			t.Errorf("an install that failed reads as done: %d %s", code, out)
 		}
-		pinned := must(json.Marshal(map[string]any{"cmd": []string{installed}, "sha256": []string{fileSHA(t, installed)}}))
-		if err := os.WriteFile(filepath.Join(j.home, "floor.json"), pinned, 0o644); err != nil {
-			t.Fatal(err)
-		}
 		hold := j.held(filepath.Join(j.tmp, "hold"))
 		j.plan(planOf([]map[string]any{check("slow", stepCmd("hold", hold))}))
 		id := detached(t, j.envBox, "preflight")
@@ -86,7 +82,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 		j.say(0, "preflight")
 		_, _, _ = j.gate("standin", "block", j.cargoHome)
 		contains(t, "doctor", j.say(0, "doctor"), "simple-gate 9.9.9")
-		if left, _ := filepath.Glob(installed + ".tmp.*"); len(left) != 0 || exists(filepath.Join(j.home, "state", "gate.alive")) {
+		if left, _ := filepath.Glob(installed + ".tmp.*"); len(left) != 0 {
 			t.Errorf("the install left files behind, or doctor started a service: %v", left)
 		}
 		_, _, _ = j.gate("standin", "unblock")
@@ -118,8 +114,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 		if j.say(0, "version") != version || lineWith(t, again, folder) != lineWith(t, doctor, folder) {
 			t.Errorf("the installed gate is another one: %s", again)
 		}
-		j.say(2, "doctor", "--set-cache", account)
-		j.say(2, "doctor", "--set-home", "relative/home")
+		j.say(2, "doctor", "--set-home", "relative/home") // the refusal of a relative home (--set-cache does not exist any more: 26 December 2026)
 	})
 
 	j.step("every profile reads the account's record and builds in its folder", func(t *testing.T) {

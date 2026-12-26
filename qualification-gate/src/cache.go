@@ -118,20 +118,33 @@ var namesRustA = regexp.MustCompile(`\b(?:cargo|rustc|tauri)\b|\bright-release\s
 // listsReadsA is whether a step's stored pass keeps the files its units read: every step of a workspace that is not Go or node, and any step that
 // names Rust (26 December 2026). Other steps keep their passes as before, and no list is asked of them.
 func listsReadsA(ws *Workspace, cmd string) bool {
-	if namesRustA.MatchString(cmd) {
+	if productA.MatchString(cmd) || testBuildA.MatchString(cmd) {
 		return true
 	}
-	// A script of a cargo workspace may compile Rust, so it is asked; a known web tool is not (26 December 2026).
+	// A lint, check, doc or fmt step makes no product and reads no list: its pass is judged on its key, as before lists (26 December 2026).
+	// An ignored file a lint reads cannot make a wrong product, since a lint writes none.
+	if lintA.MatchString(cmd) {
+		return false
+	}
+	// A script of a cargo workspace may compile Rust, so it is asked; a known web tool is not.
 	return ws.Kind != "go" && ws.Kind != "node" && !webToolA.MatchString(cmd)
 }
+
+// productA names the steps that make a product: a Cargo build, run, rustc or package, a Tauri build, and right-release's build-app and
+// journeys-build. testBuildA names the steps that compile test programs, and lintA the steps that make none (26 December 2026).
+var (
+	productA   = regexp.MustCompile(`\bcargo\s+(?:[+-]\S+\s+)*(?:build|b|run|r|rustc|package)\b|\btauri\b|\bright-release\s+(?:build-app|journeys-build)\b`)
+	testBuildA = regexp.MustCompile(`\bcargo\s+(?:[+-]\S+\s+)*(?:test|t|nextest)\b`)
+	lintA      = regexp.MustCompile(`\bcargo\s+(?:[+-]\S+\s+)*(?:clippy|check|c|doc|fmt|rustfmt)\b`)
+)
 
 // webToolA names the known web and Go tools: a step that runs one of them compiles no Rust.
 var webToolA = regexp.MustCompile(`\b(?:pnpm|npm|npx|yarn|bun|node|vite|tsc|eslint|prettier|go)\b`)
 
-// keepsListA is whether a stored pass keeps its list: a step asked for one keeps it, and one whose units named no dep-info keeps no list when
-// it names Rust (a program was due and is missing, so the pass runs once more); a script keeps an empty list, so its pass stands.
+// keepsListA is whether a stored pass keeps its list: a step asked for one keeps it. With no dep-info at all, a product step keeps none (a
+// program was due and is missing, so the pass runs once more); a test step or a script keeps an empty list, so its pass stands (26 December 2026).
 func keepsListA(ws *Workspace, cmd, units string) bool {
-	return listsReadsA(ws, cmd) && (units != "none" || !namesRustA.MatchString(cmd))
+	return listsReadsA(ws, cmd) && (units != "none" || !productA.MatchString(cmd))
 }
 
 // settleReadsA decides, before a part is compiled, which stored steps must run after all: one that reads files a step of this job has
