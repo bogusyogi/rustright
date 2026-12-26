@@ -191,7 +191,7 @@ func cargoProblem(cmd, class string) string {
 			release = release || arg == "--release" || arg == "-r" || arg == "--profile=release" || arg == "--profile" && next == "release"
 			folder = folder || strings.HasPrefix(arg, "--target-dir") || strings.HasPrefix(arg, "--build-dir") || strings.HasPrefix(arg, "build.target-dir") || strings.HasPrefix(arg, "build.build-dir")
 			toolchain = toolchain || strings.HasPrefix(arg, "+")
-			flag = flag || strings.HasPrefix(arg, "--config") || strings.HasPrefix(arg, "-j") || strings.HasPrefix(arg, "--jobs") || strings.HasPrefix(arg, "-z")
+			flag = flag || strings.HasPrefix(arg, "--config") || strings.HasPrefix(arg, "-j") || strings.HasPrefix(arg, "--jobs") || strings.HasPrefix(arg, "-z") // Cargo's -Z: shellRead has lower-cased the command
 		}
 		switch {
 		case run.verb == "clean":
@@ -201,7 +201,7 @@ func cargoProblem(cmd, class string) string {
 		case cargoVariable.MatchString(run.before):
 			return "sets a Cargo variable of its own: the gate sets the job count (80% of the cores, util.go jobsFor) and the build folder itself (broker.go), so remove the variable and let the gate set it"
 		case rustcVariable.MatchString(run.before):
-			return "sets a rustc variable (RUSTFLAGS, RUSTC, RUSTC_WRAPPER or RUSTC_BOOTSTRAP) that changes what is compiled: put the setting in the repository's Cargo.toml [profile] or its committed .cargo/config.toml"
+			return "sets a rustc variable (RUSTFLAGS, RUSTC, RUSTC_WRAPPER or RUSTC_BOOTSTRAP) that changes what is compiled, and the standard accepts no compiler flag in a step or in the repository: declare what it switched on as a feature in .gate.toml (features), with the cfg in the source"
 		case toolchain:
 			return "names a toolchain of its own: the pin is rust-toolchain.toml"
 		case flag:
@@ -224,10 +224,17 @@ func cargoProblem(cmd, class string) string {
 // goMisuse is a Go command that clears the machine's Go caches, sets Go's environment or runs a -toolexec program (P127).
 var goMisuse = regexp.MustCompile(`(?:^|[\s;&|(])go\s+(?:clean\b|env\s+-[wu]\b|[^;&|]*\s-toolexec\b)`)
 
+// goEnvMisuse sets GOFLAGS to a flag that changes what is compiled or runs a program, or names a Go toolchain of its own, before go
+// (attack 22, 26 December 2026). GOOS, GOARCH and CGO_ENABLED are not read here.
+var goEnvMisuse = regexp.MustCompile(`(?i)\bGOFLAGS\s*=(?:"[^"]*?|'[^']*?|[^\s"']*?)-(?:toolexec|exec|overlay|mod=mod|ldflags)\b|\bGOTOOLCHAIN\s*=`)
+
 // goProblem is why a step's Go command is not allowed, or "" (P127).
 func goProblem(cmd string) string {
 	if goMisuse.MatchString(shellRead(cmd)) {
 		return "clears the machine's Go caches, sets Go's environment or runs a -toolexec program: none of these is a step's"
+	}
+	if goEnvMisuse.MatchString(cmd) {
+		return "sets GOFLAGS to a -toolexec, -exec, -overlay, -mod=mod or -ldflags, or names a GOTOOLCHAIN: those change what is compiled or which Go builds it, and none is a step's"
 	}
 	return ""
 }

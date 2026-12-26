@@ -511,7 +511,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		}
 	}
 	for _, rel := range all {
-		if !strings.HasPrefix(rel, ".github/workflows/") || rel == ciRel || !(strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml")) || !stdCompiles(read(rel)) {
+		if !strings.HasPrefix(rel, ".github/workflows/") || rel == ciRel || !(strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml")) || !stdBuildsC(read(rel)) {
 			continue
 		}
 		on, _ := stdTriggers(read(rel))
@@ -560,7 +560,7 @@ var (
 		".ttf": true, ".otf": true, ".zip": true, ".gz": true, ".tar": true, ".wasm": true, ".dll": true, ".exe": true, ".so": true, ".dylib": true,
 		".a": true, ".rlib": true, ".pdf": true, ".mp4": true, ".mov": true, ".bin": true}
 	// stdAllowAll is a crate-level allow that names the group of every warning.
-	stdAllowAll = regexp.MustCompile(`#!\s*\[[^\]]*\ballow\(\s*(?:[^)]*,\s*)?warnings\s*[,)]`) // bare, spaced, or under cfg_attr (attack 21, 26 December 2026)
+	stdAllowAll = regexp.MustCompile(`#!\s*\[[^\]]*\ballow\s*\(\s*(?:[^)]*,\s*)?warnings\s*[,)]`) // bare, spaced, or under cfg_attr (attack 21, 26 December 2026)
 	// stdSecret is a private key with a key's body (64 base64 characters or more: a placeholder or a test's stand-in is none), an AWS
 	// access key id or a GitHub token, as the text names them.
 	stdSecret = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*(?:[A-Za-z0-9+/=]\s*){64,}|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36,}\b`)
@@ -599,6 +599,15 @@ func stdCompiles(text string) bool {
 		}
 	}
 	return false
+}
+
+// stdOtherCompile is a non-Cargo compiler or test run: Go's build, test or vet, Swift's build or test, Xcode, Gradle and CMake.
+var stdOtherCompile = regexp.MustCompile(`(?:^|[\s;&|(/\\])(?:go\s+(?:build|test|vet)|swift\s+(?:build|test)|xcodebuild|gradlew|cmake\s+--build)\b`)
+
+// stdBuildsC is whether a text compiles product code by any toolchain (C2 holds "no other workflow compiles product code", GATE-CONTRACT-FINAL.md:46).
+// pnpm and npm scripts are not read: what they run is not in the text.
+func stdBuildsC(text string) bool {
+	return stdCompiles(text) || stdOtherCompile.MatchString(shellRead(text))
 }
 
 // stdInstalls is whether an npm package.json runs a script on install.
