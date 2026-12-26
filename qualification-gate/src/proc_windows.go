@@ -26,22 +26,17 @@ var (
 	resumeProc   = syscall.NewLazyDLL("ntdll.dll").NewProc("NtResumeProcess")
 )
 
-type basicLimit struct {
-	PerProcessTime, PerJobTime int64
-	Flags                      uint32
-	MinWS, MaxWS               uintptr
-	Active                     uint32
-	Affinity                   uintptr
-	Priority, Scheduling       uint32
-}
+// JobObjectExtendedLimitInformation: only LimitFlags is nonzero on Windows 64-bit.
 type extendedLimit struct {
-	Basic                                          basicLimit
-	IO                                             [6]uint64 // IO_COUNTERS has six contiguous ULONG64 fields
-	ProcessMemory, JobMemory, PeakProcess, PeakJob uintptr
+	_     [2]uint64
+	Flags uint32
+	_     [124]byte
 }
 
-// Compile-time layout check: the build fails if the struct is not 144 bytes.
 var _ [144]byte = [unsafe.Sizeof(extendedLimit{})]byte{}
+var _ [16]byte = [unsafe.Offsetof(extendedLimit{}.Flags)]byte{}
+var _ [8]byte = [unsafe.Alignof(extendedLimit{})]byte{}
+var _ [8]byte = [unsafe.Sizeof(uintptr(0))]byte{}
 
 const (
 	createNewProcessGroup  = 0x00000200
@@ -76,7 +71,7 @@ var newJob = func() (uintptr, bool) {
 		return 0, false
 	}
 	var l extendedLimit
-	l.Basic.Flags = 0x2000 // kill on job close
+	l.Flags = 0x2000 // kill on job close
 	// 9 = JobObjectExtendedLimitInformation
 	ok, _, _ := setJob.Call(h, 9, uintptr(unsafe.Pointer(&l)), unsafe.Sizeof(l))
 	if ok == 0 {

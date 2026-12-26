@@ -257,7 +257,7 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 			continue
 		}
 		switch {
-		case m.Reason == "build-finished":
+		case m.Reason == "build-finished" || terminal != 0 && m.Reason == "compiler-artifact" && m.Profile.Test && m.Executable != "":
 			terminal = either(terminal == 0 && m.Success, 1, 2)
 		case m.Reason == "compiler-message":
 			fmt.Fprintln(&out, strings.TrimSuffix(m.Message.Rendered, "\n"))

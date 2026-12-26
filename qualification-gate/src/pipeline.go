@@ -30,7 +30,7 @@ type planStep struct {
 }
 
 // workspaceTagsDigest keys a workspace on the repository's tags only when it reads them.
-func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
+func workspaceTagsDigest(repo, sha string, ws *Workspace) (string, error) {
 	readsTags := func(text string) bool {
 		return strings.Contains(text, "packed-refs") || strings.Contains(text, "refs/tags") ||
 			strings.Contains(text, "git describe") || strings.Contains(text, "git tag") ||
@@ -47,10 +47,10 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) string {
 		reads = readsTags(text)
 	}
 	if !reads {
-		return ""
+		return "", nil
 	}
-	tags, _ := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
-	return sha256Hex([]byte("tags:" + tags))
+	tags, err := gitRun(repo, nil, "", "for-each-ref", "--format=%(objectname) %(refname)", "refs/tags")
+	return sha256Hex([]byte("tags:" + tags)), err
 }
 
 // Plan only necessary steps; a runner also needs the shared target and setup to hold the build, a reader (`gate stored`) only the commit's own record and outputs.
@@ -62,7 +62,11 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	if err != nil {
 		return nil, err
 	}
-	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx, Tags: workspaceTagsDigest(repo, sha, ws)}
+	tags, err := workspaceTagsDigest(repo, sha, ws)
+	if err != nil {
+		return nil, err
+	}
+	extra := Extra{Dir: cleanOrDot(ws.Dir), Setup: setup, Context: ctx, Tags: tags}
 	if len(ws.Inputs) > 0 {
 		refs, err := inputRefs(repo, sha, cfg, ws)
 		if err != nil {
