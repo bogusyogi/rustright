@@ -272,6 +272,18 @@ func main() {
 				}
 			}
 			switch {
+			case strings.HasSuffix(endpoint, "/git/ref/heads/main"), strings.HasSuffix(endpoint, "/branches/main"), strings.HasSuffix(endpoint, "/commits/main"):
+				head, err := os.ReadFile(filepath.Join(selfDir, "gh-main-head"))
+				if err == nil {
+					if strings.TrimSpace(string(head)) == "missing" {
+						fmt.Fprintln(os.Stderr, "gh: HTTP 404")
+						os.Exit(1)
+					}
+					fmt.Println(strings.TrimSpace(string(head)))
+					return
+				}
+				fmt.Fprintln(os.Stderr, "mock gh: upstream main was not configured")
+				os.Exit(1)
 			case strings.HasSuffix(endpoint, "/dispatches"): // REST dispatch, API 2026-03-10: names the run it started
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-fails")); err == nil {
 					fmt.Fprintln(os.Stderr, "gh: HTTP 502 (the run may or may not have started)")
