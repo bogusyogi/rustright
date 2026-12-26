@@ -87,7 +87,17 @@ func hostTriple(toolchain []string) string {
 // Cargo may have been stopped there before it recorded what it compiled (the lab, 15 December 2026).
 func unfinishedFile() string { return sharedPath("cargo-unfinished") }
 
-func noteUnfinished() { _ = writeBytes(unfinishedFile(), nil) }
+// noteUnfinished says the build folder may hold units that were not finished. A failure to write it is said, not hidden: the next build then
+// cannot know what this one left, so the line is the only word about it (attack 24, 1).
+func noteUnfinished() {
+	if err := writeBytes(unfinishedFile(), nil); err != nil {
+		eprint("gate: the unfinished note could not be written, so the next build cannot know what this one left: " + err.Error())
+	}
+}
+
+// noteCompilingB writes the marker a compile holds while it works; without it a compile that is killed leaves units the next build takes for done
+// (attack 24, 2).
+func noteCompilingB() error { return writeBytes(compilingFile(), nil) }
 
 // compilingFile is there while a build compiles. One that finds it there as it begins knows that the build before it was killed, or the
 // machine stopped: that one could leave no note (24 December 2026). The compile lane lets one build at a time write it.
@@ -545,7 +555,12 @@ func execute(job M, jobDir string, pause func()) M {
 		}
 		held.compiled = true
 		if clearUnfinished(); !exists(compilingFile()) { // it stays while a unit could not be taken out
-			_ = writeBytes(compilingFile(), nil)
+			if err := noteCompilingB(); err != nil { // refused: nothing compiles without the marker (attack 24, 2)
+				report = append(report, M{"name": "compile", "status": "fail", "reason": "the compile marker could not be written: " + err.Error()})
+				failed = true
+				report = append(report, runSteps(job, built, true, cwd, env, jobDir, ws, sha, target)...)
+				return
+			}
 			defer remove(compilingFile())
 		}
 		if why := claimMembers(rkey, folderKey(repo), packageMembers(repo, sha, ws)); why != "" {

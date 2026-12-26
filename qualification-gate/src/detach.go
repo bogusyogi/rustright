@@ -207,7 +207,10 @@ func runDetached(id string) (code int) {
 		rec = cur
 	}
 	rec["pid"] = os.Getpid()
-	_ = writeJSON(detachFile(id), rec)
+	if err := writeJSON(detachFile(id), rec); err != nil { // a run whose pid is not on record cannot be found or stopped: it does not start (attack 24, 4)
+		eprint("gate: the run's pid could not be recorded, so the run does not start: " + err.Error())
+		return exitFailed
+	}
 	if log, err := os.OpenFile(str(rec, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		defer log.Close()
 		os.Stdout, os.Stderr = log, log

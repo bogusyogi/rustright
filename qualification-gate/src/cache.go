@@ -56,6 +56,8 @@ func cacheGet(k string) bool {
 
 // cachePut records that a step passed for this key: the next run of the same inputs is not run again.
 func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, inputs [][2]string, extra any) {
-	_ = writeJSON(cachePath(k), M{"key": k, "status": "pass", "kind": kind, "id": ident, "job": job,
-		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()})
+	if err := writeJSON(cachePath(k), M{"key": k, "status": "pass", "kind": kind, "id": ident, "job": job,
+		"first_commit": commit, "seconds": round3(seconds), "stored_at": now()}); err != nil { // the step runs again next time: its pass is not kept (attack 24, 3)
+		eprint("gate: a pass could not be stored, so " + ident + " runs again next time: " + err.Error())
+	}
 }
