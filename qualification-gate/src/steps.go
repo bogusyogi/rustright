@@ -82,7 +82,7 @@ func missingProgram(steps []planStep, env Env) string {
 }
 
 // rewrittenOutputs takes back the pass of a step whose stored output a later step of the same build changed in place (L176). Check writers from after, or fence a pending consumer not yet in the report.
-func rewrittenOutputs(target string, steps []planStep, report []M, after int, future ...bool) {
+func rewrittenOutputs(target string, steps []planStep, report []M, after int, future ...bool) (rewritten bool) {
 	for n, step := range steps {
 		if len(step.Outputs) == 0 || !slices.Contains(future, true) && !slices.ContainsFunc(steps[max(n+1, after):], func(later planStep) bool { return later.Run }) {
 			continue
@@ -95,11 +95,13 @@ func rewrittenOutputs(target string, steps []planStep, report []M, after int, fu
 			continue
 		}
 		if rel := rewrittenProduct(target, step.Outputs, sealed); rel != "" {
+			rewritten = true
 			remove(cachePath(step.Key))
 			report[at]["status"], report[at]["reason"] = "fail", "rewritten-output"
 			report[at]["tail"] = "the live product changed: " + rel + ", which this step made and the gate had stored: one step makes a file"
 		}
 	}
+	return rewritten
 }
 
 // Compare the whole declared product, not other files in its target directory.

@@ -258,11 +258,10 @@ func stringList(raw any) ([]string, bool) {
 
 // reads is a list of paths inside the repository, sorted and without repeats; nil (not given) is the whole folder.
 func reads(list []string, where string, problems *[]string) []string {
-	if list == nil {
-		return []string{"."}
-	}
 	if len(list) == 0 {
-		*problems = append(*problems, where+": 'reads' must be a non-empty list of paths")
+		if list != nil {
+			*problems = append(*problems, where+": 'reads' must be a non-empty list of paths")
+		}
 		return []string{"."}
 	}
 	for _, path := range list {

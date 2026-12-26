@@ -85,12 +85,8 @@ func detachRun(route string, a *parsed, args []string) int {
 		return refused(a, err)
 	}
 	id := newID()
-	var child []string
-	for _, arg := range args {
-		if arg != "--detach" {
-			child = append(child, arg)
-		}
-	}
+	child := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--detach" })
+	child = either(len(child) == 0, nil, child)
 	if a.one("commit", "") == "" { // the run is of the files as they are now, not as they are when it starts
 		child = append(child, "--commit", sha)
 	}
@@ -118,33 +114,29 @@ func finishRun(id, state string, code int, why string) {
 	if rec["cancel_requested"] == true {
 		state, code, why = "cancelled", exitUsage, either(why != "", why, "cancelled by name")
 	}
-	rec["state"], rec["status"], rec["exit_code"], rec["finished_at"] = state, state, code, time.Now().UTC().Format(time.RFC3339)
-	if why != "" {
-		rec["reason"] = why
-	}
 	if held != nil && detachedID == id {
 		rec["commit"] = held.rec["commit"] // of the files it built
 	}
-	_ = writeJSON(detachFile(id), rec)
+	recordEnd(id, rec, state, code, why)
 }
 
 // ended keeps how a run in the foreground ended, for whoever waits for it by its id: `gate wait` knew it only while it ran.
 func ended(code int) int {
 	if held != nil && held.known {
 		state := either(stopping.Load() && code != exitOK, "cancelled", runState(code))
-		recordEnd(held.rec, state, either(state == "cancelled", exitUsage, code), "")
+		recordEnd(str(held.rec, "run_id"), held.rec, state, either(state == "cancelled", exitUsage, code), "")
 	}
 	return code
 }
 
-// recordEnd writes the end of a run that has no record of being detached.
-func recordEnd(run M, state string, code int, why string) {
+// recordEnd writes a terminal receipt without changing the caller's running record.
+func recordEnd(id string, run M, state string, code int, why string) {
 	rec := maps.Clone(run)
 	rec["state"], rec["status"], rec["exit_code"], rec["finished_at"] = state, state, code, time.Now().UTC().Format(time.RFC3339)
 	if why != "" {
 		rec["reason"] = why
 	}
-	_ = writeJSON(detachFile(str(run, "run_id")), rec)
+	_ = writeJSON(detachFile(id), rec)
 }
 
 // runDetached is the child: it holds the run's lock for as long as it lives, writes its output to the run's log, runs

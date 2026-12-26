@@ -219,12 +219,8 @@ func printRun(reply M) {
 		for _, check := range objs(classA["checks"]) {
 			switch str(check, "status") {
 			case "fail":
-				why := fmt.Sprintf("exit %v", check["exit"])
-				if truthy(check["timed_out"]) {
-					why = "over the time cap"
-				} else if check["edited"] != nil {
-					why = "changed tracked files"
-				}
+				why := either(check["edited"] != nil, "changed tracked files", fmt.Sprintf("exit %v", check["exit"]))
+				why = either(truthy(check["timed_out"]), "over the time cap", why)
 				fmt.Printf("  FAIL %s (%s)  log: %s\n", str(check, "id"), why, str(check, "log"))
 				printLines("       ", lastN(splitLines(str(check, "tail")), 12))
 			case "not-run":
@@ -240,12 +236,7 @@ func printJSON(v any) { fmt.Print(string(encodeJSON(v))) }
 
 // normalizeTo names a stage as the step list does: "preflight" is the checks, "compile" is the build.
 func normalizeTo(to string) (string, bool) {
-	switch to {
-	case "preflight":
-		return "check", true
-	case "compile":
-		return "build", true
-	}
+	to = cmp.Or(map[string]string{"preflight": "check", "compile": "build"}[to], to)
 	return to, stageIndex(to) >= 0
 }
 
@@ -377,9 +368,7 @@ func cmdDoctor(args []string) int {
 		row := M{}
 		_ = json.Unmarshal([]byte(line), &row)
 		if at, _ := num(row, "at"); now()-at < 24*3600 {
-			for _, flag := range flagsOf(row) {
-				fmt.Println("FLAG  " + flag)
-			}
+			printLines("FLAG  ", flagsOf(row))
 		}
 	}
 	if len(args) == 1 {
@@ -556,10 +545,10 @@ func admittedPreflight(build M, id string) (string, string) {
 
 // storedBuildStatus is build.json's word on this commit's build, or one workspace's: pass, fail, or missing (no record for this tree).
 func storedBuildStatus(doc M, tree, workspace string) string {
-	if workspace != "" {
-		doc = M{"tree": doc["tree"], "status": resultWorkspace(doc, workspace)["status"]}
-	}
 	status := str(doc, "status")
+	if workspace != "" {
+		status = str(resultWorkspace(doc, workspace), "status")
+	}
 	return either(str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
 }
 

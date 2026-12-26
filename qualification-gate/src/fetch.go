@@ -15,10 +15,7 @@ import (
 )
 
 func parseTimeoutFlag(raw, cmd string) (int, bool) {
-	if raw == "" {
-		return 300, true
-	}
-	n, err := strconv.Atoi(raw)
+	n, err := strconv.Atoi(either(raw == "", "300", raw))
 	if err != nil || n < 1 || n > stepTimeoutS {
 		eprint(fmt.Sprintf("gate %s: --timeout must be 1..%d seconds", cmd, stepTimeoutS))
 		return 0, false
@@ -233,10 +230,8 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 		c.Env = in.with("GOTOOLCHAIN", "local").list()
 		quiet(c)
 		code, out, ok := capture(c, time.Duration(min(left, goAnswerS)*float64(time.Second)))
-		if silent = !ok; ok && code == 0 {
-			return strings.TrimSpace(out)
-		}
-		return ""
+		silent = !ok
+		return either(ok && code == 0, strings.TrimSpace(out), "")
 	}
 	got := probe(env, realGo, "env", "GOVERSION")
 	if toolchain == "" || got == toolchain {

@@ -128,10 +128,8 @@ func readJSONInto(path string, v any) []byte {
 // readJSON returns nil when the file is missing, unreadable or not an object.
 func readJSON(path string) M {
 	var m M
-	if readJSONInto(path, &m) == nil {
-		return nil
-	}
-	return m
+	raw := readJSONInto(path, &m)
+	return either(raw == nil, nil, m)
 }
 
 func encodeJSON(v any) []byte {
@@ -314,8 +312,6 @@ func realPath(path string) string {
 	if to, err := os.Readlink(abs); err == nil && runtime.GOOS == "windows" && filepath.IsAbs(to) && exists(abs) {
 		return realPath(to)
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return resolved
-	}
-	return abs
+	resolved, err := filepath.EvalSymlinks(abs)
+	return either(err == nil, resolved, abs)
 }

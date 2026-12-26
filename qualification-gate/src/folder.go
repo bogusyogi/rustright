@@ -287,7 +287,7 @@ func liveRuns(dir string) (runs []M) {
 					endOrphans(id)
 					remove(stepsOf(id))
 					if !isFile(detachFile(id)) {
-						recordEnd(rec, "cancelled", exitUsage, "the run's process ended without a result")
+						recordEnd(str(rec, "run_id"), rec, "cancelled", exitUsage, "the run's process ended without a result")
 					}
 				} else if left := stepsLeft(id); left != "" { // not proven dead, so nothing is ended: it is named, and its record stays
 					eprint(fmt.Sprintf("left running: %s of run %s in %s, whose process %d gave up its lock but still exists", left, id, str(rec, "folder"), int(pid)))

@@ -290,8 +290,15 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	}
 	rc := shellCommand(probe)
 	rc.Env, rc.Dir = probeEnv.list(), cwd // use the same effective PATH and rustup environment as the build
-	if code, out, ok := capture(rc, 30*time.Second); ok && code == 0 {
+	remaining := time.Duration(left() * float64(time.Second))
+	if remaining <= 0 {
+		return "Rust runtime library lookup had no time left"
+	}
+	if code, out, ok := capture(rc, min(remaining, 30*time.Second)); ok && code == 0 {
 		set.LibDir = strings.TrimSpace(out)
+	}
+	if left() <= 0 {
+		return "Rust runtime library lookup ran over the step's time"
 	}
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)

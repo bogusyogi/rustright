@@ -579,7 +579,19 @@ func execute(job M, jobDir string, pause func()) M {
 	if len(packed) > 0 {
 		failed = failed || job["changed"] != nil // a package is of a commit
 		compile(packed, false)
-		rewrittenOutputs(target, slices.Concat(tested, packed), report, len(tested))
+		rewritten := rewrittenOutputs(target, slices.Concat(tested, packed), report, len(tested))
+		for _, row := range report {
+			name := str(row, "name")
+			if !strings.HasPrefix(name, "package:") || row["status"] != "pass" {
+				continue // cached or unstarted packages have no new verdict
+			}
+			if rewritten {
+				row["status"], row["reason"] = "fail", "unsealed-package"
+			} else {
+				seconds, _ := num(row, "seconds")
+				cachePut(str(row, "key"), "package", stepIdent(rkey, ws.ID, name), sha, str(job, "id"), seconds, str(job, "dirty_anchor"))
+			}
+		}
 	}
 	failed = slices.ContainsFunc(report, stopped)
 	if after := str(job, "after"); after != "" && !failed {
@@ -728,7 +740,9 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 }
 
 // stopped says a step failed, or never started because the request's time was over: neither run is a pass.
-func stopped(entry M) bool { return entry["status"] == "fail" || entry["reason"] == "over-deadline" }
+func stopped(entry M) bool {
+	return entry["status"] == "fail" || entry["reason"] == "over-deadline" || entry["reason"] == "cancelled"
+}
 
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
 	ws *Workspace, sha, target string, retained ...map[string]bool) []M {
@@ -745,8 +759,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 		case !step.Run: // named with the job that passed it, for admission to follow (SSOT D10)
 			entry["status"], entry["passed_in"] = "cached", str(readJSON(cachePath(step.Key)), "job")
 		default:
-			if capFor(job, ws) < 1 {
-				entry["status"], entry["reason"], entry["tail"] = "not-run", "over-deadline", "the request's time (G16) ran out before this step started"
+			if cancelled := endOnStop && stopping.Load(); cancelled || capFor(job, ws) < 1 {
+				entry["status"], entry["reason"] = "not-run", either(cancelled, "cancelled", "over-deadline")
+				entry["tail"] = either(cancelled, "the gate was told to stop before this step started", "the request's time (G16) ran out before this step started")
 				report = append(report, entry)
 				failed = true
 				continue
@@ -829,7 +844,9 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if ok && mixed {
 				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", job["changed"]
 			} else if ok {
-				cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds, str(job, "dirty_anchor"))
+				if step.Class != "package" { // publish a new package verdict only after the phase's product seals are checked
+					cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds, str(job, "dirty_anchor"))
+				}
 				entry["status"] = "pass"
 			} else {
 				failed = true
