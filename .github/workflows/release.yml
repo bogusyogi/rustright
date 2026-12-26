@@ -18,6 +18,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # Every job below that holds the release environment, the Apple and Azure secrets or an identity token needs this job (26 December 2026):
+      # a dispatch from any other branch, green or not, is refused here.
+      - name: Refuse any ref but main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "the release runs from refs/heads/main only, not from $GITHUB_REF" >&2
+            exit 1
+          fi
       - name: Require a green full qualification run of this commit
         env:
           GH_TOKEN: ${{ github.token }}

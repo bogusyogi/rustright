@@ -19,6 +19,8 @@ SHA = "a" * 40
 OTHER = "b" * 40
 RK_SHA = "c" * 40
 TAG = "v1.2.3"
+RIGHTKIT_PIN = "0.6.104"  # the @rightkit/release that right-release.config.mjs pins
+NATIVES = ["macos-arm64/gate", "macos-x86_64/gate", "linux-x86_64/gate", "linux-arm64/gate", "windows-x86_64/gate.exe"]
 VERSION = "1.2.3"  # the one release version: right-release.config.mjs and qualification-gate/src/cli.go both carry it
 TAG_LINE = "refs/tags/v1.2.3^{}"
 ASSET = "gate-test.tar.gz"
@@ -121,12 +123,17 @@ elif NAME == "gh":
         store(doc)
     else:
         refuse("unexpected " + " ".join(ARGS))
+elif NAME == "gate":  # `gate stored` answers with what Gate keeps; the other verbs are not called here
+    if ARGS[:1] == ["stored"]:
+        sys.stdout.write(os.environ["STUB_STORE_JSON"])
 elif NAME == "ssh":
     command = ARGS[-1]
     if "GetTempPath" in command:
         print("C:\\\\Temp\\\\")
     elif " prep " in command:
         print("C:\\\\stub\\\\rr-dir")
+    elif "gate stored" in command:  # the Dell's own Gate build of the commit
+        print(os.environ["STUB_DELL_JSON"])
 elif NAME == "scp":
     if not ARGS[-1].startswith(os.environ["RUSTRIGHT_DELL_HOST"] + ":"):
         for name in os.listdir(os.environ["FIX"]):
@@ -178,7 +185,8 @@ def view_assets(digests=True, extra=()):
 
 
 def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=SHA, origin=SHA, status="",
-                git_dir=".git", common=".git", parent=None, rk_status="", cli_version=VERSION, built=None):
+                git_dir=".git", common=".git", parent=None, rk_status="", cli_version=VERSION, built=None,
+                dell_exe=None, rk_version=RIGHTKIT_PIN):
     """Starts the whole script once in a fresh folder. Returns the finished process and the stand-ins' log.
 
     The checkout's answers (branch, HEAD, origin/main, status, git dirs) are the stand-ins' too; parent puts the folder elsewhere."""
@@ -189,7 +197,7 @@ def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=
         os.makedirs(folder)
     with open(os.path.join(root, "right-release.config.mjs"), "w", encoding="utf-8") as handle:
         handle.write(
-            "export default {\n  version: \"" + VERSION + "\",\n  rightkitRelease: \"0.6.104\",\n  directRelease: {\n"
+            "export default {\n  version: \"" + VERSION + "\",\n  rightkitRelease: \"" + RIGHTKIT_PIN + "\",\n  directRelease: {\n"
             "    product: \"RustRight Gate\",\n    repository: \"example/gate\",\n"
             f"    assets: [{{ name: \"{ASSET}\" }}],\n"
             "    bootstrap: { macosTeamId: \"TEAMID\", acceptedPosixManifestSigners: [{ id: \"k1\", publicKeyPem: \"PUB\" }] },\n"
@@ -199,6 +207,8 @@ def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=
             handle.write("package main\n\n// version is the gate's version.\nvar version = \"" + cli_version + "\"\n")
     with open(os.path.join(root, ".github", "scripts", "require_qualification.py"), "w", encoding="utf-8") as handle:
         handle.write("import sys\nsys.exit(0)\n")
+    with open(os.path.join(rk, "package.json"), "w", encoding="utf-8") as handle:
+        json.dump({"name": "@rightkit/release", "version": rk_version}, handle)
     for name, body in RK_FILES.items():
         with open(os.path.join(rk, name), "w", encoding="utf-8") as handle:
             handle.write(body)
@@ -212,6 +222,19 @@ def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=
         with open(stub, "w", encoding="utf-8") as handle:
             handle.write(STUB.replace("__NAME__", command))
         os.chmod(stub, 0o755)
+    # Gate's store holds the five natives, each with its sum; the Mac's gate answers `version` as the release says (built).
+    store, built_version, built_commit = os.path.join(base, "store"), *(built or (VERSION, head))
+    sums = {}
+    for rel in NATIVES:
+        content = ("#!/bin/sh\necho 'simple-gate " + built_version + " " + built_commit + "'\n").encode() if rel == "macos-arm64/gate" else ("native " + rel).encode()
+        os.makedirs(os.path.dirname(os.path.join(store, rel)), exist_ok=True)
+        with open(os.path.join(store, rel), "wb") as handle:
+            handle.write(content)
+        os.chmod(os.path.join(store, rel), 0o755)
+        sums[rel] = digest(content)
+    dell_bytes = dell_exe if dell_exe is not None else ("native " + "windows-x86_64/gate.exe").encode()
+    gate_json = {"workspaces": {"qualification-gate-src": {"stored": [{"step": "package:1", "class": "package", "folder": store, "sha256": sums}]}}}
+    dell_json = {"workspaces": {"qualification-gate-src": {"stored": [{"step": "build:2", "class": "build", "folder": base, "sha256": {"gate.exe": digest(dell_bytes)}}]}}}
     view_path = os.path.join(base, "view.json")
     if view is not None:
         if mutate:
@@ -234,8 +257,10 @@ def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=
         "STUB_GIT_COMMON": common,
         "STUB_RK_SHA": RK_SHA,
         "STUB_RK_STATUS": rk_status,  # the RightKit folder is clean unless a case says otherwise
-        "STUB_BUILT_VERSION": built[0] if built else VERSION,  # what the built Mac gate answers to `version`
-        "STUB_BUILT_COMMIT": built[1] if built else head,
+        "STUB_BUILT_VERSION": built_version,
+        "STUB_BUILT_COMMIT": built_commit,
+        "STUB_STORE_JSON": json.dumps(gate_json),
+        "STUB_DELL_JSON": json.dumps(dell_json),
         "STUB_TAG_LINES": tag_lines,
         "STUB_VIEW": view_path,  # the release as GitHub holds it; absent until a case makes one
         "FIX": fix,
@@ -330,6 +355,14 @@ class ASecondTryOfTheSameCommit(unittest.TestCase):
         self.assertNotIn("delete-asset", log)
         self.assertNotIn("gh release upload", log)
 
+    def test_a_public_release_missing_files_is_refused_and_nothing_is_uploaded(self):
+        def drop(view):
+            view["assets"] = [asset for asset in view["assets"] if asset["name"] != "install.sh"]
+        done, log = run_release(self, view=view_assets(), mutate=drop, tag_lines=f"{SHA}\t{TAG_LINE}\n")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("install.sh", done.stderr)
+        self.assertNotIn("gh release upload", log)
+
     def test_a_public_release_holding_other_files_is_refused_and_never_changed(self):
         done, log = run_release(self, view=view_assets(), mutate=lambda view: [asset.update(digest="sha256:" + "0" * 64) for asset in view["assets"] if "digest" in asset])
         self.assertNotEqual(done.returncode, 0, done.stdout)
@@ -344,6 +377,34 @@ class ASecondTryOfTheSameCommit(unittest.TestCase):
         self.assertIn("--draft", log)
         self.assertLess(log.index("gh release create"), log.index("gh release edit"))
         self.assertIn(f"published {TAG}", done.stdout)
+
+
+@unittest.skipUnless(NODE, "node is not installed on this machine")
+class ReleaseNativesAndRightKit(unittest.TestCase):
+    # Round 22: Gate compiles the natives (a package step, copied from Gate's store, sums checked); the Windows gate.exe must be the one
+    # the Dell's Gate built for this commit; the RightKit checkout must be the version the config pins.
+    def assertNothingUploaded(self, done, log):
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        for word in ("gh release create", "gh release upload", "scp "):
+            self.assertNotIn(word, log)
+
+    def test_the_natives_come_from_gates_store_and_no_go_build_runs(self):
+        done, log = run_release(self)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertNotIn("go build", log)
+        self.assertIn("gate stored", log)
+
+    def test_a_windows_binary_the_dell_did_not_build_is_refused_before_anything_is_uploaded(self):
+        done, log = run_release(self, dell_exe=b"another build of gate.exe")
+        self.assertNothingUploaded(done, log)
+        self.assertIn("gate.exe", done.stderr)
+        self.assertIn("Dell", done.stderr)
+
+    def test_a_rightkit_checkout_at_another_version_than_the_config_pins_is_refused(self):
+        done, log = run_release(self, rk_version="0.6.103")
+        self.assertNothingUploaded(done, log)
+        self.assertIn("0.6.103", done.stderr)
+        self.assertIn(RIGHTKIT_PIN, done.stderr)
 
 
 @unittest.skipUnless(NODE, "node is not installed on this machine")
@@ -428,7 +489,8 @@ class ReleasesOnlyFromTheMainFolder(unittest.TestCase):
     def test_a_clean_main_checkout_builds_in_dist_and_never_in_a_worktree(self):
         done, log = run_release(self, view=None, tag_lines="")
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        self.assertIn("go build", log)
+        self.assertNotIn("go build", log)  # the natives are Gate's package, copied from its store
+        self.assertIn("gate stored", log)
         self.assertIn("/dist/release-local-", log)
         self.assertNotIn("worktree", log)
         self.assertIn("gh release create", log)
