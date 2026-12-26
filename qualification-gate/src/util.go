@@ -144,7 +144,7 @@ func encodeJSON(v any) []byte {
 // writeJSON writes a whole file or none of it.
 func writeJSON(path string, v any) error { return writeBytes(path, encodeJSON(v)) }
 
-func writeBytes(path string, raw []byte) error {
+func writeBytes(path string, raw []byte, readback ...func(string) string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -155,6 +155,8 @@ func writeBytes(path string, raw []byte) error {
 	err := settled(func() error { return replaceFile(tmp, path) })
 	if err != nil {
 		_ = os.Remove(tmp)
+	} else if len(readback) > 0 && readback[0](path) != sha256Hex(raw) {
+		err = fmt.Errorf("cannot verify exact persisted receipt %s", path)
 	}
 	return err
 }

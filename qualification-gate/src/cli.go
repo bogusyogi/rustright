@@ -437,11 +437,10 @@ func cmdStored(args []string) int {
 		// A named check can use its admitting group when that genuinely differs from the already-checked scope (RightKit, 23 December 2026).
 		passed = classAPassed(repo, sha, cfg, group, false)
 	}
+	eligible := passed && admittedLatest && (to == "check" || (build == nil || preflightDigest != "") &&
+		(!(&stageRun{cfg: cfg}).lintsAlone() || classAPassed(repo, sha, cfg, named, true))) // a lints-only build leaves no build.json
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": preflightDigest,
-		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(passed && admittedLatest && (to == "check" || build == nil || preflightDigest != ""), exitOK, exitFailed)
-	if to != "check" && (&stageRun{cfg: cfg}).lintsAlone() && !classAPassed(repo, sha, cfg, named, true) {
-		code = exitFailed // its build is its lints, and leaves no build.json
-	}
+		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(eligible, exitOK, exitFailed)
 	spaces, required, legacy, authored := M{}, map[string]string{}, "pass", str(build, "commit")
 	verdict, dirtyPair := map[string]string{}, to != "package" && authored == tree && authored != sha
 	if str(tests, "schema") == testReceiptSchema && authored == sha && out["build_status"] != "missing" && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {

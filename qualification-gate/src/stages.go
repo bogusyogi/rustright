@@ -629,9 +629,10 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		if written, err = r.lockRepo(p("builds", r.rkey, "results.lock"), "another build's results to be written"); err == nil {
 			defer written()
 			r.keepEarlier(build, test)
-			if err = writeJSON(resultFile(r.rkey, r.tree, "build"), build); err == nil {
-				test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
-				err = writeJSON(resultFile(r.rkey, r.tree, "test"), test)
+			raw := encodeJSON(build)
+			if err = writeBytes(resultFile(r.rkey, r.tree, "build"), raw, fileDigest); err == nil {
+				test["build_digest"] = sha256Hex(raw)
+				err = writeBytes(resultFile(r.rkey, r.tree, "test"), encodeJSON(test), fileDigest)
 			}
 		}
 	}
