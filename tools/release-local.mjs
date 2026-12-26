@@ -4,7 +4,7 @@
 // worktree or under scratch (OD-21), and refuses any other checkout. Its outputs go under dist/ (gitignored). See RELEASING.md.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -44,6 +44,15 @@ function run(cmd, argv, { cwd, env, allowFail = false } = {}) {
 }
 const step = (text) => console.log(`\n== ${text}`);
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+const WORKSPACE = "qualification-gate-src"; // the Gate workspace of the gate's own release (.gate.toml)
+// What Gate keeps of one class of that workspace: relative path -> { folder, digest } (`gate stored --json`, 26 December 2026).
+const storedOutputs = (doc, cls) => {
+  const kept = new Map();
+  for (const item of doc.workspaces?.[WORKSPACE]?.stored ?? []) {
+    if (item.class === cls) for (const [rel, digest] of Object.entries(item.sha256 ?? {})) kept.set(rel, { folder: item.folder, digest });
+  }
+  return kept;
+};
 const ssh = (command) => run("ssh", ["-o", "BatchMode=yes", DELL, command]).stdout.trim(); // the Dell's login shell is PowerShell
 
 const root = run("git", ["rev-parse", "--show-toplevel"]).stdout.trim();
@@ -86,11 +95,25 @@ const goVersion = /var version = "([^"]+)"/.exec(readFileSync(cliPath, "utf8"))?
 if (goVersion !== version) fail(`the gate's version is ${goVersion} in qualification-gate/src/cli.go but ${version} in right-release.config.mjs: raise both to release ${version}; nothing is built`);
 const rkChanges = run("git", ["-C", RK_REPO, "status", "--porcelain"]).stdout.split("\n").filter(Boolean);
 if (rkChanges.length > 0) fail(`the RightKit checkout ${RK_REPO} has local changes, and the Mac signs with it: ${rkChanges.slice(0, 10).map((line) => line.slice(3)).join(", ")}; commit or remove them, as the Dell requires`);
-if (run("gate", ["stored", ".", "--commit", sha, "--workspace", "qualification-gate-src", "--to", "build"], { allowFail: true }).status !== 0) {
-  fail(`no passing stored gate build for ${sha}: run  gate build . --commit ${sha} --workspace qualification-gate-src`);
+{ // the RightKit the Mac signs with is the one the config pins (26 December 2026)
+  const pkg = path.join(RK, "package.json");
+  if (!existsSync(pkg)) fail(`${pkg} is missing: the RightKit checkout cannot be checked against the pin ${config.rightkitRelease}; nothing is built`);
+  const rkVersion = JSON.parse(readFileSync(pkg, "utf8")).version;
+  if (rkVersion !== config.rightkitRelease) fail(`the RightKit checkout at ${RK} is @rightkit/release ${rkVersion}, but right-release.config.mjs pins ${config.rightkitRelease}: check out that RightKit, then run this again`);
 }
-if (run("ssh", ["-o", "BatchMode=yes", DELL, `gate stored 'D:\\Claude\\rustright' --commit ${sha} --workspace qualification-gate-src --to build; exit $LASTEXITCODE`], { allowFail: true }).status !== 0) {
+// Gate's own answers for this commit (26 December 2026): its tests passed and its five natives are stored with their sums (Mac);
+// the Dell's own Gate build of this commit (Dell). Nothing is built here: the natives are Gate's.
+const macStore = run("gate", ["stored", ".", "--commit", sha, "--workspace", WORKSPACE, "--to", "package", "--json"], { allowFail: true });
+if (macStore.status !== 0) fail(`no passing stored gate package for ${sha}: run  gate build . --commit ${sha} --workspace ${WORKSPACE} --to package`);
+const dellStore = run("ssh", ["-o", "BatchMode=yes", DELL, `gate stored 'D:\\Claude\\rustright' --commit ${sha} --workspace ${WORKSPACE} --to build --json; exit $LASTEXITCODE`], { allowFail: true });
+if (dellStore.status !== 0) {
   fail(`the Dell has no passing stored gate build for ${sha}: bring D:\\Claude\\rustright to it and run the same gate build there`);
+}
+// The Windows binary that is shipped is the one the Dell built and tested for this commit: the digests must be equal (26 December 2026).
+const packagedWindows = storedOutputs(JSON.parse(macStore.stdout), "package").get("windows-x86_64/gate.exe");
+const dellWindows = storedOutputs(JSON.parse(dellStore.stdout), "build").get("gate.exe");
+if (!packagedWindows || !dellWindows || packagedWindows.digest !== dellWindows.digest) {
+  fail(`the Windows gate.exe packaged on the Mac (${packagedWindows?.digest ?? "none"}) is not the one the Dell built for ${sha} (${dellWindows?.digest ?? "none"}): nothing is signed or published`);
 }
 // GitHub's green full qualification of this commit is the receipt; no file of this tool's own (26 December 2026).
 run("python3", [path.join(root, ".github/scripts/require_qualification.py"), sha, "--repo", config.directRelease.repository]);
@@ -103,14 +126,18 @@ const out = path.join(tmp, "upload");
 let dellDir = null;
 let dellScript = null;
 try {
-  step("build the five natives in the main folder, at the checked-out commit");
-  // A raw go build: no Gate command makes these five targets with the commit stamped (RELEASING.md, "Gate's own release binaries").
-  for (const [target, goos, goarch, exe] of TARGETS) {
+  step("take the five natives from Gate's store, each checked against its sum (Go is compiled by Gate only)");
+  const packaged = storedOutputs(JSON.parse(macStore.stdout), "package");
+  for (const [target, , , exe] of TARGETS) {
+    const rel = `${target}/${exe}`;
+    const item = packaged.get(rel);
+    if (!item) fail(`Gate keeps no ${rel} for ${sha}: run  gate build . --commit ${sha} --workspace ${WORKSPACE} --to package`);
     const bin = path.join(tmp, "native", target, "bin");
     mkdirSync(bin, { recursive: true });
-    run("go", ["build", "-trimpath", "-buildvcs=false", "-ldflags", `-X main.commit=${sha}`, "-o", path.join(bin, exe), "."],
-      { cwd: path.join(root, "qualification-gate/src"), env: { CGO_ENABLED: "0", GOOS: goos, GOARCH: goarch, GOFLAGS: "-mod=readonly" } });
-    console.log(`built ${target}`);
+    copyFileSync(path.join(item.folder, rel), path.join(bin, exe));
+    chmodSync(path.join(bin, exe), 0o755);
+    if (sha256(path.join(bin, exe)) !== item.digest) fail(`${rel} in Gate's store does not match its sum: nothing is signed or published`);
+    console.log(`took ${target} from Gate`);
   }
   // The Mac's own binary must say the version and the commit being released: the bytes were compiled with the commit stamped (26 December 2026).
   const said = run(path.join(tmp, "native", "macos-arm64", "bin", "gate"), ["version"]).stdout.trim();
@@ -210,11 +237,9 @@ try {
       if (problems.length > 0) fail(`${problems.join("; ")}; nothing is overwritten`);
       const have = new Set(info.assets.map((a) => a.name));
       const missing = assets.filter((n) => !have.has(n));
-      if (missing.length > 0) {
-        step(`upload the ${missing.length} files ${tag} lacks`);
-        run("gh", ["release", "upload", tag, ...missing.map((n) => path.join(out, n)), "--repo", repo]);
-      }
-      console.log(`${tag} exists: ${missing.length} missing uploaded, ${assets.length - missing.length} kept`);
+      // A public release is changed by no run (RELEASING.md): its missing files are a refusal, and nothing is uploaded (26 December 2026).
+      if (missing.length > 0) fail(`${tag} is public and lacks ${missing.join(", ")}: a public release is changed by no run, so nothing is uploaded; delete it on GitHub only if Adrian decides, then run this again`);
+      console.log(`${tag} exists: 0 missing uploaded, ${assets.length} kept`);
     } else {
     // The same refusal as the resume path: a tag that already names another commit is never moved or reused (26 December 2026).
     const tagCommit = tagCommitOf(run("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`]).stdout, tag);

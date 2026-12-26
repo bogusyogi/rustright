@@ -10,6 +10,16 @@ build = [
   { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/gate\" .", outputs = ["gate"] },
   { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },
 ]
+# The five natives of a release (26 December 2026): packaged after the tests have passed, each stamped with the commit and kept by Gate
+# with its sum. The release (tools/release-local.mjs) copies them from Gate's store and compiles nothing. Mac only: the Dell builds gate.exe
+# itself, and the release compares that with the packaged one. Each target's file is in its own folder of the target.
+package = [
+  { systems = ["macos"], cmd = "mkdir -p \"$GATE_TARGET_DIR/macos-arm64\" && GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 GOFLAGS=-mod=readonly go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/macos-arm64/gate\" .", outputs = ["macos-arm64/gate"] },
+  { systems = ["macos"], cmd = "mkdir -p \"$GATE_TARGET_DIR/macos-x86_64\" && GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 GOFLAGS=-mod=readonly go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/macos-x86_64/gate\" .", outputs = ["macos-x86_64/gate"] },
+  { systems = ["macos"], cmd = "mkdir -p \"$GATE_TARGET_DIR/linux-x86_64\" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOFLAGS=-mod=readonly go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/linux-x86_64/gate\" .", outputs = ["linux-x86_64/gate"] },
+  { systems = ["macos"], cmd = "mkdir -p \"$GATE_TARGET_DIR/linux-arm64\" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFLAGS=-mod=readonly go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/linux-arm64/gate\" .", outputs = ["linux-arm64/gate"] },
+  { systems = ["macos"], cmd = "mkdir -p \"$GATE_TARGET_DIR/windows-x86_64\" && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOFLAGS=-mod=readonly go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/windows-x86_64/gate.exe\" .", outputs = ["windows-x86_64/gate.exe"] },
+]
 tests = [
   "go vet ./...",
   # -count=1: the gate stores results itself. To cache one, Go looks again at every file the tests touched: 10 minutes of a Dell run.

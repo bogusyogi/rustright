@@ -241,7 +241,7 @@ class P100(unittest.TestCase):
         # A local release of the Gate refuses a tree with no green GitHub run of its commit, before the natives are built.
         text = read("tools/release-local.mjs")
         self.assertIn("require_qualification.py", text)
-        self.assertLess(text.index("require_qualification.py"), text.index('step("build the five natives'))
+        self.assertLess(text.index("require_qualification.py"), text.index('step("take the five natives'))
 
 
 if __name__ == "__main__":

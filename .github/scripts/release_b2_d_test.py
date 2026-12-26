@@ -1,0 +1,80 @@
+"""Tests for the release of the gate, round 22 (26 December 2026): Gate compiles the five natives, and the workflow refuses any branch
+but main before a job that holds secrets or an identity. Run: python3 -m unittest <this file>."""
+import os
+import re
+import tomllib
+import unittest
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+NATIVES = {"macos-arm64/gate", "macos-x86_64/gate", "linux-x86_64/gate", "linux-arm64/gate", "windows-x86_64/gate.exe"}
+
+
+def read(path):
+    with open(os.path.join(ROOT, path), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def job_blocks(text):
+    """The text under each job key of the jobs mapping of a workflow."""
+    jobs = text.split("\njobs:\n", 1)[1]
+    parts = re.split(r"(?m)^  ([A-Za-z][\w-]*):\n", jobs)
+    return {parts[index]: parts[index + 1] for index in range(1, len(parts), 2)}
+
+
+def needs_of(block):
+    found = re.search(r"(?m)^    needs: \[([^\]]*)\]$", block)
+    return [name.strip() for name in found.group(1).split(",")] if found else []
+
+
+class GateCompilesTheNatives(unittest.TestCase):
+    # Adrian's rule: Go is compiled only by Gate. The five natives are a package step of Gate's workspace, stamped with the commit.
+
+    def test_release_local_runs_no_go_build_of_its_own(self):
+        text = read("tools/release-local.mjs")
+        self.assertNotIn('run("go", ["build"', text)
+
+    def test_gate_packages_the_five_natives_with_the_commit_stamped_and_each_target_named(self):
+        workspace = tomllib.loads(read(".gate.toml"))["workspace"]["qualification-gate-src"]
+        packaged = workspace.get("package", [])
+        self.assertEqual(NATIVES, {output for step in packaged for output in step["outputs"]})
+        for step in packaged:
+            self.assertIn("$GATE_COMMIT", step["cmd"])
+            self.assertIn("GOOS=", step["cmd"])
+            self.assertIn("GOARCH=", step["cmd"])
+            self.assertEqual(["macos"], step["systems"])
+
+    def test_release_local_takes_the_natives_from_gates_store_and_checks_their_sums(self):
+        text = read("tools/release-local.mjs")
+        self.assertIn("storedOutputs", text)
+        self.assertIn('"--to", "package"', text)
+
+    def test_releasing_no_longer_names_an_exception_for_raw_compiles(self):
+        text = read("RELEASING.md")
+        self.assertNotIn("raw compile", text)
+        self.assertNotIn("open exception", text)
+
+
+class TheWorkflowRefusesEveryBranchButMain(unittest.TestCase):
+    # Round 22: any branch whose commit is green could be dispatched and given the release environment and an identity token.
+
+    def test_the_first_job_refuses_a_ref_other_than_main(self):
+        jobs = job_blocks(read(".github/workflows/release.yml"))
+        first = jobs["require-qualification"]
+        self.assertIn('"$GITHUB_REF" != "refs/heads/main"', first)
+        self.assertIn("exit 1", first)
+
+    def test_every_job_with_secrets_or_an_identity_needs_the_main_check(self):
+        jobs = job_blocks(read(".github/workflows/release.yml"))
+        for name, block in jobs.items():
+            if "secrets." in block or "id-token: write" in block or "environment: release" in block:
+                reached, todo = set(), list(needs_of(block))
+                while todo:
+                    job = todo.pop()
+                    if job not in reached:
+                        reached.add(job)
+                        todo += needs_of(jobs[job])
+                self.assertIn("require-qualification", reached, name)
+
+
+if __name__ == "__main__":
+    unittest.main()
