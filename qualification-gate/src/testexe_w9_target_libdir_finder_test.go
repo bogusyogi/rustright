@@ -33,6 +33,9 @@ func TestRetainedTestsUseSelectedRustTargetLibraryDirectory(t *testing.T) {
 		{"cargo test --no-run --target=" + triple, "", ""},
 		{"cargo test --no-run", triple, ""},
 		{"cargo test --no-run --target=" + triple, "other-target", special},
+		{"cargo test --no-run --target=host-tuple", "", ""},
+		{"cargo test --no-run", "host-tuple", ""},
+		{"cargo test --no-run --target=host-tuple", "other-target", special},
 	} {
 		args := tc.args
 		probe := env.with("CARGO_BUILD_TARGET", tc.target)
@@ -61,7 +64,7 @@ func TestRetainedTestsUseSelectedRustTargetLibraryDirectory(t *testing.T) {
 			t.Fatal("could not read retained executable metadata")
 		}
 		got := sets[c.key()].LibDir
-		if !strings.Contains(got, "target-libdir") || strings.Contains(got, triple) != (tc.target != "" || strings.Contains(tc.args, "--target=")) || strings.Contains(got, "other-target") || strings.Contains(got, special) != (tc.toolchain != "") {
+		if !strings.Contains(got, "target-libdir") || strings.Contains(got, triple) != (tc.target != "" || strings.Contains(tc.args, "--target=")) || strings.Contains(got, "other-target") || strings.Contains(got, "host-tuple") || strings.Contains(got, special) != (tc.toolchain != "") {
 			t.Errorf("Rust library query for %q with inherited target %q: got %q", args, tc.target, got)
 		}
 	}
