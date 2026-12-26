@@ -333,6 +333,9 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	if !ok {
 		return 0, 0, false, false
 	}
+	if endOnStop && stopping.Load() {
+		return stepCancelExit, 0, false, true
+	}
 	all := map[string]testSet{}
 	readJSONInto(testExesFile(target), &all)
 	// The broker supplies only this plan's admitted Stage 2 producers.
@@ -375,6 +378,9 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	}()
 	appendLine(logPath, fmt.Sprintf("$ %s\ngate: %d test executable(s) from the build", cmd, len(run)))
 	for _, e := range run {
+		if endOnStop && stopping.Load() {
+			return stepCancelExit, time.Since(started).Seconds(), false, true
+		}
 		dir := either(filepath.IsAbs(e.Dir), e.Dir, filepath.Join(cwd, filepath.FromSlash(e.Dir)))
 		if !isFile(e.Exe) {
 			appendLine(logPath, "gate: the test executable "+e.Exe+" is not there: ask for the build again")
@@ -428,14 +434,8 @@ func libraryVariable() string {
 
 func withPath(env Env, name string, dirs ...string) Env {
 	out := env.with()
-	key := name
-	for k := range out {
-		if strings.EqualFold(k, name) {
-			key = k
-		}
-	}
-	list := slices.DeleteFunc(append(slices.Clone(dirs), out[key]), func(d string) bool { return d == "" })
-	out[key] = strings.Join(list, string(os.PathListSeparator))
+	list := slices.DeleteFunc(append(slices.Clone(dirs), out[name]), func(d string) bool { return d == "" })
+	out[name] = strings.Join(list, string(os.PathListSeparator))
 	return out
 }
 

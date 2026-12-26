@@ -265,19 +265,20 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	got := probe(env, realGo, "env", "GOVERSION")
 	if toolchain == "" || got == toolchain {
 		return realGo, ""
-	}
-	if silent {
+	} else if silent {
 		return "", goSilent
 	}
 	// Check Go's cached toolchain layout (GOMODCACHE/golang.org/toolchain@v0.0.1-<tc>.<os>-<arch>/bin/go).
-	probeRoot := func(in Env) string { return probe(in, realGo, "env", "GOMODCACHE") }
-	roots := []string{env["GOMODCACHE"], probeRoot(env), probeRoot(env.with("GOMODCACHE", ""))}
+	roots := [3]string{env["GOMODCACHE"]}
 	rel := filepath.Join("golang.org", "toolchain@v0.0.1-"+toolchain+"."+runtime.GOOS+"-"+runtime.GOARCH, "bin", "go"+exeSuffix)
-	for i, root := range roots {
-		if root == "" || slices.Contains(roots[:i], root) {
+	for i := range roots {
+		if i > 0 {
+			roots[i] = probe(either(i == 1, env, env.with("GOMODCACHE", "")), realGo, "env", "GOMODCACHE")
+		}
+		if roots[i] == "" || slices.Contains(roots[:i], roots[i]) {
 			continue
 		}
-		if cand := filepath.Join(root, rel); isFile(cand) && probe(env, cand, "env", "GOVERSION") == toolchain {
+		if cand := filepath.Join(roots[i], rel); isFile(cand) && probe(env, cand, "env", "GOVERSION") == toolchain {
 			return cand, ""
 		}
 	}
