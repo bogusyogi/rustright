@@ -1032,18 +1032,18 @@ func TestAGoWorkspaceIsBuiltByOneRunAtATime(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	a, b := &Workspace{ID: "a", Kind: "go"}, &Workspace{ID: "b", Kind: "go"}
 	r := &stageRun{rkey: "k"}
-	free, err := r.lockBuilds([]*Workspace{a}, true)
+	free, err := r.lockBuilds([]*Workspace{a, {ID: "rust", Kind: "cargo"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := r.lockBuilds([]*Workspace{b}, false)
+	other, err := r.lockBuilds([]*Workspace{b})
 	if err != nil {
 		t.Fatal(err)
 	}
 	other()
 	second := make(chan bool)
 	go func() {
-		if again, err := r.lockBuilds([]*Workspace{a}, false); err == nil {
+		if again, err := r.lockBuilds([]*Workspace{a}); err == nil {
 			again()
 		}
 		close(second)

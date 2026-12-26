@@ -217,7 +217,7 @@ func (r *stageRun) preflightInTurn(must bool) (bool, error) {
 
 // lockBuilds is one build at a time of the repository's Rust, and of each of its Go workspaces: each has an outputs folder of its own. A build of
 // Go alone waits only for one that builds the same workspace. The locks are taken in one order, so two builds never wait for each other.
-func (r *stageRun) lockBuilds(selected []*Workspace, rust bool) (func(), error) {
+func (r *stageRun) lockBuilds(selected []*Workspace) (func(), error) {
 	var paths []string
 	for _, ws := range selected {
 		if ws.Kind == "go" {
@@ -225,7 +225,7 @@ func (r *stageRun) lockBuilds(selected []*Workspace, rust bool) (func(), error) 
 		}
 	}
 	slices.Sort(paths)
-	if rust {
+	if slices.ContainsFunc(selected, func(ws *Workspace) bool { return ws.Kind != "go" }) {
 		paths = append([]string{p("builds", r.rkey, "stage.lock")}, paths...)
 	}
 	var held []func()
@@ -243,11 +243,6 @@ func (r *stageRun) lockBuilds(selected []*Workspace, rust bool) (func(), error) 
 		held = append(held, free)
 	}
 	return release, nil
-}
-
-// needsRust is whether a build takes the lock of its repository's Rust: one of Go workspaces alone does not.
-func needsRust(selected []*Workspace) bool {
-	return slices.ContainsFunc(selected, func(ws *Workspace) bool { return ws.Kind != "go" })
 }
 
 // lockRepo is one run at a time for what the lock names: the builds and tests of a repository share its outputs
@@ -284,23 +279,27 @@ func cmdBuild(a *parsed) int {
 	if err := notBuiltHere(run.repo); err != nil {
 		return refused(a, err)
 	}
-	if why := needsCommit(run.repo, run.sha, "a package"); why != "" && a.one("to", "build") == "package" {
-		return refused(a, refusal{why})
+	to := a.one("to", "build")
+	if to == "package" {
+		if why := needsCommit(run.repo, run.sha, "a package"); why != "" {
+			return refused(a, refusal{why})
+		}
 	}
-	holdFolder("build", run.repo, run.sha)
-	defer func() { held.leave() }()
+	defer holdFolder("build", run.repo, run.sha).leave()
 	selected, err := run.selected(a.val["workspace"], false)
 	if err != nil {
 		return refused(a, err)
 	}
-	if run.lintsAlone() && a.one("to", "build") == "build" {
+	if run.lintsAlone() && to == "build" {
 		return run.lintAlone(a)
 	}
 	if len(selected) == 0 {
 		return refused(a, refusal{"no workspace of this commit builds on this system, so nothing would be built"})
 	}
-	if rest := run.notStoredBeside(selected); a.one("to", "build") == "package" && len(rest) > 0 {
-		eprint("a release of this commit also needs, not named here and with no stored pass: " + strings.Join(rest, ", "))
+	if to == "package" {
+		if rest := run.notStoredBeside(selected); len(rest) > 0 {
+			eprint("a release of this commit also needs, not named here and with no stored pass: " + strings.Join(rest, ", "))
+		}
 	}
 	unclaim, err := held.claimBuild(run.rkey, selected)
 	if err != nil {
@@ -317,21 +316,21 @@ func cmdBuild(a *parsed) int {
 		if err == nil && pass && release == nil {
 			asked := now() // waiting behind a build of the same repository is waiting in line: it was in neither figure, so never flagged
 			run.began = either(run.began == 0, asked, run.began)
-			release, err = run.lockBuilds(selected, needsRust(selected))
+			release, err = run.lockBuilds(selected)
 			if run.waited += now() - asked; err == nil {
 				defer release()
 			}
 		}
 		why := ""
 		if err == nil && pass {
-			if code, doc = run.buildAndTest(a.one("to", "build"), selected, !a.flag["json"]); doc != nil {
+			if code, doc = run.buildAndTest(to, selected, !a.flag["json"]); doc != nil {
 				break
 			}
 			why = "moved"
 		} else if run.tries < 3 && !stopping.Load() {
 			why = folderProblem(run.repo, run.sha)
 		}
-		if why == "" || a.one("commit", "") != "" && !pinned || a.one("to", "build") == "package" { // it is asked for one commit, and no other files will do
+		if why == "" || a.one("commit", "") != "" && !pinned || to == "package" { // it is asked for one commit, and no other files will do
 			if err == nil && pass {
 				err = refusal{folderProblem(run.repo, run.sha)}
 			}
@@ -952,7 +951,7 @@ func runCI(a *parsed, route string) int {
 	defer leaveLane()
 	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": run.preflightDigest}
 	if route == "ci" { // remote compiles nothing here, and waits for nobody who does
-		release, err := run.lockBuilds(selected, needsRust(selected))
+		release, err := run.lockBuilds(selected)
 		if err != nil {
 			return refused(a, err)
 		}
