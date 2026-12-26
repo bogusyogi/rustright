@@ -7,19 +7,25 @@ import (
 	"testing"
 )
 
-func TestSetupCanGenerateAnOutputWithoutInvalidatingStagedInputs(t *testing.T) {
-	f := newStagedConsumerFixture(t, "go fixture-staged-setup keep")
-	got := f.run()
-	if readText(filepath.Join(filepath.Dir(f.scratch), "prep-stamp")) != "setup-completed" {
-		t.Fatalf("the fixture setup did not actually complete: %v", got)
+func TestStagedGoWorkspaceMayNotDeclarePerWorkspaceSetup(t *testing.T) {
+	producer := Workspace{ID: "producer", Kind: "node", Build: []Step{{Cmd: "echo producer", Outputs: []string{"a"}}}}
+	consumer := Workspace{ID: "consumer", Kind: "go", Toolchain: "go1.27.5",
+		Inputs: []WorkspaceInput{{Workspace: "producer", Output: "a"}}, Tests: []Step{{Cmd: "go test ./..."}}}
+	parse := func() error {
+		_, err := parseConfig(string(encodeJSON(Config{Workspaces: []Workspace{producer, consumer}})), "fixture")
+		return err
 	}
-	if got["status"] != "pass" || strings.TrimSpace(readText(f.runLog)) != "old-generation" {
-		t.Fatalf("a setup that preserved the staged inputs should run the consumer under the original proof: %v, log %q", got, readText(f.runLog))
+	if err := parse(); err != nil {
+		t.Fatalf("staged Go input without private setup is legal: %v", err)
+	}
+	consumer.Setup = []Step{{Cmd: "echo setup"}}
+	if err := parse(); err == nil || !strings.Contains(err.Error(), "a Go workspace declares b, build and tests, no package or setup") {
+		t.Fatalf("synthetic Go workspace setup should be refused before staging: %v", err)
 	}
 }
 
-func TestSetupOfWorkspaceWithoutInputsDoesNotClaimStagingFolder(t *testing.T) {
-	f := newStagedConsumerFixture(t, "go fixture-staged-setup standalone")
+func TestWorkspaceWithoutInputsDoesNotClaimStagingFolder(t *testing.T) {
+	f := newStagedConsumerFixture(t, true)
 	if err := os.Mkdir(f.scratch, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -29,8 +35,7 @@ func TestSetupOfWorkspaceWithoutInputsDoesNotClaimStagingFolder(t *testing.T) {
 	}
 	got := f.run()
 	if got["status"] != "pass" || strings.TrimSpace(readText(f.runLog)) != "standalone" ||
-		readText(filepath.Join(filepath.Dir(f.scratch), "prep-stamp")) != "setup-completed" ||
 		readText(sentinel) != "unowned" {
-		t.Fatalf("ordinary no-input setup or consumer was changed: %v, log %q", got, readText(f.runLog))
+		t.Fatalf("ordinary no-input consumer or its unrelated folder was changed: %v, log %q", got, readText(f.runLog))
 	}
 }
