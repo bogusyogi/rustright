@@ -226,6 +226,7 @@ func toolMissing(code int, tail string) bool {
 func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	var out strings.Builder
 	c.Stdout = &out
+	c.WaitDelay = 2 * time.Second // a grandchild that left the group and holds stdout does not keep Wait waiting (attack 21, 1)
 	tree := ownTree(c)
 	defer tree.close()
 	if err := tree.start(c); err != nil {

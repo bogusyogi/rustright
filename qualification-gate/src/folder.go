@@ -337,13 +337,23 @@ var stopWait, killWait = 20 * time.Second, 5 * time.Second
 // cancelHeld stops a run by its id, a foreground one and one that waits in line too: it is asked to stop, and killed after 20 seconds.
 // It says whether the run was found, and whether it ended: one that still holds its folder after the kill has not (2026-12-26).
 func cancelHeld(id string) (found, ended bool) {
+	found, ended, _ = cancelHeldB(id)
+	return found, ended
+}
+
+// goneB is whether a process has ended already. Windows lists no start for a process, so every process there counts as there (attack 21, 3).
+func goneB(pid int) bool { return runtime.GOOS != "windows" && leaderStart(pid) == "" }
+
+// cancelHeldB is cancelHeld, and also whether the run had ended by itself: before the stop, or with a pass during the wait. Then nothing was cancelled (attack 21, 3).
+func cancelHeldB(id string) (found, ended, byItself bool) {
 	id = runOf(id)
 	live := append(liveRuns("asked"), liveRuns("running")...)
 	at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
 	if at < 0 {
-		return false, false
+		return false, false, false
 	}
 	pid, _ := num(live[at], "pid")
+	byItself = goneB(int(pid))
 	ends := func(within time.Duration) bool { // a build holds both: one while it is in line and at work, one while it works in the folder
 		for end := time.Now().Add(within); holdsIn("asked", id) || holdsIn("running", id); time.Sleep(100 * time.Millisecond) {
 			if time.Now().After(end) {
@@ -359,5 +369,8 @@ func cancelHeld(id string) (found, ended bool) {
 	}
 	liveRuns("asked") // what a killed one left is ended, and its end recorded, before anyone is told
 	liveRuns("running")
-	return true, ended
+	if rec := readJSON(detachFile(id)); rec["state"] == "pass" { // it passed by itself during the wait
+		byItself = true
+	}
+	return true, ended, byItself
 }

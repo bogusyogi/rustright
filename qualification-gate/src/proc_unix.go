@@ -160,8 +160,16 @@ func endGroup(pid int) {
 	}
 }
 
-// stopRun asks a detached run's process to stop: it ends the steps it owns, and then itself.
-func stopRun(pid int) error { _ = syscall.Kill(pid, syscall.SIGTERM); return nil }
+// signalRunB sends a run's process its signal; a test replaces it (attack 21, 4).
+var signalRunB = syscall.Kill
+
+// stopRun asks a detached run's process to stop: it ends the steps it owns, and then itself. A process that is gone already is no error (attack 21, 4).
+func stopRun(pid int) error {
+	if err := signalRunB(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+		return err
+	}
+	return nil
+}
 
 func onStopRequest(func()) {} // SIGTERM is the request
 

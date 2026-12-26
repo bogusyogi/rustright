@@ -1,1 +1,1 @@
-{"systems": ["linux", "macos"], "part": "one", "test": ["TestJourneyP153InterruptEndsTheCheck", "TestP245CancelWhileTheResultsLockIsWaitedForIsCancelled"], "package": "./e2e"}
+{"systems": ["linux", "windows", "macos"], "part": "small"}

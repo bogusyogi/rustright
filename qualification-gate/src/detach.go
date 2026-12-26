@@ -50,7 +50,9 @@ func noteCancel(id, by string) {
 		return
 	}
 	cur["cancel_requested"], cur["cancelled_by"] = true, by
-	_ = writeJSON(detachFile(id), cur)
+	if err := writeJSON(detachFile(id), cur); err != nil { // the stop is still asked for; the run will end as a failure, not as cancelled (attack 21, 2)
+		eprint("gate: the stop was not recorded in run " + id + "'s record: " + err.Error() + "; the run will end as a failure, not as cancelled")
+	}
 }
 
 func stringsOf(v any) []string {
@@ -288,6 +290,10 @@ func cancelRun(id string) int {
 		fmt.Printf("run %s has no process yet: it stops before its next step, and is not cancelled until then\n", id)
 		return exitFailed
 	}
+	if goneB(int(pid)) { // it ended by itself before the stop: nothing is cancelled (attack 21, 3)
+		fmt.Printf("run %s had ended by itself before the stop: nothing was cancelled\n", id)
+		return exitFailed
+	}
 	asked := stopRun(int(pid)) == nil // a stop that could not be written is not waited for (P050, 26 December 2026)
 	for end := time.Now().Add(20 * time.Second); asked && lockHeld(detachLock(id)) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 	}
@@ -301,6 +307,10 @@ func cancelRun(id string) int {
 		return exitFailed
 	}
 	endOrphans(id)
+	if readJSON(detachFile(id))["state"] == "pass" { // it passed by itself during the wait: a stop does not make that a cancel (attack 21, 3)
+		fmt.Printf("run %s had ended by itself with a pass during the wait: nothing was cancelled\n", id)
+		return exitFailed
+	}
 	finishRun(id, "cancelled", exitUsage, "cancelled by name")
 	fmt.Printf("cancelled run %s\n", id)
 	return exitOK

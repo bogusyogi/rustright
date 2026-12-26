@@ -357,7 +357,11 @@ func cmdCancel(args []string) int {
 	}
 	ensureHome()
 	if id := runOf(args[0]); !isFile(detachFile(id)) { // in the foreground
-		if found, ended := cancelHeld(id); found {
+		if found, ended, byItself := cancelHeldB(id); found {
+			if byItself { // it had ended by itself: a stop did not cancel it (attack 21, 3)
+				fmt.Printf("run %s had ended by itself: nothing was cancelled\n", args[0])
+				return exitFailed
+			}
 			if !ended {
 				eprint("gate cancel: run " + args[0] + " still holds its folder after it was killed: it is not cancelled")
 				return exitFailed
