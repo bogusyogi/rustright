@@ -441,8 +441,8 @@ func cmdStored(args []string) int {
 	if to != "check" && (&stageRun{cfg: cfg}).lintsAlone() && !classAPassed(repo, sha, cfg, named, true) {
 		code = exitFailed // its build is its lints, and leaves no build.json
 	}
-	spaces, required, legacy := M{}, map[string]string{}, "pass"
-	verdict, authored := map[string]string{}, str(build, "commit") // an outputless test can still be attested by the exact linked Stage 3 record
+	spaces, required, legacy, authored := M{}, map[string]string{}, "pass", str(build, "commit")
+	verdict, dirtyPair := map[string]string{}, to != "package" && authored == tree && authored != sha
 	if authored == sha && str(build, "tree") == tree && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
 		for _, row := range objs(tests["outcomes"]) {
 			if str(row, "status") == "pass" {
@@ -468,6 +468,9 @@ func cmdStored(args []string) int {
 			if step.Class == "test" {
 				id := ws.ID + "\x00" + step.Name
 				required[id] = step.Key
+				dirtyPair = dirtyPair && step.Hit && cacheGet(step.Key, func(record M) bool {
+					return str(record, "first_commit") == tree && cfg.firstDirtyCommit(repo, sha, str(record, "dirty_anchor"))
+				})
 				if len(step.Outputs) == 0 && step.Key != "" && verdict[id] == step.Key {
 					continue
 				}
@@ -492,8 +495,8 @@ func cmdStored(args []string) int {
 	}
 	if to != "check" {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			out["tests_status"] = either(authored != "" && authored == str(tests, "commit") && (to != "package" || authored == sha), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
-			code = either(out["tests_status"] != "pass", exitUsage, code)
+			status := either(authored != "" && str(build, "tree") == tree && authored == str(tests, "commit") && (authored == sha || dirtyPair), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
+			out["tests_status"], code = either(dirtyPair && len(required) == 0 && status == "pass", "not-required", status), either(status != "pass", exitUsage, code)
 		} else if _, err := os.Lstat(resultFile(rkey, tree, "test")); !os.IsNotExist(err) {
 			out["tests_status"], code = "missing", exitUsage // an existing or uncheckable receipt is not legacy absence
 		} else { // no record: the cache's word on each test, and the exit codes this verb always had

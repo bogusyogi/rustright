@@ -390,7 +390,10 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 			from += info.Size()
 		}
 		c2, _, out := runLogged(strings.Join(args, " "), false, dir, exeEnv, logPath, left, args...)
-		if c2 != 0 {
+		switch {
+		case stepCancelled(c2):
+			return c2, time.Since(started).Seconds(), false, true
+		case c2 != 0:
 			said := logPart(logPath, from, 28, 7200)
 			how := fmt.Sprintf(either(runtime.GOOS == "windows", "exit status 0x%08X", "exit status %d"), uint32(c2))
 			if out {

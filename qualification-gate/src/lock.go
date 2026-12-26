@@ -94,9 +94,12 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 				return false
 			}
 			owned = true
-			var blocked error
+			waiting, blocked := os.ReadDir(dir) // by name
+			if blocked != nil {
+				l.note(blocked)
+				return false
+			}
 			front, held, all := 0, false, !time.Now().Before(count) // all are counted every 5 s; between, one in front is enough to wait
-			waiting, _ := os.ReadDir(dir)                           // by name
 			for _, w := range waiting {
 				older := filepath.Join(dir, w.Name())
 				if older >= mine.path {

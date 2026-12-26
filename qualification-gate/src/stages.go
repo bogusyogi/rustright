@@ -252,15 +252,8 @@ func needsRust(selected []*Workspace) bool {
 // folders. A run waits for the one before it, and stops waiting when it is told to stop.
 func (r *stageRun) lockRepo(path, what string) (func(), error) {
 	lock := &OsLock{path: path}
-	try, leave := lock.inTurn(what)
-	defer leave()
-	for ; !try(); time.Sleep(100 * time.Millisecond) {
-		if stopping.Load() {
-			return nil, refusal{"cancelled while it waited for " + what}
-		}
-		if err := lock.lasting(); err != nil {
-			return nil, refusal{err.Error()}
-		}
+	if why := takeJobLock(lock, nil, what, 100*time.Millisecond, true); why != "" {
+		return nil, refusal{why}
 	}
 	return lock.release, nil
 }

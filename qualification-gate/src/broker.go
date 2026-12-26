@@ -151,18 +151,19 @@ func laneLock() *OsLock {
 	return &OsLock{path: sharedPath("compile-lane.lock")}
 }
 
-// Both locks can be held by another process. Check the stop conditions after
-// each attempt, including the one that acquires the lock, before doing work.
-func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
+// Job and toolchain waits recheck stop and deadline even on the acquiring poll.
+// Repository waits keep their earlier policy above the same FIFO mechanics.
+func takeJobLock(lock *OsLock, job M, what string, poll time.Duration, repoWait ...bool) string {
+	repo := len(repoWait) != 0 && repoWait[0] // repository waits stop only until admitted
 	try, leave := lock.inTurn(what)
 	defer leave()
 	for {
 		held := try()
-		if endOnStop && stopping.Load() {
+		if either(repo, !held, endOnStop) && stopping.Load() {
 			if held {
 				lock.release()
 			}
-			return "cancelled by name while it waited for " + what
+			return either(repo, "cancelled while it waited for ", "cancelled by name while it waited for ") + what
 		}
 		if d, ok := num(job, "deadline"); ok && now() >= d {
 			if held {
