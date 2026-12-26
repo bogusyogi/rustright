@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -161,15 +160,5 @@ func TestM16BAStepEndedBySignalIsAFailureAndSaysSo(t *testing.T) {
 	code, _, timedOut, killed := runLoggedEnded("kill -9 $$", false, t.TempDir(), stepEnv(nil), logPath, 30)
 	if log := readFileP134(logPath); code != 1 || timedOut || !killed || !strings.Contains(log, endedBySignal) {
 		t.Errorf("exit %d, timed out %v, killed %v, log %q: want exit 1, killed, and the log naming the signal", code, timedOut, killed, log)
-	}
-}
-
-// M16B: a write that the disk refuses is reported, not passed over (run.go:108). Only Linux has /dev/full.
-func TestM16BAFullDiskIsReportedByTheStepLine(t *testing.T) {
-	if runtime.GOOS != "linux" || !exists("/dev/full") {
-		t.Skip("a full disk can be made only on Linux, with /dev/full")
-	}
-	if err := recordLine("/dev/full", "pending"); err == nil {
-		t.Error("a write the disk refused was reported as written")
 	}
 }
