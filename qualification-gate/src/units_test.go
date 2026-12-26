@@ -395,12 +395,12 @@ func TestAFileSomeoneIsReadingIsStillRemoved(t *testing.T) {
 		t.Fatal("a file that was open for a moment was not removed")
 	}
 	// A file that is not there is not waited for: most removals are of those.
-	started := time.Now()
-	if remove(path) {
-		t.Fatal("removing a missing file was reported as done")
+	tries := 0 // counted, not timed: a busy machine can take 200 ms for one try (a missing file would be tried 20 times if it were waited for)
+	if err := settled(func() error { tries++; return os.Remove(path) }); !os.IsNotExist(err) {
+		t.Fatalf("removing a missing file: %v", err)
 	}
-	if took := time.Since(started); took > 200*time.Millisecond {
-		t.Fatalf("removing a missing file took %v", took)
+	if tries != 1 {
+		t.Fatalf("removing a missing file was tried %d times", tries)
 	}
 }
 
@@ -427,9 +427,12 @@ func TestStateReaderAllowsRenameAndReopensTheNewFile(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
-	if got := readJSON(path); got != nil || time.Since(started) > 200*time.Millisecond {
-		t.Fatalf("deleted state returned %v after %v", got, time.Since(started))
+	if got := readJSON(path); got != nil {
+		t.Fatalf("deleted state returned %v", got)
+	}
+	tries := 0 // a missing file is read once: counted through the retry helper that reads use, not timed
+	if err := settled(func() error { tries++; _, err := os.Open(path); return err }); !os.IsNotExist(err) || tries != 1 {
+		t.Fatalf("a missing state file was tried %d times (%v)", tries, err)
 	}
 }
 
@@ -462,9 +465,12 @@ func TestAFileBeingReplacedIsStillRead(t *testing.T) {
 		t.Fatalf("the file was replaced only %d times: this proved nothing", n)
 	}
 	// A file that is not there is not waited for.
-	started := time.Now()
-	if readJSON(path+".absent") != nil || time.Since(started) > 200*time.Millisecond {
-		t.Fatalf("a missing file was read, or waited for (%v)", time.Since(started))
+	if readJSON(path+".absent") != nil {
+		t.Fatal("a missing file was read")
+	}
+	tries := 0 // counted, not timed: a missing file is tried once
+	if err := settled(func() error { tries++; _, err := os.Open(path + ".absent"); return err }); !os.IsNotExist(err) || tries != 1 {
+		t.Fatalf("a missing file was tried %d times (%v)", tries, err)
 	}
 }
 

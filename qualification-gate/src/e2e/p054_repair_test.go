@@ -90,7 +90,11 @@ func TestP054RefusalAtOnce(t *testing.T) {
 	if code != 2 || doc["status"] != "refused" || !strings.Contains(fmt.Sprint(doc["ci"]), "HTTP 422") {
 		t.Errorf("a dispatch GitHub refused: exit %d, %v", code, doc)
 	}
-	if looks := strings.Count(readOr(callLog), "/runs?"); looks != 0 {
+	calls := readOr(callLog)
+	if strings.TrimSpace(calls) == "" { // the dispatch that got the 4xx is in the record: an empty record would pass the look count for nothing
+		t.Fatal("GitHub's stand-in was never asked, so no look at its runs can be counted")
+	}
+	if looks := strings.Count(calls, "/runs?"); looks != 0 {
 		t.Errorf("GitHub's runs were looked for %d times after a 4xx", looks)
 	}
 	if elapsed := time.Since(began); elapsed > 30*time.Second {
@@ -188,6 +192,9 @@ func TestP054UnreadableRecordBindsALiveRun(t *testing.T) {
 	code, doc := gateJSON(t, j.envBox, "remote", "--json")
 	if code != 0 || doc["status"] != "pass" {
 		t.Errorf("an unreadable record with a live run: exit %d, %v", code, doc)
+	}
+	if strings.TrimSpace(readOr(callLog)) == "" { // an empty record would show no dispatch for nothing: GitHub must have been asked about the run
+		t.Fatal("GitHub's stand-in was never asked about the live run")
 	}
 	if sent := strings.Count(readOr(callLog), "/dispatches"); sent != 0 {
 		t.Errorf("the live run was bound, yet the commit was sent %d times", sent)

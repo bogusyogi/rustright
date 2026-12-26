@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,7 +35,10 @@ func TestP049(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := func() int {
-		got, _ := os.ReadFile(calls)
+		got, err := os.ReadFile(calls)
+		if err != nil { // no call at all would count as zero, and a zero passes the "installed again" check for the wrong reason
+			t.Fatalf("the rustc stand-in was never asked: %v", err)
+		}
 		return strings.Count(string(got), "\n")
 	}
 	before := count()
@@ -83,10 +87,16 @@ func TestP049OldMarker(t *testing.T) {
 	if err := writeJSON(filepath.Join(where, ".installed"), M{"rustup_home": root, "pin": pin, "at": now()}); err != nil {
 		t.Fatal(err)
 	}
+	if out, err := exec.Command("rustc", "probe").CombinedOutput(); err != nil { // the stand-in is reached and its record is written before the check
+		t.Fatalf("the rustc stand-in did not run: %v %s", err, out)
+	}
 	if err := installPinned(where, env, now()+30); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(calls)
+	got, err := os.ReadFile(calls)
+	if err != nil || !strings.Contains(string(got), "rustc probe") {
+		t.Fatalf("the rustc stand-in's record cannot be read, so no -vV check proves anything: %v %q", err, got)
+	}
 	if strings.Contains(string(got), "-vV") {
 		t.Fatalf("a toolchain that is on the machine was installed again for an old marker: calls %q", got)
 	}

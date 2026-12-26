@@ -163,7 +163,9 @@ func finishRun(id, state string, code int, why string) {
 	if held != nil && detachedID == id {
 		rec["commit"] = held.rec["commit"] // of the files it built
 	}
-	_ = writeJSON(detachFile(id), rec)
+	if err := writeJSON(detachFile(id), rec); err != nil { // the run's log says so; a status reads it as unknown, not as a verdict (attack 20, 3)
+		eprint("gate: the run's end could not be recorded: " + err.Error())
+	}
 }
 
 // ended keeps how a run in the foreground ended, for whoever waits for it by its id: `gate wait` knew it only while it ran.
@@ -182,7 +184,9 @@ func recordEnd(run M, state string, code int, why string) {
 	if why != "" {
 		rec["reason"] = why
 	}
-	_ = writeJSON(detachFile(str(run, "run_id")), rec)
+	if err := writeJSON(detachFile(str(run, "run_id")), rec); err != nil { // as finishRun: a run whose end is not written reads as unknown (attack 20, 3)
+		eprint("gate: the run's end could not be recorded: " + err.Error())
+	}
 }
 
 // runDetached is the child: it holds the run's lock for as long as it lives, writes its output to the run's log, runs
@@ -191,7 +195,7 @@ func runDetached(id string) (code int) {
 	lock := &OsLock{path: detachLock(id)}
 	rec := readJSON(detachFile(id))
 	route := routes[str(rec, "route")]
-	if rec == nil || route == nil || !lock.acquire() {
+	if rec == nil || route == nil || !lockFor(lock, 5*time.Second) {
 		return exitDown
 	}
 	defer lock.release()
@@ -242,9 +246,14 @@ func runStatus(id string) (rec M, ok bool) {
 	}
 	started, _ := time.Parse(time.RFC3339, str(rec, "started_at"))
 	// The child takes the run's lock before it records its pid, so a lock nobody holds is a dead child once there is a pid.
-	if pid, _ := num(rec, "pid"); rec["state"] == "running" && !lockHeld(detachLock(id)) && (pid > 0 || time.Since(started) > 10*time.Second) {
+	pid, _ := num(rec, "pid")
+	dead := rec["state"] == "running" && !lockHeld(detachLock(id)) && (pid > 0 || time.Since(started) > 10*time.Second)
+	if dead && pid == 0 { // a child that has not taken its lock may be only asleep with the machine, or still starting: it has five seconds (attack 20, 6)
+		dead = !heldFor(detachLock(id), 5*time.Second)
+	}
+	if dead { // an end that was never recorded is unknown, not cancelled: only a stop asked for makes it cancelled (attack 20, 3)
 		endOrphans(id)
-		finishRun(id, "cancelled", exitUsage, "the run's process ended without a result")
+		finishRun(id, "unknown", exitUsage, "the run's process ended and its end was not recorded")
 		rec = readJSON(detachFile(id))
 	}
 	return rec, true
@@ -275,17 +284,51 @@ func cancelRun(id string) int {
 	for end := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		pid, _ = num(readJSON(detachFile(id)), "pid")
 	}
-	if pid > 1 {
-		asked := stopRun(int(pid)) == nil // a stop that could not be written is not waited for (P050, 26 December 2026)
-		for end := time.Now().Add(20 * time.Second); asked && lockHeld(detachLock(id)) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	if pid <= 1 { // nothing to ask: the child reads the request before its next step, and the run is not reported cancelled before it ends (attack 20, 2)
+		fmt.Printf("run %s has no process yet: it stops before its next step, and is not cancelled until then\n", id)
+		return exitFailed
+	}
+	asked := stopRun(int(pid)) == nil // a stop that could not be written is not waited for (P050, 26 December 2026)
+	for end := time.Now().Add(20 * time.Second); asked && lockHeld(detachLock(id)) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	}
+	if lockHeld(detachLock(id)) {
+		killRun(int(pid))
+		for end := time.Now().Add(5 * time.Second); lockHeld(detachLock(id)) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		}
-		if lockHeld(detachLock(id)) {
-			killRun(int(pid))
-			time.Sleep(200 * time.Millisecond)
-		}
+	}
+	if lockHeld(detachLock(id)) { // it lives and holds its folder: saying it is cancelled would be a lie (attack 20, 4)
+		fmt.Printf("run %s still holds its folder after it was killed: it is not cancelled\n", id)
+		return exitFailed
 	}
 	endOrphans(id)
 	finishRun(id, "cancelled", exitUsage, "cancelled by name")
 	fmt.Printf("cancelled run %s\n", id)
 	return exitOK
+}
+
+// cancelAsked is whether a stop has been asked for in the run's record: a step looks before it starts (attack 20, 2).
+func cancelAsked(id string) bool { return readJSON(detachFile(id))["cancel_requested"] == true }
+
+// lockFor takes a lock, trying for up to the time given: a status question takes it for a moment (attack 20, 5).
+func lockFor(lock *OsLock, within time.Duration) bool {
+	for end := time.Now().Add(within); ; time.Sleep(50 * time.Millisecond) {
+		if lock.acquire() {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+	}
+}
+
+// heldFor is whether a lock is held now, or is taken within the time given (attack 20, 6).
+func heldFor(path string, within time.Duration) bool {
+	for end := time.Now().Add(within); ; time.Sleep(50 * time.Millisecond) {
+		if lockHeld(path) {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+	}
 }

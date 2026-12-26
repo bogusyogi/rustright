@@ -1,6 +1,7 @@
 package e2e_test
 
 import (
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -50,15 +51,21 @@ func TestJourneyT5EveryStepPrintsItsTime(t *testing.T) {
 // `exec.Command("gh", "release", "list").Run()`.
 func TestJourneyT2BuildAndPreflightCauseNoDeployment(t *testing.T) {
 	j := newJourney(t)
-	_, callLog := j.installMockGH()
+	binDir, callLog := j.installMockGH()
 	j.step("a build and a preflight call no release or deployment tool", func(t *testing.T) {
 		j.clear()
 		j.plan(planOf(nil, space("ws", map[string]any{"b": []string{stepCmd("pass")}, "build": []string{stepCmd("pass")}})))
 		j.commit("two passing steps")
+		// The stand-in records every call it gets: one of its own proves the record is there, so an empty record below means no call.
+		_ = exec.Command(filepath.Join(binDir, "gh"+exeExt), "probe").Run()
 		j.say(0, "preflight")
 		j.say(0, "build", "--workspace", "ws")
-		if calls := readOr(callLog); calls != "" {
-			t.Errorf("a build or a preflight called a deployment tool:\n%s", calls)
+		calls := readOr(callLog)
+		if !strings.Contains(calls, "probe\n") {
+			t.Fatalf("the gh stand-in's record does not show its own probe: %q", calls)
+		}
+		if rest := strings.ReplaceAll(calls, "probe\n", ""); rest != "" {
+			t.Errorf("a build or a preflight called a deployment tool:\n%s", rest)
 		}
 	})
 }

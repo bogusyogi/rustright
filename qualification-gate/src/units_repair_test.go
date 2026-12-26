@@ -42,8 +42,11 @@ func TestP109PlanningStartsFewGitProcesses(t *testing.T) {
 	if err != nil || len(planned) != 400 {
 		t.Fatalf("plan: %d items, %v", len(planned), err)
 	}
-	log, _ := os.ReadFile(calls)
-	if used := strings.Count(string(log), "\n"); used > 25 {
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatalf("the git stand-in was never asked, so the count proves nothing: %v", err) // a stand-in that is not on PATH shows no calls at all
+	}
+	if used := strings.Count(string(log), "\n"); used < 1 || used > 25 {
 		t.Fatalf("planning 400 checks started %d git processes; it should be a fixed number, one per distinct folder at most", used)
 	}
 }
