@@ -13,7 +13,7 @@ import (
 func TestM16BCommandsThatCannotRunEndWith127(t *testing.T) {
 	isolatedGate(t)
 	for _, c := range []struct{ name, cmd, why string }{
-		{"not plain words", `echo "a"`, "not plain words"},
+		{"not plain words", "echo a; echo b", "not plain words"}, // a ';' is shell syntax: command.Words refuses it, so it is not run at all
 		{"no such program", "no-such-program-m16b", "could not start"},
 	} {
 		logPath := filepath.Join(t.TempDir(), "step.log")

@@ -33,6 +33,12 @@ func init() {
 	if len(os.Args) == 3 && os.Args[1] == "second-signal-16b" {
 		detachedID = os.Args[2]
 		watchStopSignals()
+		go func() { // the first request is taken once it is set; only then is a second one not lost in the runtime's pending signal
+			for !stopping.Load() {
+				time.Sleep(10 * time.Millisecond)
+			}
+			fmt.Println("stopping")
+		}()
 		fmt.Println("ready")
 		time.Sleep(time.Hour)
 		os.Exit(0)
@@ -127,10 +133,14 @@ func TestM16BASecondStopRequestRecordsWhoEndedTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	if line, _ := bufio.NewReader(out).ReadString('\n'); line != "ready\n" {
+	lines := bufio.NewReader(out)
+	if line, _ := lines.ReadString('\n'); line != "ready\n" {
 		t.Fatalf("the process did not start: %q", line)
 	}
 	_ = cmd.Process.Signal(os.Interrupt)
+	if line, _ := lines.ReadString('\n'); line != "stopping\n" {
+		t.Fatalf("the first stop request was not taken: %q", line)
+	}
 	_ = cmd.Process.Signal(os.Interrupt)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
