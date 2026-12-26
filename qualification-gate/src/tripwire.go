@@ -94,7 +94,7 @@ func realTool(name string) string {
 	for _, dir := range slices.DeleteFunc(filepath.SplitList(os.Getenv("PATH")), gateShimPath) {
 		for _, ext := range exts {
 			prog := filepath.Join(dir, name+ext)
-			if st, err := os.Stat(prog); err == nil && !st.IsDir() {
+			if st, err := os.Stat(prog); filepath.Dir(prog) != "." && err == nil && !st.IsDir() {
 				absolute, err := filepath.Abs(prog)
 				return either(err == nil, absolute, prog)
 			}
