@@ -95,7 +95,7 @@ func (r *stageRun) preflightPassed() bool {
 		return false
 	}
 	var doc M
-	if raw := readJSONInto(resultFile(r.rkey, r.tree, "preflight"), &doc); raw != nil && str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
+	if raw := readJSONInto(resultFile(r.rkey, r.tree, "preflight"), &doc); raw != nil && str(doc, "schema") == "rustright.preflight/1" && str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
 		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named, false) {
 		r.preflightDigest, r.preflightReceipt = sha256Hex(raw), string(raw)
 		return true

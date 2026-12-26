@@ -135,7 +135,7 @@ func detachRun(route string, a *parsed, args []string) int {
 // cancelled, whatever the code of the process that stopped.
 func finishRun(id, state string, code int, why string) {
 	rec := readJSON(detachFile(id))
-	if rec == nil || rec["state"] != "running" {
+	if str(rec, "run_id") != id || rec["state"] != "running" {
 		return
 	}
 	if rec["cancel_requested"] == true || isFile(detachCancel(id)) {
@@ -305,7 +305,8 @@ func cmdCancel(args []string) int {
 		return cancelAnswer(label, false)
 	}
 	finishRun(id, "cancelled", exitUsage, "cancelled by name")
-	return cancelAnswer(label, readJSON(detachFile(id))["state"] == "cancelled")
+	rec = readJSON(detachFile(id))
+	return cancelAnswer(label, str(rec, "run_id") == id && rec["state"] == "cancelled" && rec["exit_code"] == float64(exitUsage))
 }
 
 func cancelAnswer(label string, stopped bool) int {

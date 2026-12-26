@@ -428,10 +428,10 @@ func cmdStored(args []string) int {
 	out["build_status"] = storedBuildStatus(build, tree, "")
 	id := a.one("workspace", "")
 	if digest, receipt := admittedPreflight(build, id); to != "check" && build != nil &&
-		(out["preflight_digest"] != digest || str(doc, "status") != "pass" || str(doc, "tree") != tree) {
+		(out["preflight_digest"] != digest || str(doc, "schema") != "rustright.preflight/1" || str(doc, "status") != "pass" || str(doc, "tree") != tree) {
 		var admitted M
 		if sha256Hex([]byte(receipt)) == digest && json.Unmarshal([]byte(receipt), &admitted) == nil && str(admitted, "tree") == tree &&
-			str(admitted, "status") == "pass" && (id == "" || slices.Contains(strs(admitted["named"]), id)) {
+			str(admitted, "schema") == "rustright.preflight/1" && str(admitted, "status") == "pass" && (id == "" || slices.Contains(strs(admitted["named"]), id)) {
 			out["preflight_digest"] = digest
 		} else {
 			out["preflight_digest"], code = "", exitFailed

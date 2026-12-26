@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -130,15 +129,14 @@ func goReady(ws *Workspace, cwd string, env Env, left float64) string {
 	if left <= 0 {
 		return "workspace " + ws.ID + ": the request's deadline has passed"
 	}
-	goBin, why := fetchGoBin(ws.Toolchain, env, now()+left)
+	deadline := now() + left
+	goBin, why := fetchGoBin(ws.Toolchain, env, deadline)
 	if why != "" {
 		return fmt.Sprintf("workspace %s: %s", ws.ID, why)
 	}
-	c := exec.Command(goBin, "env", "GOVERSION")
-	c.Dir, c.Env = cwd, env.list()
-	quiet(c)
-	if code, out, ok := capture(c, time.Duration(min(left, goAnswerS)*float64(time.Second))); !ok {
-		return "workspace " + ws.ID + ": " + goSilent
+	env["PATH"] = filepath.Dir(goBin) + string(os.PathListSeparator) + env["PATH"]
+	if code, out, ok := goProbe(goBin, cwd, env, deadline, "env", "GOVERSION"); !ok {
+		return "workspace " + ws.ID + ": " + either(code == -1, "the request's deadline has passed", goSilent)
 	} else if code != 0 || strings.TrimSpace(out) != ws.Toolchain {
 		return fmt.Sprintf("workspace %s pins Go %s; this machine's go is %q", ws.ID, ws.Toolchain, strings.TrimSpace(out))
 	}
@@ -428,9 +426,6 @@ func execute(job M, jobDir string, pause func()) M {
 			if value := os.Getenv(key); value != "" {
 				env[key] = value
 			}
-		}
-		if goBin, why := fetchGoBin(ws.Toolchain, env, now()+capFor(job, ws)); why == "" && goBin != "" {
-			env["PATH"] = filepath.Dir(goBin) + string(os.PathListSeparator) + env["PATH"]
 		}
 		if why := goReady(ws, cwd, env, capFor(job, ws)); why != "" {
 			return refuse(why)

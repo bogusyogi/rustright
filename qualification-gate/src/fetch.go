@@ -245,6 +245,16 @@ func cargoManifest(src, dir string) string {
 // for a Go of the wrong version, "" (24 December 2026).
 const goSilent, goAnswerS = "go did not start, or gave no answer in time, as on a machine that is too busy. That says nothing of its version: run the gate again", 60.0
 
+func goProbe(bin, cwd string, env Env, deadline float64, args ...string) (int, string, bool) {
+	c := exec.Command(bin, args...)
+	c.Dir, c.Env = cwd, env.list()
+	quiet(c)
+	if left := deadline - now(); left > 0 {
+		return capture(c, time.Duration(min(left, goAnswerS)*float64(time.Second)))
+	}
+	return -1, "", false // no process started because there was no time
+}
+
 func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	realGo := realTool("go")
 	if realGo == "" {
@@ -252,15 +262,8 @@ func fetchGoBin(toolchain string, env Env, deadline float64) (string, string) {
 	}
 	silent := false
 	probe := func(in Env, bin string, args ...string) string {
-		left := deadline - now()
-		if left <= 0 {
-			return ""
-		}
-		c := exec.Command(bin, args...)
-		c.Env = in.with("GOTOOLCHAIN", "local").list()
-		quiet(c)
-		code, out, ok := capture(c, time.Duration(min(left, goAnswerS)*float64(time.Second)))
-		silent = !ok
+		code, out, ok := goProbe(bin, "", in.with("GOTOOLCHAIN", "local"), deadline, args...)
+		silent = either(!ok && code == -1, silent, !ok)
 		return either(ok && code == 0, strings.TrimSpace(out), "")
 	}
 	got := probe(env, realGo, "env", "GOVERSION")
