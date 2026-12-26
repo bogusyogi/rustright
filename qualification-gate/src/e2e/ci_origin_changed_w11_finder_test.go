@@ -47,11 +47,9 @@ func TestGateRefusesDispatchWhenOriginChangesAfterAdmission(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(calls, "repos/"+replacement+"/git/ref/heads/main") {
-				t.Fatalf("no second branch/visibility check of the changed origin: %s\n%s%s", calls, going.out(), going.err())
-			}
-			if exit != 2 || strings.Contains(calls, "/dispatches") {
-				t.Errorf("origin drift should refuse without dispatch: exit %d, calls:\n%s\n%s%s", exit, calls, going.out(), going.err())
+			if exit != 2 || strings.Contains(calls, "/dispatches") ||
+				strings.Contains(calls, "repos/"+replacement) || !strings.Contains(going.out(), "origin changed after CI admission") {
+				t.Errorf("origin drift should refuse before contacting the new target: exit %d, calls:\n%s\n%s%s", exit, calls, going.out(), going.err())
 			}
 		})
 	}

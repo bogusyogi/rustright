@@ -125,8 +125,8 @@ func TestCIStopFencesNewDispatchAndKeepsAnAcceptedRun(t *testing.T) {
 					t.Errorf("wrong attempt persisted: %v", doc)
 				}
 			case "stopped before POST":
-				if code == exitOK || posts != 0 {
-					t.Errorf("observed stop still dispatched: exit=%d posts=%d reply=%v\n%s", code, posts, got, calls)
+				if code == exitOK || calls != "" {
+					t.Errorf("observed stop still contacted provider: exit=%d reply=%v\n%s", code, got, calls)
 				}
 			case "stopped with accepted ID":
 				if id, _ := num(got, "workflow_run_id"); code == exitOK || posts != 1 || watches != 0 || id != 117 ||
