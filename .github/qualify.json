@@ -1,1 +1,1 @@
-{"systems": ["linux"], "part": "mutate", "pieces": 12, "piece": 2}
+{"systems": ["linux"], "part": "one", "test": ["TestDispatchWaitsOutASecondaryLimit", "TestDispatchRefusesAPermissionAtOnce"], "package": "./e2e"}
