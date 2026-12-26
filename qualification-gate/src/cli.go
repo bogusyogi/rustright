@@ -532,7 +532,7 @@ func storedBuildStatus(doc M, tree, workspace string) string {
 }
 
 // OD-10: validate linked receipt structure and selected outcomes; nil required checks structure only.
-func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]string) string {
+func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]string, rosters ...map[string][2]int) string {
 	raw, _ := doc["outcomes"].([]any)
 	typed, _ := doc["outcomes"].([]M)
 	bound := str(doc, "schema") == testReceiptSchema && str(doc, "tree") == tree && buildDigest != "" && str(doc, "build_digest") == buildDigest
@@ -549,15 +549,19 @@ func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]stri
 		if str(row, "workspace") == "" || n < 1 || stepName("test", n-1) != str(row, "name") || needed && (seen[key] || got == "pass" && (want == "" || str(row, "key") != want)) {
 			return "missing"
 		}
-		if !needed {
+		if !needed && len(rosters) == 0 {
 			continue
 		}
+		if len(rosters) != 0 {
+			id, roster := str(row, "workspace"), rosters[0]
+			roster[id] = [2]int{either(seen[key] || roster[id][0] < 0, -1, roster[id][0]+1), max(roster[id][1], n)}
+		}
 		seen[key] = true
-		if got != "pass" && status == "pass" {
+		if needed && got != "pass" && status == "pass" {
 			status = either(got == "fail" || got == "failed" || got == "pending" || got == "cancelled", got, "missing")
 		}
 	}
-	return either(len(seen) != len(required), "missing", status)
+	return either(required != nil && len(seen) != len(required), "missing", status)
 }
 
 func repoFromArgs(pos []string) (string, error) {

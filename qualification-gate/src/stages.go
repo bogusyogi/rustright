@@ -827,9 +827,10 @@ func tellPulse(flag string) {
 // keepEarlier carries unnamed workspaces only from a linked pair, read under results.lock.
 func (r *stageRun) keepEarlier(build, test M) {
 	wasBuild, wasTest := readJSON(resultFile(r.rkey, r.tree, "build")), readJSON(resultFile(r.rkey, r.tree, "test"))
+	roster := map[string][2]int{} // unique count and highest canonical ordinal per donor workspace
 	if storedBuildStatus(wasBuild, r.tree, "") == "missing" || r.sha == "" || str(wasBuild, "commit") != r.sha || str(wasTest, "commit") != r.sha ||
 		str(wasBuild, "run_id") == "" || str(wasBuild, "preflight_digest") == "" ||
-		linkedTestsStatus(wasTest, r.tree, resultDigest(r.rkey, r.tree, "build"), nil) != "pass" { // shape/link only; never a donor test verdict
+		linkedTestsStatus(wasTest, r.tree, resultDigest(r.rkey, r.tree, "build"), nil, roster) != "pass" { // shape/link only; never a donor test verdict
 		return
 	}
 	mine := build["workspaces"].(M)
@@ -837,21 +838,18 @@ func (r *stageRun) keepEarlier(build, test M) {
 	kept, receipts := map[string]bool{}, M{}
 	for id, space := range earlier {
 		was, _ := space.(M)
-		if r.cfg.workspace(id) == nil || mine[id] != nil || was == nil {
+		if ws := r.cfg.workspace(id); ws == nil || mine[id] != nil || was == nil || roster[id] != [2]int{len(ws.Tests), len(ws.Tests)} {
 			continue
 		}
 		digest, receipt := admittedPreflight(wasBuild, id)
 		delete(was, "preflight_digest")
 		if digest != str(build, "preflight_digest") {
-			was["preflight_digest"], receipts[digest] = digest, receipt
+			was["preflight_digest"], receipts[digest], build["preflight_receipts"] = digest, receipt, receipts
 		}
 		mine[id], kept[id] = was, true
 		if str(was, "status") != "pass" {
 			build["status"] = "fail"
 		}
-	}
-	if len(receipts) > 0 {
-		build["preflight_receipts"] = receipts
 	}
 	outcomes, pass := test["outcomes"].([]M), test["counts"].(M)["pass"].(int) // testDoc just measured the selected rows
 	for _, row := range objs(wasTest["outcomes"]) {
@@ -875,12 +873,10 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 			if strings.HasPrefix(str(step, "name"), "test:") {
 				continue
 			}
-			row := M{"name": step["name"], "status": stageStatus(str(step, "status")), "seconds": step["seconds"], "folder": "", "sha256": M{}}
+			sums, found := step["sha256"]
+			row := M{"name": step["name"], "status": stageStatus(str(step, "status")), "seconds": step["seconds"], "folder": either(found, str(step, "artifacts"), ""), "sha256": either[any](found, sums, M{})}
 			if stopped(step) { // a step that never started has no log to look in
 				row["reason"], row["tail"] = str(step, "reason"), str(step, "tail")
-			}
-			if sums, found := step["sha256"]; found {
-				row["sha256"], row["folder"] = sums, str(step, "artifacts")
 			}
 			ok = ok && row["status"] == "pass"
 			steps = append(steps, row)
