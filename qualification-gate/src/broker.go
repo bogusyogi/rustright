@@ -158,15 +158,11 @@ func takeJobLock(lock *OsLock, job M, what string, poll time.Duration, repoWait 
 	for {
 		held := try()
 		if either(repo, !held, endOnStop) && stopping.Load() {
-			if held {
-				lock.release()
-			}
+			lock.release()
 			return either(repo, "cancelled while it waited for ", "cancelled by name while it waited for ") + what
 		}
 		if d, ok := num(job, "deadline"); ok && now() >= d {
-			if held {
-				lock.release()
-			}
+			lock.release()
 			return "over-deadline: the request's time (G16) ran out while it waited for " + what
 		}
 		if held {
@@ -725,10 +721,16 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, expected str
 			return false, "inputs: " + at + " is a link or junction: inputs are staged only in a real folder"
 		}
 	}
-	if tracked, _ := gitRun(repo, nil, "", "ls-tree", "--name-only", sha, "--", path.Join(ws.Dir, ".gate-inputs")); strings.TrimSpace(tracked) != "" {
+	if tracked, err := gitRun(repo, nil, "", "ls-tree", "--name-only", sha, "--", path.Join(ws.Dir, ".gate-inputs")); err != nil {
+		return false, "inputs: could not check the reserved folder in the commit: " + err.Error()
+	} else if strings.TrimSpace(tracked) != "" {
 		return false, "inputs: the commit has a .gate-inputs of its own in " + ws.Dir + ", the gate's folder for inputs"
 	} else if info, err := os.Lstat(root); err == nil && (!info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0) {
 		return false, "inputs: " + root + " is a link, junction or file, not the gate's folder"
+	}
+	if i := slices.IndexFunc(refs, func(r inputRef) bool { return r.Sha256 == "" }); i >= 0 {
+		r := refs[i]
+		return false, fmt.Sprintf("input %s of %s has not passed and been stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
 	}
 	if err := dropInputs(root); err != nil {
 		return true, "inputs: the last job's copies could not be removed: " + err.Error()
@@ -738,8 +740,6 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, expected str
 		dst := filepath.Join(root, r.Workspace, filepath.FromSlash(r.Rel))
 		if in, err := filepath.Rel(root, dst); err != nil || in == ".." || strings.HasPrefix(in, ".."+string(filepath.Separator)) || filepath.IsAbs(in) {
 			return true, "inputs: " + r.Workspace + "/" + r.Rel + " is not inside .gate-inputs"
-		} else if r.Sha256 == "" {
-			return true, fmt.Sprintf("input %s of %s has not passed and been stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
 		} else if err := copyFile(p("artifacts", r.Key, filepath.FromSlash(r.Rel)), dst); err != nil {
 			return true, "inputs: " + err.Error()
 		} else if fileDigest(dst) != r.Sha256 {
