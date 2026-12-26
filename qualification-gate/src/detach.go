@@ -209,13 +209,8 @@ func runDetachedPublishing(id string, publish func(string, any) error) (code int
 	return route(args)
 }
 
-// runStatusByID is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
+// observeRun returns a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
 // cancelled, and what its steps left running is ended. ok is false for an id that is no run's.
-func runStatusByID(id string) (M, bool) {
-	rec, _, ok := observeRun(id, false)
-	return rec, ok
-}
-
 func observeRun(id string, preferAsked bool) (rec M, foreground, ok bool) {
 	if id == "" || strings.ContainsAny(id, `/\`) {
 		return nil, false, false
@@ -248,6 +243,9 @@ func observeRun(id string, preferAsked bool) (rec M, foreground, ok bool) {
 			finishRun(id, "cancelled", exitUsage, "the run's process ended without a result")
 			rec = readJSON(detachFile(id))
 		}
+	}
+	if lock.err != nil {
+		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's lock cannot be read: " + lock.err.Error()}, false, true
 	}
 	return rec, false, true
 }
@@ -306,11 +304,11 @@ func cancelObserved(args []string, observe func(string, bool) (M, bool, bool)) i
 		return exitFailed
 	}
 	pid, _ := num(rec, "pid")
-	for end := time.Now().Add(5 * time.Second); pid == 0 && lockHeld(detachLock(id)) && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); pid == 0 && lockHeld(detachLock(id), true) && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		pid, _ = num(readJSON(detachFile(id)), "pid")
 	}
 	lock := &OsLock{path: detachLock(id)}
-	if !cancelProcess(int(pid), func() bool { return lockHeld(lock.path) }) || !lock.acquire() {
+	if !cancelProcess(int(pid), func() bool { return lockHeld(lock.path, true) }) || !lock.acquire() {
 		return cancelAnswer(label, false)
 	}
 	defer lock.release()

@@ -261,7 +261,7 @@ func cmdStatus(args []string) int {
 		return exitUsage
 	}
 	ensureHome()
-	rec, ok := runStatusByID(runOf(a.pos[0]))
+	rec, _, ok := observeRun(runOf(a.pos[0]), false)
 	if !ok {
 		eprint("gate status: no such run: " + a.pos[0])
 		return exitUsage
@@ -289,7 +289,7 @@ func cmdWait(args []string) int {
 	for len(pending) > 0 && time.Now().Before(deadline) {
 		pending = slices.DeleteFunc(pending, func(label string) bool {
 			id := runOf(label)
-			rec, ok := runStatusByID(id)
+			rec, _, ok := observeRun(id, false)
 			switch {
 			case !ok:
 				eprint("gate wait: no such run: " + label)

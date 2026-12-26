@@ -923,8 +923,10 @@ func runCI(a *parsed, route string) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	if err := notBuiltHere(run.repo); err != nil && route == "ci" {
-		return refused(a, err)
+	if route == "ci" {
+		if err := notBuiltHere(run.repo); err != nil {
+			return refused(a, err)
+		}
 	}
 	defer holdFolder(route, run.repo, run.sha).leave()
 	selected, err := run.selected(a.val["workspace"], route == "remote") // remote takes no --workspace: CI runs every workspace
@@ -1018,11 +1020,11 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string) (int, M) {
 	}
 	url := fmt.Sprintf("https://github.com/%s/actions/runs/%d", slug, started.ID)
 	deadline := time.Now().Add(6 * time.Hour)
-	sent["workflow_run_id"], sent["url"] = started.ID, url
+	sent["workflow_run_id"], sent["workflow_run_attempt"], sent["url"] = started.ID, 1, url
 	failures, limits := 0, 0
 	for delay := time.Second; !stopping.Load() && time.Now().Before(deadline); delay = min(delay*2, 15*time.Second) {
 		pause := delay
-		out, code, ok := ghCall(30*time.Second, "api", "-i", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, started.ID),
+		out, code, ok := ghCall(30*time.Second, "api", "-i", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d/attempts/1", slug, started.ID),
 			"--jq", `.status + " " + .head_sha + " " + (.conclusion // "")`)
 		if stopping.Load() || !time.Now().Before(deadline) {
 			break // a watch already stopped cannot certify a late reply
@@ -1037,7 +1039,7 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string) (int, M) {
 				return stop("the completed run at %s reports no conclusion", url)
 			case f[0] == "completed":
 				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": id, "workflow": wf,
-					"workflow_run_id": started.ID, "url": url, "status": "completed", "conclusion": f[2]}
+					"workflow_run_id": started.ID, "workflow_run_attempt": 1, "url": url, "status": "completed", "conclusion": f[2]}
 				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
 					return stop("could not write the receipt: %v", err)
 				}

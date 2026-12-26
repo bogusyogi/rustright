@@ -157,3 +157,9 @@ func TestWaitStillObservesReceiptPublishedDuringItsGrace(t *testing.T) {
 		t.Fatalf("receipt published during wait exited %d, want pass", got)
 	}
 }
+
+// Projection for fixtures that do not need foreground provenance.
+func runStatusByID(id string) (M, bool) {
+	rec, _, ok := observeRun(id, false)
+	return rec, ok
+}

@@ -49,11 +49,11 @@ func (l *OsLock) release() {
 	}
 }
 
-// lockHeld is true when some live process holds that lock.
-func lockHeld(path string) bool {
+// lockHeld is conservative unless the caller asks for proved peer contention.
+func lockHeld(path string, onlyPeer ...bool) bool {
 	probe := &OsLock{path: path}
 	defer probe.release()
-	return !probe.acquire()
+	return !probe.acquire() && (len(onlyPeer) == 0 || !onlyPeer[0] || probe.err == nil)
 }
 
 // acquireSoon takes a lock, allowing for a client that is holding it for an instant to ask whether anyone else does.
