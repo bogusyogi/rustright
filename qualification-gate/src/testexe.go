@@ -337,9 +337,9 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	readJSONInto(testExesFile(target), &all)
 	// The broker supplies only this plan's admitted Stage 2 producers.
 	maps.DeleteFunc(all, func(k string, _ testSet) bool { return len(retained) != 0 && !retained[0][k] })
-	if unsupported := c.format != "" && c.format != "human"; c.doc || c.noRun || unsupported {
+	if unsupported, extraBare := c.format != "" && c.format != "human", len(c.filters) > 1; c.doc || c.noRun || unsupported || extraBare {
 		proved := all[c.docKey()].Lib && !c.noRun && !unsupported && len(c.kinds)+len(c.filters)+len(c.tail) == 0
-		why := either(proved, "the matching doctests passed in Stage 2", "no passing Stage 2 doctest evidence for this command")
+		why := either(extraBare, "Cargo accepts at most one bare TESTNAME; put additional test arguments after --", either(proved, "the matching doctests passed in Stage 2", "no passing Stage 2 doctest evidence for this command"))
 		appendLine(logPath, "$ "+cmd+"\ngate: "+either(c.noRun, "Stage 3 must run tests, not use --no-run", either(unsupported, "Stage 3 runs test executables directly and cannot emit this Cargo message format", why)))
 		return either(proved, 0, 101), 0, false, true
 	}
