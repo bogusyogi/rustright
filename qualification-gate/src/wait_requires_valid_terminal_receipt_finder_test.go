@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // Readable JSON is not necessarily a valid result. L111 must name the
@@ -19,6 +20,9 @@ func TestWaitRefusesMalformedTerminalRunReceipt(t *testing.T) {
 		{"missing state", M{"run_id": id, "exit_code": 0}, false},
 		{"foreign run", M{"run_id": "different-run", "state": "pass", "status": "pass", "exit_code": 0}, false},
 		{"contradictory verdict", M{"run_id": id, "state": "fail", "status": "fail", "exit_code": 0}, false},
+		{"contradictory JSON pass", M{"run_id": id, "state": "fail", "status": "pass", "exit_code": 1}, false},
+		{"contradictory JSON fail", M{"run_id": id, "state": "pass", "status": "fail", "exit_code": 0}, false},
+		{"missing JSON status", M{"run_id": id, "state": "pass", "exit_code": 0}, false},
 		{"fractional exit", M{"run_id": id, "state": "pass", "status": "pass", "exit_code": 0.1}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -31,10 +35,10 @@ func TestWaitRefusesMalformedTerminalRunReceipt(t *testing.T) {
 			got := cmdWait([]string{id, "--timeout", "1"})
 			rec, found := runStatusByID(id)
 			if tc.ok {
-				if !found || got != exitOK || rec["state"] != "pass" {
+				if !found || got != exitOK || rec["state"] != "pass" || rec["status"] != "pass" {
 					t.Fatalf("coherent receipt was not accepted: exit=%d receipt=%v", got, rec)
 				}
-			} else if !found || got != exitUsage || rec["state"] != "unreadable" || !strings.Contains(str(rec, "reason"), path) {
+			} else if !found || got != exitUsage || rec["state"] != "unreadable" || rec["status"] != "fail" || !strings.Contains(str(rec, "reason"), path) {
 				t.Fatalf("malformed receipt was not named and refused: exit=%d receipt=%v", got, rec)
 			}
 			if readText(path) != string(payload) {
@@ -117,5 +121,39 @@ func TestRunStatusBindsRunningReceiptToRequestedID(t *testing.T) {
 				t.Error("observation rewrote the run receipt")
 			}
 		})
+	}
+}
+
+// Missing labels must share the user's wait budget, not each borrow a separate
+// one-second observation window before the command checks its deadline again.
+func TestWaitSpendsOneBudgetAcrossMissingLabels(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	const own = "already-complete"
+	recordEnd(own, M{"run_id": own}, "pass", exitOK, "")
+	if got := cmdWait([]string{own, "--timeout", "1"}); got != exitOK {
+		t.Fatalf("ordinary ready receipt exited %d, want pass", got)
+	}
+
+	start := time.Now()
+	got := cmdWait([]string{"never-one", "never-two", "never-three", "never-four", own, "--timeout", "1"})
+	if elapsed := time.Since(start); got != exitTimeout || elapsed >= 3*time.Second {
+		t.Fatalf("one-second wait exited %d after %s; want timeout without per-label grace periods", got, elapsed)
+	}
+}
+
+func TestWaitStillObservesReceiptPublishedDuringItsGrace(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	const id = "not-yet-published"
+	result := make(chan error, 1)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		result <- writeJSON(detachFile(id), M{"run_id": id, "state": "pass", "status": "pass", "exit_code": 0})
+	}()
+	got := cmdWait([]string{id, "--timeout", "2"})
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if got != exitOK {
+		t.Fatalf("receipt published during wait exited %d, want pass", got)
 	}
 }
