@@ -47,7 +47,7 @@ func notBuiltHere(root string) error {
 		return refusal{err.Error()}
 	}
 	if main := mainFolder(root); main != "" {
-		return buildsInOnePlace(root, main)
+		return refusal{fmt.Sprintf("worktree: builds run only in the main checkout %s. Merge this branch there, build it there, then remove this worktree: git worktree remove %s. gate preflight runs here", main, root)}
 	}
 	home := either(reposRoot != "", reposRoot, map[string]string{"darwin": "/Volumes/D/claude", "windows": `D:\Claude`}[runtime.GOOS])
 	workspace, err := os.Stat(home)

@@ -529,7 +529,7 @@ func cmdStandard(args []string) int {
 		return exitUsage
 	}
 	var broken []string
-	files, err := filesAsked(repo, "")
+	files, err := filesAsked(repo, "", 0)
 	if err == nil {
 		broken, err = standardCommit(repo, files)
 	}

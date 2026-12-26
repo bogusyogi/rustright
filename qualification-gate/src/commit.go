@@ -170,11 +170,15 @@ func diskID(repo string) (string, error) {
 }
 
 // filesAsked is the id of what a request is about: the revision it names, or the files on disk.
-func filesAsked(repo, rev string) (string, error) {
-	if rev != "" {
-		return resolveRev(repo, rev)
+func filesAsked(repo, rev string, deadline float64) (string, error) {
+	if rev == "" {
+		return diskID(repo)
 	}
-	return diskID(repo)
+	sha, err := gitRunUntil(repo, nil, "", deadline, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	if raw, hexErr := hex.DecodeString(rev); err != nil && hexErr == nil && len(raw) >= 20 {
+		sha, err = gitRunUntil(repo, nil, "", deadline, "rev-parse", "--verify", "--quiet", rev+"^{tree}")
+	}
+	return strings.TrimSpace(sha), err
 }
 
 // diskTree is git's id for the files on disk, less the ignored ones. git reads them through an index of the gate's own: the caller's is not touched.
@@ -237,15 +241,6 @@ func hiddenIn(listing string) (files []string) {
 
 // notCounted is what no step reads and no run answers for: the gate's own staged inputs and Legion's notes.
 var notCounted = []string{":(exclude,glob)**/.gate-inputs/**", ":(exclude,glob)**/.legion/**"}
-
-// resolveRev is the commit a caller names, or the files of one that diskID named to a run in the background.
-func resolveRev(repo, rev string) (string, error) {
-	sha, err := gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
-	if raw, hexErr := hex.DecodeString(rev); err != nil && hexErr == nil && len(raw) >= 20 {
-		return gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{tree}")
-	}
-	return sha, err
-}
 
 func commonDir(repo string) (string, error) {
 	common, err := gitLine(repo, "rev-parse", "--git-common-dir")

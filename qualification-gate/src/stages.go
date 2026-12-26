@@ -389,10 +389,6 @@ func (r *stageRun) notStoredBeside(selected []*Workspace) (rest []string) {
 	return rest
 }
 
-func buildsInOnePlace(worktree, main string) refusal {
-	return refusal{fmt.Sprintf("worktree: builds run only in the main checkout %s. Merge this branch there, build it there, then remove this worktree: git worktree remove %s. gate preflight runs here", main, worktree)}
-}
-
 // selected is the named workspaces in output order; naming none is refused, except for gate remote (every: CI runs all).
 func (r *stageRun) selected(only []string, every bool) ([]*Workspace, error) {
 	if len(setOf(only)) != len(only) {
@@ -940,6 +936,9 @@ func runCI(a *parsed, route string) int {
 	slug, why := remoteSource(run.repo, run.sha, ref)
 	if why != "" {
 		return refused(a, refusal{why})
+	}
+	if kind, err := ghRun("api", "repos/"+slug+"/contents/.github/workflows/"+run.cfg.CI.Workflow, "--jq", ".type"); err != nil || kind != "file" {
+		return refused(a, refusal{"cannot verify " + run.cfg.CI.Workflow + " on GitHub's default branch, as workflow dispatch requires"})
 	}
 	unclaim, err := held.claimBuild(run.rkey, selected)
 	if err != nil {

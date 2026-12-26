@@ -383,7 +383,7 @@ func cmdStored(args []string) int {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
 	}
-	sha, err := filesAsked(repo, a.one("commit", ""))
+	sha, err := filesAsked(repo, a.one("commit", ""), 0)
 	if err != nil {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
@@ -569,7 +569,7 @@ func requestedCommit(a *parsed) (repo, sha string, err error) {
 	if repo, err = repoFromArgs(a.pos); err != nil {
 		return "", "", refusal{fmt.Sprintf("not a git repository: %v", err)}
 	}
-	if sha, err = filesAsked(repo, a.one("commit", "")); err != nil {
+	if sha, err = filesAsked(repo, a.one("commit", ""), 0); err != nil {
 		return "", "", refusal{fmt.Sprintf("no such commit: %v", err)}
 	}
 	return repo, sha, nil

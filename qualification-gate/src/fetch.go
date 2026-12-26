@@ -370,8 +370,10 @@ func execDependency(repoPath, rev, lane string, want []string, offline bool, tim
 	if err != nil {
 		return M{"status": "error", "error": "not a git repository: " + err.Error()}, exitUsage
 	}
-	sha, err := filesAsked(repo, either(lane == "fetch", rev, ""))
-	if err != nil {
+	sha, err := filesAsked(repo, either(lane == "fetch", rev, ""), deadline)
+	if now() >= deadline {
+		return M{"status": "timeout", "error": "request deadline reached while resolving the checkout", "workspaces": []M{}}, exitTimeout
+	} else if err != nil {
 		return M{"status": "error", "error": either(lane == "fetch", "no such commit: ", "cannot read the files: ") + err.Error()}, exitUsage
 	}
 	cfg, source, err := resolveConfig(repo, sha)
