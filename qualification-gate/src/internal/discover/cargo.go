@@ -226,7 +226,7 @@ func (f *finder) lintChecks() (checks []outCheck, installs []any) {
 		}
 		var pkg struct{ Scripts, Dependencies, DevDependencies map[string]string }
 		manifest := f.read(name)
-		if json.Unmarshal([]byte(strings.TrimPrefix(manifest, "\ufeff")), &pkg) != nil { // P226: refused, not skipped, so its lint and typecheck cannot go silently absent
+		if json.Unmarshal([]byte(JSONText(manifest)), &pkg) != nil { // P226: refused, not skipped, so its lint and typecheck cannot go silently absent
 			if f.unread == nil {
 				f.unread = fmt.Errorf("%s cannot be read, so its lint and typecheck would not run: fix the JSON", name)
 			}
@@ -641,4 +641,10 @@ func (f *finder) holdsCargo(entry string) bool {
 		}
 	}
 	return false
+}
+
+// JSONText is a manifest's text as JSON reads it: a byte order mark is not JSON, so it is left off (A20-2). Discovery and the
+// standard's install check both read package.json through this one function.
+func JSONText(text string) string {
+	return strings.TrimPrefix(text, "\ufeff")
 }
