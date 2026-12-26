@@ -30,6 +30,7 @@ func newStagedConsumerFixture(t *testing.T, setupCommand ...string) stagedConsum
 		held = previous
 	})
 	r := newRepo(t)
+	r.write(".gitignore", "/consumer/prep-stamp\n") // ordinary untracked paths are deliberately treated as checkout changes
 	r.write("producer/input", "producer checkout")
 	r.write("consumer/input", "consumer checkout")
 	sha := r.commit()
@@ -42,6 +43,8 @@ func newStagedConsumerFixture(t *testing.T, setupCommand ...string) stagedConsum
 		cfg.Workspaces[1].Setup = []Step{{Cmd: setupCommand[0], Reads: []string{"consumer/input"}, Outputs: []string{"prep-stamp"}}}
 		if strings.HasSuffix(setupCommand[0], " standalone") {
 			cfg.Workspaces[1].Inputs = nil
+		} else if strings.HasSuffix(setupCommand[0], " late") {
+			cfg.Workspaces[1].B = []Step{{Cmd: "go fixture-staged-arm cargo clippy"}} // only the test-binary Go stand-in runs
 		}
 	}
 	toolBin, swaps := t.TempDir(), t.TempDir()
@@ -119,14 +122,21 @@ func TestActiveConsumerStagesEachAdmittedProducerGeneration(t *testing.T) {
 
 // stagedNativeGo is the native go stand-in used by this fixture on all three systems.
 func stagedNativeGo(settings string) int {
+	if os.Args[1] == "fixture-staged-arm" {
+		if os.WriteFile("prep-stamp", []byte("lint-invalidated"), 0o644) != nil {
+			return 2
+		}
+		return 0
+	}
 	if os.Args[1] == "fixture-staged-setup" {
-		if len(os.Args) > 2 && os.Args[2] == "rewrite" {
+		repeated := len(os.Args) > 2 && os.Args[2] == "late" && readText("prep-stamp") == "lint-invalidated"
+		if repeated || len(os.Args) > 2 && os.Args[2] == "rewrite" {
 			input := filepath.Join(".gate-inputs", "producer", "payload")
 			if os.Chmod(input, 0o644) != nil || os.WriteFile(input, []byte("setup-replacement\n"), 0o644) != nil || os.Chmod(input, 0o555) != nil {
 				return 2
 			}
 		}
-		if os.WriteFile("prep-stamp", []byte("setup-completed"), 0o644) != nil {
+		if os.WriteFile("prep-stamp", []byte(either(repeated, "setup-repeated", "setup-completed")), 0o644) != nil {
 			return 2
 		}
 		return 0

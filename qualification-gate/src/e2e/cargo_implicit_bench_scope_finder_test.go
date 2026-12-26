@@ -42,8 +42,12 @@ func TestImplicitCargoBenchesCannotPassByDroppingBenchedLibrary(t *testing.T) {
 		setPlan("--all-targets", "--benches")
 		j.commit("broader compiler artifact evidence must not omit the failed benched library")
 		code, doc = gateJSON(t, j.envBox, "build", "--workspace", "app", "--json")
-		if code == 0 || at(doc, "test", "outcomes", 0, "status") == "pass" {
-			t.Errorf("broader producer silently omitted the benched library: exit %d, %v", code, doc)
+		log, _ = at(doc, "test", "outcomes", 0, "log").(string)
+		raw, err = os.ReadFile(log)
+		const exactProof = "implicit --benches requires an exact Stage 2 --benches --no-run proof"
+		if code == 0 || at(doc, "test", "outcomes", 0, "status") == "pass" || err != nil ||
+			(!strings.Contains(string(raw), failure) && !strings.Contains(string(raw), exactProof)) {
+			t.Errorf("broader producer must run the failed library or report the exact proof needed: exit %d, log error %v, %v", code, err, doc)
 		}
 	})
 }
