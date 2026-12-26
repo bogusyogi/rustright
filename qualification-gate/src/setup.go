@@ -40,7 +40,7 @@ func keptTimes(cwd string, outputs []string) func() {
 				}
 				if info, err := d.Info(); err == nil && d.IsDir() {
 					names, _ := os.ReadDir(path)
-					do(path, fmt.Sprint(names), info.ModTime())
+					do(path, fmt.Sprintf("%q", names), info.ModTime())
 				} else if err == nil {
 					do(path, fileDigest(path), info.ModTime())
 				}
