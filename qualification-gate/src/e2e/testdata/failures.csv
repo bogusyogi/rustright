@@ -572,3 +572,16 @@ L491,gate,A detached run whose pid could not be recorded ran on and could neithe
 L492,gate,"A refusal by GitHub that could not be recorded was hidden, and the next ask sent the same request again",26 December 2026,The message says so,TestAttack24RefusalNotRecordedSaysSo
 L493,gate,"The figures of a build were summed over its workspaces, so the time and the cache of one app could not be read",26 December 2026,"Each workspace has its seconds, crates built and reused, and steps answered from the store",TestAttack22WorkspacesEachHaveTheirFigures
 L494,gate,"A build that was refused or moved after it had begun left no row, and a slow preflight was on no list",26 December 2026,Every build that began writes its row; a preflight has one too,TestAttack22ABuildThatBeganWritesItsRow
+L495,gate,A build kept its pass although an ignored file it was built from had changed: the web build and the engines of five desktop apps,26 December 2026,A pass keeps the names and sums of the files Cargo notes beside the finished program and the commit does not hold; one that differs runs the step again,TestJourneyWebStepFeedsCargo
+L496,gate,The time expected for a build was a few seconds after some builds that had run nothing,26 December 2026,Only builds that ran a step count,TestSix1RowsThatRanNothingDoNotCount
+L497,gate,A run whose steps had all passed while it was being stopped was called cancelled,26 December 2026,It stays a pass,TestSix1CompletePassStaysAPass
+L498,gate,A record that could not be written was called a missing program of the machine,26 December 2026,The disk is named as the cause,TestSix1OwnerRecordRefusalIsNotAMissingTool
+L499,gate,A clock set back lengthened a wait by the same time,26 December 2026,The wait is counted from its start,TestSix1ClockSetBackDoesNotLengthenAWait
+L500,gate,A check or a setup step could clear Go's caches or run a tool of its own,26 December 2026,The rule for steps holds there too,TestSix1SetupAndChecksRefuseGoEnvC
+L501,gate,"Go flags with two dashes, or -overlay, -exec and -mod=mod after go, passed",26 December 2026,Both spellings are refused; -ldflags stays allowed,TestSix1GoFlagsAfterGoC
+L502,gate,GOTOOLCHAIN=local was refused although the gate sets it itself,26 December 2026,It is allowed,TestSix1GoToolchainLocalC
+L503,gate,A comment that named go test in a workflow counted as compiling,26 December 2026,Comments are not read,TestSix1CommentsAreNotCompilesC
+L504,gate,A dry run of cargo release was refused as publishing,26 December 2026,Only --execute and -x publish,TestSix1CargoReleaseNeedsExecuteC
+L505,gate,Any branch with a green commit could start the hosted release and got its secrets,26 December 2026,The first job refuses everything but main,.github/scripts/release_b2_d_test.py > TheWorkflowRefusesEveryBranchButMain.test_the_first_job_refuses_a_ref_other_than_main
+L506,gate,The release compiled its five files with raw go build,26 December 2026,It takes them from the gate's store,.github/scripts/release_b2_d_test.py > GateCompilesTheNatives.test_release_local_runs_no_go_build_of_its_own
+L507,gate,Missing files were added to a release that was public already,26 December 2026,A public release is changed by no run,.github/scripts/release_local_resume_test.py > ASecondTryOfTheSameCommit.test_a_public_release_holding_other_files_is_refused_and_never_changed
