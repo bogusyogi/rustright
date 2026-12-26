@@ -16,6 +16,8 @@ The driver does, in order:
 | --- | --- | --- |
 | Take | Mac | the five natives from Gate's store: `gate stored --to package --json` (Gate's `package` step of `qualification-gate-src` in `.gate.toml`: `GOOS`/`GOARCH` per target, `-X main.commit=$GATE_COMMIT`, `CGO_ENABLED=0`). Each file is checked against its sum; the driver compiles nothing |
 | Check Windows | Mac and Dell | the packaged `gate.exe` digest equals the digest of the `gate.exe` the Dell's Gate built for this commit (`gate stored --to build --json` on the Dell) |
+
+**When the two `gate.exe` files differ.** Go writes its build settings into the program (`go version -m`: `CGO_ENABLED`, `-trimpath`, `-buildvcs`, `-ldflags`, `GOAMD64`, the toolchain). The release then stops and names the lines that differ. Fix it in `.gate.toml`: the Dell's `build` command for `windows` and the Mac's `package` command for `windows-x86_64` must set the same `CGO_ENABLED`, `GOFLAGS` and flags. `.github/scripts/gate_build_settings_test.py` fails when they do not match. Then run `gate build` for the commit on both machines again: nothing is signed or published from the old pair.
 | Check RightKit | Mac | `packages/release/package.json` of the RightKit checkout is the version `right-release.config.mjs` pins (`rightkitRelease`) |
 | Sign and notarize | Mac | `sign-macos.mjs` (Developer ID `6KLGD3LLKF`, hardened runtime), then `notarize-macos.mjs --no-staple` with the `apple-dev-notary` keychain profile |
 | Sign and finalize | Dell, over `ssh win` | `tools/release-dell.ps1`: `sign-windows.mjs` on `gate.exe` (Microsoft Artifact Signing), then `direct-release finalize`. Fresh temp folder, removed after |

@@ -36,6 +36,24 @@ class TheRunnerRefusesASkip(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("0 skipped", done.stdout)
 
+    def test_a_run_that_finds_no_test_ends_with_1(self):
+        done = run_on({"notes.txt": "no tests here\n"})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("0 tests", done.stdout)
+        self.assertIn("zero tests is a failure", done.stderr)
+
+    def test_a_pattern_that_matches_no_file_ends_with_1(self):
+        folder = tempfile.mkdtemp(prefix="runner-check-")
+        try:
+            with open(os.path.join(folder, "passing_test.py"), "w", encoding="utf-8") as handle:
+                handle.write("import unittest\n\n\nclass Passing(unittest.TestCase):\n"
+                             "    def test_passes(self):\n        self.assertTrue(True)\n")
+            miss = subprocess.run([sys.executable, RUNNER, "renamed_*.py", folder], text=True, capture_output=True, timeout=120)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertEqual(miss.returncode, 1, miss.stdout + miss.stderr)
+        self.assertIn("zero tests is a failure", miss.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ recorded verification evidence.
 | 1 | `gate preflight` | Runs every check that compiles nothing; a check that tries to compile fails. Passes are cached, except what a release asks of the machine (`release-*`), which every build of the app asks again. Web lints and type checks are left to `gate build`. | `preflight.json` |
 | 2 | `gate build` | Needs a passing preflight, runs the web lints and type checks of the packages those workspaces read, and builds only the workspaces named with `--workspace` (none named is refused, listing them; to build all, name all). One build compiles Rust at a time on the machine (the compile lane, a lock beside the shared build folder), whatever the kind of the workspace whose step names Cargo. A repository with lints and no workspace is linted; `--to package` also runs the `package` steps. | `build.json` |
 | 3 | `gate build` | Runs the tests from what Stage 2 kept; tests take no compile lane. | `test.json` |
-| 4 | `gate ci`, `gate remote` | `ci` is Stages 1 to 3 and then the commit's CI workflow, watched to its conclusion; `remote` is Stage 1 and the workflow, and waits for no local build. | `ci.json` |
+| 4 | `gate ci`, `gate remote` | `ci` is Stages 1 to 3 and then the commit's CI workflow, watched to its conclusion; `remote` is Stage 1 and the workflow, and waits for no local build. | `ci-<commit>.json` |
 
 Each file carries the digest of the one before it (`preflight_digest`, `build_digest`, `test_digest`), so
 `gate stored` can say whether a commit's record is whole. A commit whose `test.json` lacks a passing outcome for a
