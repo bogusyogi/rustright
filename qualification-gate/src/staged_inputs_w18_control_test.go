@@ -1,0 +1,133 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type stagedConsumerFixture struct {
+	run         func() M
+	putProducer func(string)
+	runLog      string
+	scratch     string
+	switchFile  string
+}
+
+func newStagedConsumerFixture(t *testing.T) stagedConsumerFixture {
+	t.Helper()
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	t.Setenv("GATE_DISK_FLOOR_MB", "0")
+	previous := held
+	held = nil
+	t.Cleanup(func() {
+		if held != nil {
+			held.leave()
+		}
+		held = previous
+	})
+	r := newRepo(t)
+	r.write("producer/input", "producer checkout")
+	r.write("consumer/input", "consumer checkout")
+	sha := r.commit()
+	cfg := &Config{repo: r.dir, sha: sha, Workspaces: []Workspace{
+		{ID: "producer", Dir: "producer", Kind: "node", TimeoutS: 30, Reads: []string{"producer/input"}, Build: []Step{{Cmd: "echo producer", Outputs: []string{"payload"}}}},
+		{ID: "consumer", Dir: "consumer", Kind: "go", TimeoutS: 30, Toolchain: "go1.27.5", Reads: []string{"consumer/input"},
+			Inputs: []WorkspaceInput{{Workspace: "producer", Output: "payload"}}, Build: []Step{{Cmd: "gate-staged-consumer"}}},
+	}, Checks: []Check{{ID: "check", Cmd: "echo preflight", Kind: "node", Dir: ".", Reads: []string{"consumer/input"}}}}
+	toolBin, swaps := t.TempDir(), t.TempDir()
+	runLog, switchFile := filepath.Join(swaps, "consumer.log"), filepath.Join(swaps, "switch")
+	toolSettings := filepath.Join(swaps, "go-settings.json")
+	t.Setenv("FINDER_STAGED_NATIVE", toolSettings)
+	cfg.Env = []string{"FINDER_STAGED_NATIVE"}
+	plans, err := workspacePlan(r.dir, sha, cfg, &cfg.Workspaces[0], "build", false)
+	if err != nil || len(plans) != 1 {
+		t.Fatalf("producer plan: %v, %v", plans, err)
+	}
+	producer := plans[0]
+	current, currentSeal := p("artifacts", producer.Key, "payload"), sumsFile(producer.Key)
+	next, nextSeal := filepath.Join(swaps, "next"), filepath.Join(swaps, "next-seal")
+	if err := writeJSON(toolSettings, M{"switch": switchFile, "next": next, "next_seal": nextSeal, "current": current, "current_seal": currentSeal}); err != nil {
+		t.Fatal(err)
+	}
+	slowTool(t, "go") // Native fixture binary, not a Windows batch file passed to exec.Command.
+	writeFakeTool(t, toolBin, "gate-staged-consumer", "cat .gate-inputs/producer/payload >> \""+runLog+"\"\n",
+		"type .gate-inputs\\producer\\payload >>\""+runLog+"\"\r\n")
+	t.Setenv("PATH", toolBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	target := t.TempDir()
+	putProducer := func(bytes string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(target, "payload"), []byte(bytes), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if why := copyOutputs(target, producer); why != "" || !outputsStored(producer.Key, producer.Outputs) {
+			t.Fatalf("producer publication: %q", why)
+		}
+	}
+	putProducer("new-generation\n")
+	for dst, src := range map[string]string{next: current, nextSeal: currentSeal} {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dst, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putProducer("old-generation\n")
+	cachePut(producer.Key, "build", "producer", sha, "producer-fixture", 0, "")
+	checks, err := planChecks(r.dir, sha, cfg, []string{"consumer"}, false)
+	if err != nil || len(checks) != 1 {
+		t.Fatalf("preflight fixture: %v, %v", checks, err)
+	}
+	cachePut(checks[0].key, "check", "check", sha, "", 0, "")
+	cfg.workspaceContext(&cfg.Workspaces[1]) // finish tool identity before the runtime Go readiness call
+	run := func() M {
+		job := M{"repo": r.dir, "commit": sha, "workspace": "consumer", "to": "build", "id": "consumer-fixture",
+			"steps_digest": cfg.digest(), "list": stepList(func() (*Config, string, error) { return cfg, "fixture", nil })}
+		return execute(job, t.TempDir(), func() {})
+	}
+	return stagedConsumerFixture{run, putProducer, runLog, filepath.Join(r.dir, "consumer", ".gate-inputs"), switchFile}
+}
+
+func TestActiveConsumerStagesEachAdmittedProducerGeneration(t *testing.T) {
+	f := newStagedConsumerFixture(t)
+	for _, generation := range []string{"old-generation", "new-generation"} {
+		if generation != "old-generation" {
+			f.putProducer(generation + "\n")
+		}
+		result := f.run()
+		if result["status"] != "pass" || !strings.HasSuffix(strings.TrimSpace(readText(f.runLog)), generation) {
+			t.Fatalf("active consumer did not stage %s: %v; log %q", generation, result, readText(f.runLog))
+		}
+	}
+}
+
+// stagedNativeGo is the native go stand-in used by this fixture on all three systems.
+func stagedNativeGo(settings string) int {
+	data := readJSON(settings)
+	switchFile := str(data, "switch")
+	if exists(switchFile) {
+		for dst, src := range map[string]string{"current": "next", "current_seal": "next_seal"} {
+			bytes, err := os.ReadFile(str(data, src))
+			if err != nil || writeBytes(str(data, dst), bytes) != nil {
+				return 2
+			}
+		}
+		if err := os.Remove(switchFile); err != nil {
+			return 2
+		}
+	}
+	if os.Args[1] == "version" {
+		fmt.Println("go version go1.27.5 fixture")
+	} else {
+		fmt.Println("go1.27.5")
+		if len(os.Args) > 3 && os.Args[3] == "GOROOT" {
+			fmt.Println(filepath.Dir(os.Args[0]))
+		}
+	}
+	return 0
+}
