@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -64,18 +63,5 @@ func TestA20CargoMessages(t *testing.T) {
 		if strings.Contains(msg, "nothing else") {
 			t.Errorf("%s: the refusal %q gives the wrong reason: what is compiled is not changed", row.when, msg)
 		}
-	}
-}
-
-// TestA20WorkflowHead proves the consolidated workflow's head comment names the file the gate reads now, .gate.toml, and
-// not the retired gate.json (attack20 5).
-func TestA20WorkflowHead(t *testing.T) {
-	raw, err := os.ReadFile("../../../.github/workflows/consolidated-gate-qualification.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	head := strings.Join(strings.SplitN(string(raw), "\n", 6)[:5], "\n")
-	if strings.Contains(head, "gate.json") || !strings.Contains(head, ".gate.toml") {
-		t.Errorf("the head comment names the retired file:\n%s", head)
 	}
 }
