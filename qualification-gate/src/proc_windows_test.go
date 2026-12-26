@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestShellPreservesQuotedCommandAndArguments(t *testing.T) {
