@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -163,18 +162,18 @@ func short(v any) string {
 
 func lastN[T any](items []T, n int) []T { return items[max(0, len(items)-n):] }
 
-var crateLine = regexp.MustCompile(`(?m)^ *(Compiling|Checking|Fresh) `)
-
 // crateCount is what a step's Cargo output says of the shared build folder: the crates it built and the ones it reused.
 func crateCount(log string) string {
-	lines, reused := crateLine.FindAllStringSubmatch(log, -1), 0
-	for _, line := range lines {
-		reused += either(line[1] == "Fresh", 1, 0)
+	built, reused := 0, 0
+	for line := range strings.SplitSeq(log, "\n") {
+		line = strings.TrimLeft(line, " ")
+		built += either(strings.HasPrefix(line, "Compiling ") || strings.HasPrefix(line, "Checking "), 1, 0)
+		reused += either(strings.HasPrefix(line, "Fresh "), 1, 0)
 	}
-	if len(lines) == 0 {
+	if built+reused == 0 {
 		return ""
 	}
-	return fmt.Sprintf("  crates: %d built, %d reused (%d%%)", len(lines)-reused, reused, 100*reused/len(lines))
+	return fmt.Sprintf("  crates: %d built, %d reused (%d%%)", built, reused, 100*reused/(built+reused))
 }
 
 func printSteps(steps []M, indent string) {
@@ -494,7 +493,7 @@ func cmdStored(args []string) int {
 	}
 	if to != "check" {
 		if out["test_digest"] != "" || out["build_status"] == "missing" && (buildDigest != "" || !absent("build")) { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			status := either(authored != "" && out["build_status"] != "missing" && authored == str(tests, "commit") && (authored == sha || dirtyPair), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
+			status := linkedTestsStatus(tests, tree, either(authored != "" && out["build_status"] != "missing" && authored == str(tests, "commit") && (authored == sha || dirtyPair), buildDigest, ""), required)
 			out["tests_status"], code = either(dirtyPair && len(required) == 0 && status == "pass", "not-required", status), either(status != "pass", exitUsage, code)
 		} else if to == "package" || !absent("test") {
 			out["tests_status"], code = "missing", exitUsage // packages need Stage 3; an unreadable receipt is not legacy absence
@@ -536,9 +535,9 @@ func storedBuildStatus(doc M, tree, workspace string) string {
 func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]string) string {
 	raw, _ := doc["outcomes"].([]any)
 	typed, _ := doc["outcomes"].([]M)
-	rows := objs(doc["outcomes"])
-	if digest := str(doc, "build_digest"); str(doc, "schema") != testReceiptSchema || str(doc, "tree") != tree || digest == "" || digest != buildDigest ||
-		(raw == nil && typed == nil || raw != nil && len(raw) != len(rows) || slices.ContainsFunc(typed, func(row M) bool { return row == nil })) {
+	bound := str(doc, "schema") == testReceiptSchema && str(doc, "tree") == tree && buildDigest != "" && str(doc, "build_digest") == buildDigest
+	rows := objs(either(bound, doc["outcomes"], nil))
+	if !bound || raw == nil && typed == nil || raw != nil && len(raw) != len(rows) || slices.ContainsFunc(typed, func(row M) bool { return row == nil }) {
 		return "missing"
 	}
 	status, seen := "pass", map[string]bool{}

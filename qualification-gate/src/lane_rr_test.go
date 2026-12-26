@@ -90,6 +90,15 @@ func TestAStepSaysWhatItBuiltAndWhatItReused(t *testing.T) {
 	}
 }
 
+func TestCargoTelemetryMatchesOnlyLiteralRowPrefixes(t *testing.T) {
+	log := "\tFresh not-indented-by-spaces\n Fresh\tmissing-literal-space\n not a Fresh row\n" +
+		strings.Repeat(" ", 70000) + "Compiling large indentation" + strings.Repeat("x", 70000) + "\r\n" +
+		"Checking compiled\n  Fresh crate-with-no-final-newline"
+	if got := crateCount(log); got != "  crates: 2 built, 1 reused (33%)" {
+		t.Fatalf("incorrect literal Cargo row count: %q", got)
+	}
+}
+
 // L333: a lock whose file cannot be opened was taken for one another build holds, and a build waited for ever for nobody.
 func TestALockThatCannotBeOpenedIsNamedAndNotWaitedFor(t *testing.T) {
 	was := lockFaultFor

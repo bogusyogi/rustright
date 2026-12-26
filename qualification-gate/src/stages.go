@@ -428,6 +428,11 @@ func (r *stageRun) selected(only []string, every bool) ([]*Workspace, error) {
 	return out, nil
 }
 
+func compileQueueWaits(queue string) bool {
+	waiting, _ := os.ReadDir(queue)
+	return slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(queue, w.Name()), true) })
+}
+
 // buildAndTest runs each workspace as the runner runs a job, in this process: Stage 2 of every one that compiles Rust in one turn of
 // the compile lane, then Stage 3 without it. The lane went back after each, and other apps compiled between the parts of one build
 // (Adrian, 22 December 2026). It writes build.json and test.json, and gives the exit code and the document it answers with.
@@ -536,12 +541,8 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
 				continue
 			}
-			if after == "" && first != "" {
-				queue := laneLock().path + ".queue"
-				waiting, _ := os.ReadDir(queue)
-				if slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(queue, w.Name()), true) }) {
-					after = first
-				}
+			if after == "" && first != "" && compileQueueWaits(laneLock().path+".queue") {
+				after = first
 			}
 			part.job["after"], part.job["deadline"] = after, deadline
 			part.done, _ = part.next()
