@@ -75,14 +75,51 @@ if NAME == "git":
     else:
         refuse("unexpected " + joined)
 elif NAME == "gh":
+    # The release is kept in the view file: create, upload, delete-asset and edit change it, as GitHub would.
+    import hashlib
+    import json
+    state = os.environ["STUB_VIEW"]
+
+    def load():
+        with open(state, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def store(doc):
+        with open(state, "w", encoding="utf-8") as handle:
+            json.dump(doc, handle)
+
+    def files_of(args):
+        made = []
+        for arg in args:
+            if os.path.isfile(arg):
+                with open(arg, "rb") as handle:
+                    data = handle.read()
+                made.append({"name": os.path.basename(arg), "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()})
+        return made
+
     if ARGS[:2] == ["release", "view"]:
-        if not os.environ["STUB_VIEW"]:
+        if not os.path.exists(state):
             refuse("release not found")
-        with open(os.environ["STUB_VIEW"], encoding="utf-8") as view:
+        with open(state, encoding="utf-8") as view:
             sys.stdout.write(view.read())
     elif ARGS[:2] == ["release", "download"]:
         shutil.copy(os.path.join(os.environ["FIX"], "checksums.json"), ARGS[ARGS.index("--dir") + 1])
-    elif ARGS[:2] not in (["release", "upload"], ["release", "create"]):
+    elif ARGS[:2] == ["release", "create"]:
+        store({"tagName": ARGS[2], "targetCommitish": os.environ["STUB_HEAD"], "isDraft": "--draft" in ARGS, "assets": files_of(ARGS)})
+    elif ARGS[:2] == ["release", "upload"]:
+        doc, new = load(), files_of(ARGS)
+        doc["assets"] = [a for a in doc["assets"] if a["name"] not in [n["name"] for n in new]] + new
+        store(doc)
+    elif ARGS[:2] == ["release", "delete-asset"]:
+        doc = load()
+        doc["assets"] = [a for a in doc["assets"] if a["name"] != ARGS[3]]
+        store(doc)
+    elif ARGS[:2] == ["release", "edit"]:
+        doc = load()
+        if "--draft=false" in ARGS:
+            doc["isDraft"] = False
+        store(doc)
+    else:
         refuse("unexpected " + " ".join(ARGS))
 elif NAME == "ssh":
     command = ARGS[-1]
@@ -100,7 +137,7 @@ elif NAME == "go":
     # The built gate answers `version` as the real one does: its version and the commit it was stamped with.
     out = ARGS[ARGS.index("-o") + 1]
     with open(out, "w", encoding="utf-8") as binary:
-        binary.write("#!/bin/sh\\necho 'simple-gate " + os.environ["STUB_VERSION"] + " " + os.environ["STUB_HEAD"] + "'\\n")
+        binary.write("#!/bin/sh\\necho 'simple-gate " + os.environ["STUB_BUILT_VERSION"] + " " + os.environ["STUB_BUILT_COMMIT"] + "'\\n")
     os.chmod(out, 0o755)
 elif NAME not in ("gate", "codesign", "ditto"):
     refuse("no such stand-in")
@@ -141,7 +178,7 @@ def view_assets(digests=True, extra=()):
 
 
 def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=SHA, origin=SHA, status="",
-                git_dir=".git", common=".git", parent=None, rk_status=""):
+                git_dir=".git", common=".git", parent=None, rk_status="", cli_version=VERSION, built=None):
     """Starts the whole script once in a fresh folder. Returns the finished process and the stand-ins' log.
 
     The checkout's answers (branch, HEAD, origin/main, status, git dirs) are the stand-ins' too; parent puts the folder elsewhere."""
@@ -157,8 +194,9 @@ def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=
             f"    assets: [{{ name: \"{ASSET}\" }}],\n"
             "    bootstrap: { macosTeamId: \"TEAMID\", acceptedPosixManifestSigners: [{ id: \"k1\", publicKeyPem: \"PUB\" }] },\n"
             "  },\n};\n")
-    with open(os.path.join(root, "qualification-gate", "src", "cli.go"), "w", encoding="utf-8") as handle:
-        handle.write("package main\n\n// version is the gate's version.\nvar version = \"" + VERSION + "\"\n")
+    if cli_version is not None:  # None: the file is missing
+        with open(os.path.join(root, "qualification-gate", "src", "cli.go"), "w", encoding="utf-8") as handle:
+            handle.write("package main\n\n// version is the gate's version.\nvar version = \"" + cli_version + "\"\n")
     with open(os.path.join(root, ".github", "scripts", "require_qualification.py"), "w", encoding="utf-8") as handle:
         handle.write("import sys\nsys.exit(0)\n")
     for name, body in RK_FILES.items():
@@ -196,9 +234,10 @@ def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=
         "STUB_GIT_COMMON": common,
         "STUB_RK_SHA": RK_SHA,
         "STUB_RK_STATUS": rk_status,  # the RightKit folder is clean unless a case says otherwise
-        "STUB_VERSION": VERSION,
+        "STUB_BUILT_VERSION": built[0] if built else VERSION,  # what the built Mac gate answers to `version`
+        "STUB_BUILT_COMMIT": built[1] if built else head,
         "STUB_TAG_LINES": tag_lines,
-        "STUB_VIEW": view_path if view is not None else "",
+        "STUB_VIEW": view_path,  # the release as GitHub holds it; absent until a case makes one
         "FIX": fix,
         "RIGHTKIT_RELEASE_DIR": rk,
         "RUSTRIGHT_DELL_HOST": "win",
@@ -261,6 +300,87 @@ class ResumeBranchRunsWhole(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn("gh release create", log)
         self.assertIn(f"published {TAG}", done.stdout)
+
+
+@unittest.skipUnless(NODE, "node is not installed on this machine")
+class ASecondTryOfTheSameCommit(unittest.TestCase):
+    # 26 December 2026: a release is a draft until its last step. A draft is replaced by this run's files and published; a public
+    # release is never changed by a run whose files differ (each signature carries a time, so a rebuilt file always differs).
+    @staticmethod
+    def drafted(view, target=SHA, stale=True):
+        view["isDraft"] = True
+        view["targetCommitish"] = target
+        if stale:
+            for asset in view["assets"]:
+                asset["digest"] = "sha256:" + "0" * 64
+
+    def test_a_draft_of_this_commit_has_its_files_replaced_and_is_published(self):
+        done, log = run_release(self, view=view_assets(), mutate=lambda view: self.drafted(view))
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("gh release delete-asset", log)
+        self.assertIn("gh release upload", log)
+        self.assertIn("gh release edit", log)
+        self.assertIn("--draft=false", log)
+        self.assertIn(f"published {TAG}", done.stdout)
+
+    def test_a_draft_of_another_commit_is_refused_and_nothing_on_it_is_deleted(self):
+        done, log = run_release(self, view=view_assets(), mutate=lambda view: self.drafted(view, target=OTHER, stale=False))
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("is a draft made from", done.stderr)
+        self.assertNotIn("delete-asset", log)
+        self.assertNotIn("gh release upload", log)
+
+    def test_a_public_release_holding_other_files_is_refused_and_never_changed(self):
+        done, log = run_release(self, view=view_assets(), mutate=lambda view: [asset.update(digest="sha256:" + "0" * 64) for asset in view["assets"] if "digest" in asset])
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("holds another", done.stderr)
+        for word in ("delete-asset", "gh release upload", "gh release edit", "gh release create"):
+            self.assertNotIn(word, log)
+
+    def test_a_new_release_is_made_as_a_draft_and_published_after_its_files_are_checked(self):
+        done, log = run_release(self, view=None, tag_lines="")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("gh release create", log)
+        self.assertIn("--draft", log)
+        self.assertLess(log.index("gh release create"), log.index("gh release edit"))
+        self.assertIn(f"published {TAG}", done.stdout)
+
+
+@unittest.skipUnless(NODE, "node is not installed on this machine")
+class ReleaseVersionsAgree(unittest.TestCase):
+    # 26 December 2026: the gate's version (cli.go) and the release version (right-release.config.mjs) are one number, checked before
+    # the build; the built Mac gate must say that version and the commit released, before anything is signed or uploaded.
+    def assertNothingUploaded(self, done, log):
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        for word in ("gh release create", "gh release upload", "scp "):
+            self.assertNotIn(word, log)
+
+    def test_cli_go_naming_another_version_is_refused_before_the_build_and_both_are_named(self):
+        done, log = run_release(self, cli_version="9.9.9")
+        self.assertNothingUploaded(done, log)
+        self.assertIn("9.9.9", done.stderr)
+        self.assertIn(VERSION, done.stderr)
+        self.assertIn("qualification-gate/src/cli.go", done.stderr)
+        self.assertNotIn("go build", log)
+
+    def test_a_missing_cli_go_is_a_named_refusal_with_no_stack_trace(self):
+        done, log = run_release(self, cli_version=None)
+        self.assertNothingUploaded(done, log)
+        self.assertIn("qualification-gate/src/cli.go is missing", done.stderr)
+        self.assertNotIn("ENOENT", done.stderr)
+        self.assertNotIn("go build", log)
+
+    def test_a_built_mac_gate_saying_another_version_is_refused_before_anything_is_signed_or_uploaded(self):
+        done, log = run_release(self, built=("9.9.9", SHA))
+        self.assertNothingUploaded(done, log)
+        self.assertIn("9.9.9", done.stderr)
+        self.assertNotIn("ditto", log)  # the notary zip is made after signing
+
+    def test_a_built_mac_gate_saying_another_commit_is_refused_before_anything_is_uploaded(self):
+        done, log = run_release(self, built=(VERSION, OTHER))
+        self.assertNothingUploaded(done, log)
+        self.assertIn(OTHER, done.stderr)
+        self.assertNotIn("ditto", log)  # the notary zip is made after signing
 
 
 @unittest.skipUnless(NODE, "node is not installed on this machine")

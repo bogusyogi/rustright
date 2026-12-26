@@ -20,24 +20,6 @@ class ReleaseLocalVersionAndCheckoutTest(unittest.TestCase):
         self.assertIsNotNone(config)
         self.assertEqual(cli.group(1), config.group(1))
 
-    def test_release_local_refuses_before_the_build_when_the_two_versions_differ(self):
-        text = read("tools/release-local.mjs")
-        self.assertIn("qualification-gate/src/cli.go", text)
-        self.assertRegex(text, r'var version = "\(\[\^"\]\+\)"')
-        build = text.index('step("build the five natives')
-        refusal = text.index("the gate's version")
-        self.assertLess(refusal, build)
-        self.assertIn("right-release.config.mjs", text[refusal - 400:refusal + 400])
-
-    def test_release_local_runs_the_built_mac_binary_and_checks_its_version_and_commit(self):
-        text = read("tools/release-local.mjs")
-        build = text.index('step("build the five natives')
-        sign = text.index('step("sign and notarize the macOS binaries')
-        between = text[build:sign]
-        self.assertIn('"macos-arm64", "bin", "gate"', between)
-        self.assertIn('["version"]', between)
-        self.assertIn("simple-gate ${version} ${sha}", between)
-
 
 class ReleasingNotesTest(unittest.TestCase):
     # RELEASING.md:50 said the cloud rehearsal keeps nothing; release.yml keeps two artifacts for one day.

@@ -173,7 +173,7 @@ class Letter_C(unittest.TestCase):
 
 class Letter_D(unittest.TestCase):
     def test_every_test_function_is_in_exactly_one_part(self):
-        tests = q.list_tests(ROOT)
+        tests = q.list_tests(ROOT, "linux")
         self.assertGreater(len(tests), 0)
         counts = collections.Counter(name for piece in q.split(tests) for name in piece)
         self.assertEqual(set(tests), set(counts))
@@ -182,7 +182,7 @@ class Letter_D(unittest.TestCase):
     def test_a_new_test_function_falls_into_a_part_at_run_time(self):
         repo = Repo(tests=("TestAlpha", "TestBeta", "TestGamma", "TestDelta", "TestNewOne"))
         try:
-            tests = q.list_tests(repo.root)
+            tests = q.list_tests(repo.root, "linux")
         finally:
             repo.close()
         self.assertIn("TestNewOne", tests)
