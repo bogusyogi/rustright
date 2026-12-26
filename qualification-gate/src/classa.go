@@ -378,12 +378,8 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		for i, item := range todo {
 			check, got := item.check, outcomes[i]
 			ran += either(got.logPath != "", 1, 0)
-			entry := M{"id": check.ID, "seconds": round3(got.seconds), "log": got.logPath}
 			passed := got.code == 0 && edited[check.ID] == nil
-			entry["status"] = either(passed, "pass", "fail")
-			if passed {
-				cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, "")
-			}
+			entry := M{"id": check.ID, "seconds": round3(got.seconds), "log": got.logPath, "status": either(passed, "pass", "fail")}
 			if files := edited[check.ID]; files != nil && got.logPath != "" {
 				note := "files changed while the checks of this request ran: " + someOf(files) + "\n" +
 					either(len(suspects) > 0, "Running at that moment: "+strings.Join(suspects, ", ")+".\n", "") +
@@ -402,6 +398,11 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				} else if toolMissing(got.code, str(entry, "tail")) {
 					entry["reason"] = "tool-missing"
 				}
+			}
+			if passed {
+				cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, "")
+			} else if check.ofTheMachine() && item.hit && got.code != 0 && got.logPath != "" && !stopping.Load() && str(entry, "reason") == "" && !remove(cachePath(item.key)) && cacheGet(item.key) {
+				entry["reason"], entry["tail"] = "machine-cache-retire-failed", "could not retire the old machine verdict: "+str(entry, "tail")
 			}
 			results[check.ID] = entry
 		}
