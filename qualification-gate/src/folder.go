@@ -91,20 +91,7 @@ func folderDiffers(root, tree string, deadline float64, only ...string) ([]strin
 	listed := make(chan struct{})
 	go func() { // beside the other question: a build asks this many times
 		defer close(listed)
-		// The answer is in git's index file, so it stands while that file does.
-		own, _ := run("rev-parse", "--absolute-git-dir")
-		index, err := os.Stat(filepath.Join(filepath.FromSlash(strings.TrimSpace(own)), "index"))
-		key := ""
-		if err == nil {
-			key = fmt.Sprint("hidden", root, only, index.ModTime().UnixNano(), index.Size())
-			if known, ok := fixedAnswers.Load(key); ok {
-				hidden = known.(string)
-				return
-			}
-		}
-		if hidden, hiddenErr = run(append([]string{"ls-files", "-v", "-z", "--"}, only...)...); hiddenErr == nil && key != "" {
-			fixedAnswers.Store(key, hidden)
-		}
+		hidden, hiddenErr = run(append([]string{"ls-files", "-v", "-z", "--"}, only...)...)
 	}()
 	args := []string{"--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--no-renames", "--untracked-files=all", "--"}
 	out, err := run(append(append(args, only...), notCounted...)...)

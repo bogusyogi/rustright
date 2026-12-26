@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -418,9 +417,14 @@ func (r *stageRun) selected(only []string, every bool) ([]*Workspace, error) {
 		}
 		out, r.named, r.asked = append(out, ws), append(r.named, ws.ID), append(r.asked, ws.ID)
 	}
-	sort.SliceStable(out, func(i, j int) bool { // a workspace comes after the ones whose outputs it takes
-		return slices.ContainsFunc(out[j].Inputs, func(in WorkspaceInput) bool { return in.Workspace == out[i].ID })
-	})
+	for i := 0; i < len(out); i++ {
+		for n := i + 1; n < len(out) && len(out[i].Inputs) > 0; n++ { // declared producers cannot themselves consume inputs
+			if producer := out[n]; slices.ContainsFunc(out[i].Inputs, func(in WorkspaceInput) bool { return in.Workspace == producer.ID }) {
+				copy(out[i+1:n+1], out[i:n])
+				out[i], i = producer, i+1
+			}
+		}
+	}
 	return out, nil
 }
 
