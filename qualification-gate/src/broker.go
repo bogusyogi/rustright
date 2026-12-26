@@ -717,7 +717,7 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, expected str
 	} else if digestOf(refs) != expected {
 		return false, "inputs: the admitted producer proof changed before staging; ask again"
 	}
-	root, at := filepath.Join(cwd, ".gate-inputs"), strings.TrimSuffix(cwd, filepath.FromSlash(ws.Dir))
+	root, at := filepath.Join(cwd, ".gate-inputs"), repo
 	for _, part := range append(strings.Split(path.Clean(ws.Dir), "/"), ".gate-inputs") { // the folder and every folder to it
 		if at = filepath.Join(at, part); part == "." {
 			continue

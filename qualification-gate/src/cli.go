@@ -423,9 +423,9 @@ func cmdStored(args []string) int {
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
-	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": either(raw != nil, sha256Hex(raw), ""),
-		"build_digest": buildDigest, "test_digest": testDigest, "tests_status": "not-required"}, either(passed, exitOK, exitFailed)
-	out["build_status"] = storedBuildStatus(build, tree, "")
+	admittedLatest := to != "check" || raw == nil || str(doc, "schema") == "rustright.preflight/1"
+	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": either(raw != nil && admittedLatest, sha256Hex(raw), ""),
+		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(passed && admittedLatest, exitOK, exitFailed)
 	id := a.one("workspace", "")
 	if digest, receipt := admittedPreflight(build, id); to != "check" && build != nil &&
 		(out["preflight_digest"] != digest || str(doc, "schema") != "rustright.preflight/1" || str(doc, "status") != "pass" || str(doc, "tree") != tree) {
