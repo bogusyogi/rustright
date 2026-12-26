@@ -38,11 +38,24 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		made[owner] = keys
 		return keys, err
 	}
+	var selected []*Check
 	var union []string
-	for _, check := range cfg.Checks {
-		if check.Lint != lint {
+	for i := range cfg.Checks {
+		check := &cfg.Checks[i]
+		if check.Lint != lint || check.Workspace != "" && named != nil && !slices.Contains(named, check.Workspace) {
 			continue
 		}
+		// Cargo's own checks are asked only of a Cargo workspace under that manifest: a Go build was refused for a Cargo.lock whose crates
+		// were not published yet, and no app could compile its Go journeys (ScrapeRight and RightPass, 23 December 2026).
+		if cargos := strings.HasPrefix(check.ID, "lock-") || strings.HasPrefix(check.ID, "fmt-"); named != nil && cargos && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool {
+			return slices.Contains(named, ws.ID) && ws.Kind != "go" && ws.Kind != "node" && ws.touches(check.Dir)
+		}) {
+			continue
+		}
+		if named != nil && check.ofOnePackage() && !cfg.asksPackage(check, named) {
+			continue
+		}
+		selected = append(selected, check)
 		for _, read := range check.Reads {
 			if name := cleanOrDot(read); !slices.Contains(union, name) {
 				union = append(union, name)
@@ -67,21 +80,7 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		}
 		return historyOf(repo, sha, trunkOf(repo))
 	})
-	for i := range cfg.Checks {
-		check := &cfg.Checks[i]
-		if check.Lint != lint || check.Workspace != "" && named != nil && !slices.Contains(named, check.Workspace) {
-			continue
-		}
-		// Cargo's own checks are asked only of a Cargo workspace under that manifest: a Go build was refused for a Cargo.lock whose crates
-		// were not published yet, and no app could compile its Go journeys (ScrapeRight and RightPass, 23 December 2026).
-		if cargos := strings.HasPrefix(check.ID, "lock-") || strings.HasPrefix(check.ID, "fmt-"); named != nil && cargos && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool {
-			return slices.Contains(named, ws.ID) && ws.Kind != "go" && ws.Kind != "node" && ws.touches(check.Dir)
-		}) {
-			continue
-		}
-		if named != nil && check.ofOnePackage() && !cfg.asksPackage(check, named) {
-			continue
-		}
+	for _, check := range selected {
 		item := &planItem{check: check, extra: Extra{Dir: cleanOrDot(check.Dir), Context: cfg.contextOfCheck(check)}}
 		if !check.needsNoSetup() { // a changed npm lockfile had every crate's format checked again
 			if item.extra.Setup, err = setupOf(check); err != nil {
