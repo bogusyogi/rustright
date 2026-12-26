@@ -131,9 +131,7 @@ func cargoRuns(cmd string) (runs []cargoRun) {
 		run := cargoRun{before: cmd[:m[0]]}
 		for _, arg := range strings.Fields(cmd[m[2]:m[3]]) {
 			arg = strings.Trim(arg, `"'`)
-			if run.verb == "" && arg != "" && !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
-				run.verb = arg
-			}
+			run.verb = either(run.verb == "" && arg != "" && !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+"), arg, run.verb)
 			if arg == "--" {
 				break
 			}

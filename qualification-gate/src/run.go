@@ -65,9 +65,14 @@ func stepEnv(declared []string) Env {
 		env["RUSTUP_AUTO_INSTALL"] = "0"
 	}
 	if value, ok := env["PATH"]; ok { // an earlier gate's shims (<home>/bin/native) refuse compiles: no step finds them
-		env["PATH"] = strings.Join(slices.DeleteFunc(filepath.SplitList(value), func(dir string) bool { return strings.HasSuffix(filepath.ToSlash(dir), "/bin/native") }), string(os.PathListSeparator))
+		env["PATH"] = strings.Join(slices.DeleteFunc(filepath.SplitList(value), gateShimPath), string(os.PathListSeparator))
 	}
 	return env
+}
+
+func gateShimPath(dir string) bool {
+	path := "/" + filepath.ToSlash(filepath.Clean(dir))
+	return strings.HasSuffix(either(runtime.GOOS == "windows", strings.ToLower(path), path), "/bin/native")
 }
 
 func (e Env) with(pairs ...string) Env { return e.overlay(false, pairs...) }

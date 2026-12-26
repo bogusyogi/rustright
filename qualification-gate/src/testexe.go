@@ -106,11 +106,8 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 		case selValues[a] != "":
 			c.target = either(a == "--target", value, c.target)
 			c.sel = append(c.sel, selValues[a], value)
-		case kindFlags[a] != "":
-			c.kinds = append(c.kinds, kindFlags[a])
-			c.name = append(c.name, "")
-		case kindValues[a] != "":
-			c.kinds = append(c.kinds, kindValues[a])
+		case kindFlags[a] != "" || kindValues[a] != "":
+			c.kinds = append(c.kinds, cmp.Or(kindFlags[a], kindValues[a]))
 			c.name = append(c.name, value)
 		case strings.HasPrefix(a, "-"):
 			return c, false
@@ -154,9 +151,7 @@ func (c cargoTest) key() string { return c.prefix() + strings.Join(c.scope(), " 
 
 // Defaults cannot prove complete explicit selection; an implicit benchmark needs matching producer scope because Cargo does not export bench membership.
 func coversTestScope(built, want []string) bool {
-	if len(built) == 0 {
-		built = []string{"test/"}
-	}
+	built = either(len(built) == 0, []string{"test/"}, built)
 	return !slices.Contains(want, "bench/") && (slices.Contains(built, "all/") || len(want) != 0 && !slices.ContainsFunc(want, func(target string) bool {
 		kind, _, _ := strings.Cut(target, "/")
 		return !slices.Contains(built, target) && !slices.Contains(built, kind+"/")
