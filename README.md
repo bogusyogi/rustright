@@ -81,7 +81,7 @@ repository root). The crates of one Cargo workspace share its `Cargo.lock`, whic
 | `qualification-gate/V06-EVIDENCE.md` | Old (`0.5.0`) vs. new (`0.6.3`) comparison, four-stage contract, and verification evidence ledger. |
 | `RELEASING.md` | How a release is made: the local release is the default. |
 | `right-release.config.mjs` | Declarative `@rightkit/release` `direct-release` packaging & bootstrap contract. |
-| `.github/workflows/release.yml` | Manual (`workflow_dispatch`) CI release: cross-OS Go build, macOS and Windows signing through `@rightkit/release`, and GitHub Release publication. |
+| `.github/workflows/release.yml` | Manual (`workflow_dispatch`) CI rehearsal of the release: cross-OS Go build, macOS and Windows signing through `@rightkit/release`, and a check of the candidate. It publishes nothing; `tools/release-local.mjs` publishes. |
 
 ## Build & Test From Source
 

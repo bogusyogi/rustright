@@ -2,12 +2,6 @@ name: RustRight Direct Release
 
 on:
   workflow_dispatch:
-    inputs:
-      release_tag:
-        description: "Release tag to publish (e.g. v0.6.4); leave empty for dry-run rehearsal"
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
@@ -47,15 +41,8 @@ jobs:
           cache: true
           cache-dependency-path: qualification-gate/src/go.mod
       - name: Verify unit tests and cross-compile all 5 platform binaries
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          cfg_ver=$(node .github/scripts/rightkit-release-version.mjs version)
-          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v${cfg_ver}" ]]; then
-            echo "release_tag $RELEASE_TAG does not match right-release.config.mjs version v${cfg_ver}" >&2
-            exit 1
-          fi
           (cd qualification-gate/src && go vet ./... && go test -count=1 . ./internal/...)
           build_one() {
             local goos="$1" goarch="$2" target="$3" exe="$4"
@@ -174,10 +161,9 @@ jobs:
           AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
           AZURE_ARTIFACT_SIGNING_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE }}
           POSIX_MANIFEST_PRIVATE_KEY_BASE64: ${{ secrets.POSIX_MANIFEST_PRIVATE_KEY_BASE64 }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $ProgressPreference = 'SilentlyContinue'
           $toolsRoot = Join-Path $env:LOCALAPPDATA 'AzureArtifactSigningTools'
           New-Item -ItemType Directory -Force -Path $toolsRoot | Out-Null
@@ -213,11 +199,5 @@ jobs:
           }
           node (Join-Path $rkRel 'direct-release-command.mjs') finalize --config right-release.config.mjs
 
-          if ($env:RELEASE_TAG) {
-            $assets = @()
-            $assets += Get-ChildItem -LiteralPath 'dist\archives' -File | ForEach-Object { $_.FullName }
-            $assets += Get-ChildItem -LiteralPath 'dist\direct-release' -File |
-              Where-Object { $_.Name -notin @('bootstrap-publication-plan.json', 'bootstrap-posix-publication-plan.json') } |
-              ForEach-Object { $_.FullName }
-            gh release create $env:RELEASE_TAG @assets --repo bogusyogi/rustright --target $env:GITHUB_SHA --title "RustRight $($env:RELEASE_TAG)" --generate-notes
-          }
+          # This job publishes nothing: RELEASING.md names the local release as the publisher. It checks the candidate it made (26 December 2026).
+          python .github/scripts/check_release_files.py 'dist\archives' 'dist\direct-release\checksums.json'

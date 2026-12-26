@@ -43,7 +43,7 @@ Adrian's Azure sign-in on the Dell has been genuinely missing once (2026-12-12, 
 
 ## Cloud release
 
-`.github/workflows/release.yml` ("RustRight Direct Release", `workflow_dispatch`, input `release_tag`) runs the same steps in CI. It needs the Apple and Azure signing secrets in the repository settings, which are not set; until they are, it fails at the macOS signing step. Use the local release.
+`.github/workflows/release.yml` ("RustRight Direct Release", `workflow_dispatch`) runs the same steps in CI as a rehearsal: it builds, signs, finalizes and checks the candidate (`.github/scripts/check_release_files.py`). It does not publish, and it keeps nothing it makes (26 December 2026). It needs the Apple and Azure signing secrets in the repository settings, which are not set; until they are, it fails at the macOS signing step. Publish only with `tools/release-local.mjs`.
 
 ## After release: install and record the home
 
