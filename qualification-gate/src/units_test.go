@@ -506,6 +506,13 @@ func slowTool(t *testing.T, name string) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
+	if trace := os.Getenv("FINDER_TAG_QUERY_FAULT"); trace != "" && len(os.Args) >= 5 && os.Args[3] == "for-each-ref" && os.Args[len(os.Args)-1] == "refs/tags" {
+		if err := os.WriteFile(trace, []byte("tag query started"), 0o644); err != nil {
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "synthetic ref read failure")
+		os.Exit(23)
+	}
 	if fixture := os.Getenv("FINDER_INDEX_MEMO_FIXTURE"); fixture != "" && len(os.Args) > 4 && os.Args[1] == "-C" {
 		switch {
 		case os.Args[3] == "rev-parse" && os.Args[4] == "--absolute-git-dir":
