@@ -46,6 +46,14 @@ func copyFile(src, dest string) error {
 	return err
 }
 
+// windowsLinkErrB says what a refused link needs on Windows, where making one takes Developer Mode or the right to make links (P102, 26 December 2026).
+func windowsLinkErrB(err error) error {
+	if err != nil && os.PathSeparator == '\\' {
+		return fmt.Errorf("a link in a stored output could not be made: Windows needs Developer Mode or the right to make symbolic links: %w", err)
+	}
+	return err
+}
+
 func copyTree(src, dest string) error {
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -61,7 +69,7 @@ func copyTree(src, dest string) error {
 			if err == nil {
 				err = os.Symlink(link, target)
 			}
-			return err
+			return windowsLinkErrB(err)
 		}
 		if !info.Mode().IsRegular() {
 			return nil
@@ -534,7 +542,8 @@ func execute(job M, jobDir string, pause func()) M {
 		// before the tests, which compile nothing.
 		// Until this run has compiled something, it is not at work in the folder while it waits, and looks again when its turn comes.
 		lane, asked := laneLock(), time.Now()
-		// A build that has waited half an hour, Adrian's limit for the line, goes behind nobody new any more: its tests are compiled too.
+		// A compile of tests that has let others go first for testsWaitAtMost (30 minutes, DESKTOP-RELEASE-DECISIONS.md) takes its run's place:
+		// the limit is for one such compile, as lock.go measures it (P089, 26 December 2026).
 		if lane.last = last; last {
 			leaveLane()
 			defer leaveLane()
