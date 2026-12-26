@@ -555,6 +555,20 @@ func main() {
 			}
 		}
 		return
+	case "cargo-runner-record":
+		if len(args) < 2 {
+			os.Exit(2)
+		}
+		appendEvent(args[0], map[string]any{"kind": "cargo-runner", "argv": args[1:]})
+		c := exec.Command(args[1], args[2:]...)
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		if err := c.Run(); err != nil {
+			if exited, ok := err.(*exec.ExitError); ok && exited.ExitCode() > 0 {
+				os.Exit(exited.ExitCode())
+			}
+			os.Exit(1)
+		}
+		return
 	case "run":
 		// run <program> [args...]: a script that starts a program and ends as it ends
 		c := exec.Command(args[0], args[1:]...)
