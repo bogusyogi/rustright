@@ -152,13 +152,12 @@ type Config struct {
 	reflogOnce sync.Once
 	reflog     []string
 	ctxMu      sync.Mutex
-	ctxFor     map[string]Context
+	ctxFor     map[string]contextResult
 	elsewhere  int               // workspaces that only another system builds
 	history    string            // historyOf this run's files when its checks were asked; "" asks anew
 	carried    []string          // workspaces of an earlier request of the same files, whose stored checks stand
 	probeOnly  bool              // preflight probes required tools but never installs workload toolchains
 	deadline   float64           // this request's original time limit also bounds installation and its lock wait
-	ctxErr     map[string]error  // a folder whose context could not be made: the request stops (checkContext)
 	said       map[string]string // what each tool answered in this request, by command, folder and environment
 }
 
@@ -542,8 +541,13 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	return value
 }
 
-func contextKey(dir, kind string) string {
-	return cleanOrDot(dir) + either(kind == "node" || kind == "go", "\x00"+kind, "")
+type contextResult struct {
+	value Context
+	err   error
+}
+
+func contextKey(dir, kind string, tools bool) string {
+	return cleanOrDot(dir) + either(kind == "node" || kind == "go", "\x00"+kind, "") + either(tools, "", "\x00stage1")
 }
 
 // workspaceContext is Stage 2's: it asks the machine's compiler (rustc -vV, cargo -V, go version) what it is.
@@ -563,11 +567,11 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 	c.ctxMu.Lock()
 	defer c.ctxMu.Unlock()
 	dir = cleanOrDot(dir)
-	key := contextKey(dir, kind) + either(tools, "", "\x00stage1")
-	if ctx, ok := c.ctxFor[key]; ok {
-		return ctx
+	key := contextKey(dir, kind, tools)
+	if cached, ok := c.ctxFor[key]; ok {
+		return cached.value
 	}
-	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
+	ctx, failure := Context{Fingerprints: [][2]string{}, Env: [][]any{}}, error(nil)
 	rust := kind != "node" && kind != "go" && tools
 	if kind == "node" || kind == "go" {
 		ctx.Kind = kind
@@ -585,12 +589,7 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 			where = home()
 		}
 		ctx.Repo, keyErr = repoKey(c.repo)
-		if err = errors.Join(err, keyErr); err != nil { // keyed as no repository, or on the machine's default toolchain
-			if c.ctxErr == nil {
-				c.ctxErr = map[string]error{}
-			}
-			c.ctxErr[key] = err
-		}
+		failure = errors.Join(err, keyErr) // keyed as no repository, or on the machine's default toolchain
 		// rustup is not to fetch a toolchain for a question: one that is not there says so, at once.
 		if rust {
 			quiet := append(slices.Clone(env), "RUSTUP_AUTO_INSTALL=0")
@@ -608,10 +607,7 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 		if ws := &c.Workspaces[i]; tools && kind != "node" && ws.Kind == "go" && cleanOrDot(ws.Dir) == dir {
 			bin, why := fetchGoBin(ws.Toolchain, stepEnv(c.Env), either(c.deadline <= 0, now()+15, c.deadline))
 			if why != "" && !c.probeOnly {
-				if c.ctxErr == nil {
-					c.ctxErr = map[string]error{}
-				}
-				c.ctxErr[key] = errors.New(why)
+				failure = errors.New(why)
 			}
 			ctx.Go = c.goIdentity(bin, ws.Toolchain, where, env)
 		}
@@ -625,9 +621,9 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 		ctx.Env = append(ctx.Env, []any{name, either[any](set, value, nil)})
 	}
 	if c.ctxFor == nil {
-		c.ctxFor = map[string]Context{}
+		c.ctxFor = map[string]contextResult{}
 	}
-	c.ctxFor[key] = ctx
+	c.ctxFor[key] = contextResult{ctx, failure}
 	return ctx
 }
 
@@ -839,7 +835,7 @@ func (c *Config) checkContext(stage2 bool, to string, only []string) error {
 		dir := cleanOrDot(item.dir)
 		ctx := c.contextFor(dir, item.kind, stage2)
 		c.ctxMu.Lock()
-		err := c.ctxErr[contextKey(dir, item.kind)+either(stage2, "", "\x00stage1")]
+		err := c.ctxFor[contextKey(dir, item.kind, stage2)].err
 		c.ctxMu.Unlock()
 		if err != nil {
 			return fmt.Errorf("%s: %v", dir, err)
