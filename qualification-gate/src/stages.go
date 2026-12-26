@@ -536,8 +536,12 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
 				continue
 			}
-			if after == "" && first != "" && othersWait() {
-				after = first
+			if after == "" && first != "" {
+				queue := laneLock().path + ".queue"
+				waiting, _ := os.ReadDir(queue)
+				if slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(queue, w.Name())) }) {
+					after = first
+				}
 			}
 			part.job["after"], part.job["deadline"] = after, deadline
 			part.done, _ = part.next()

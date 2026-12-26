@@ -194,13 +194,6 @@ var testTurn *OsLock
 // testsWaitAtMost is how long one such compile lets others go first. Then it takes its run's own place, and the next one starts at the back again.
 var testsWaitAtMost = 30 * time.Minute
 
-// othersWait says whether another build stands in line for the compile lane this run holds.
-func othersWait() bool {
-	queue := laneLock().path + ".queue"
-	waiting, _ := os.ReadDir(queue)
-	return slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(queue, w.Name())) })
-}
-
 // Time in line is not the request's: its deadline (G16) moves on by the wait, or a build failed because another ran first.
 func takeLane(lane *OsLock, job M) string {
 	if ownLane != nil {
@@ -733,6 +726,9 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, expected str
 	if i := slices.IndexFunc(refs, func(r inputRef) bool { return r.Sha256 == "" }); i >= 0 {
 		r := refs[i]
 		return false, fmt.Sprintf("input %s of %s has not passed and been stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
+	}
+	if left() <= 0 {
+		return false, "inputs: the request's deadline has passed: nothing was staged"
 	}
 	if err := dropInputs(root); err != nil {
 		return true, "inputs: the last job's copies could not be removed: " + err.Error()
