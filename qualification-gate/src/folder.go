@@ -317,18 +317,13 @@ func runsIn(path string) (runs, waiting []M) {
 	})...)
 }
 
-// cancelHeld stops a run by its id, a foreground one and one that waits in line too: it is asked to stop, and killed after 20 seconds.
-func cancelHeld(id string) (found, stopped bool) {
-	live := append(liveRuns("asked"), liveRuns("running")...)
-	at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
-	if at < 0 {
-		return false, false
-	}
-	pid, _ := num(live[at], "pid")
+// cancelForeground stops the foreground owner found by the shared observation.
+func cancelForeground(id string, rec M) bool {
+	pid, _ := num(rec, "pid")
 	if !cancelProcess(int(pid), func() bool { return holdsIn("asked", id) || holdsIn("running", id) }) {
-		return true, false
+		return false
 	}
 	liveRuns("asked") // what a killed one left is ended, and its end recorded, before anyone is told
 	liveRuns("running")
-	return true, ownedSteps(id, false) == ""
+	return ownedSteps(id, false) == ""
 }

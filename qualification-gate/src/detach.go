@@ -211,18 +211,23 @@ func runDetachedPublishing(id string, publish func(string, any) error) (code int
 
 // runStatusByID is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
 // cancelled, and what its steps left running is ended. ok is false for an id that is no run's.
-func runStatusByID(id string) (rec M, ok bool) {
+func runStatusByID(id string) (M, bool) {
+	rec, _, ok := observeRun(id, false)
+	return rec, ok
+}
+
+func observeRun(id string, preferAsked bool) (rec M, foreground, ok bool) {
 	if id == "" || strings.ContainsAny(id, `/\`) {
-		return nil, false
+		return nil, false, false
 	}
 	for end := time.Now().Add(time.Second); !isFile(detachFile(id)); time.Sleep(50 * time.Millisecond) { // a run in the foreground, by its own id or by that of the job it is in: "no such run", while it ran (Prana, 22 December 2026)
-		live := append(liveRuns("running"), liveRuns("asked")...)
+		live := append(liveRuns(either(preferAsked, "asked", "running")), liveRuns(either(preferAsked, "running", "asked"))...)
 		if at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id }); at >= 0 {
 			rec = maps.Clone(live[at])
 			rec["state"], rec["status"] = "running", "running"
-			return rec, true
+			return rec, true, true
 		} else if time.Now().After(end) { // a run gives up its folder a moment before it writes how it ended
-			return nil, false
+			return nil, false, false
 		}
 	}
 	rec = readJSON(detachFile(id))
@@ -232,7 +237,7 @@ func runStatusByID(id string) (rec M, ok bool) {
 	n, hasExit := num(rec, "exit_code")
 	state, code := str(rec, "state"), int(n)
 	if str(rec, "run_id") != id || state != "running" && (str(rec, "status") != state || !hasExit || n < 0 || n > 1<<31-1 || n != float64(code) || state != runState(code) && !(state == "cancelled" && code == exitUsage)) { // corrupt is not running (L111)
-		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's record cannot be read: " + detachFile(id)}, true
+		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's record cannot be read: " + detachFile(id)}, false, true
 	}
 	started, _ := time.Parse(time.RFC3339, str(rec, "started_at"))
 	// The child takes the run's lock before it records its pid, so a lock nobody holds is a dead child once there is a pid.
@@ -244,7 +249,7 @@ func runStatusByID(id string) (rec M, ok bool) {
 			rec = readJSON(detachFile(id))
 		}
 	}
-	return rec, true
+	return rec, false, true
 }
 
 func printRunStatus(rec M) {
@@ -275,22 +280,22 @@ func cancelProcess(pid int, held func() bool) bool {
 }
 
 // cmdCancel stops a named run and its owned steps. A run that has not ended after 20 seconds is killed.
-func cmdCancel(args []string) int {
+func cmdCancel(args []string) int { return cancelObserved(args, observeRun) }
+
+func cancelObserved(args []string, observe func(string, bool) (M, bool, bool)) int {
 	if len(args) != 1 {
 		eprint("usage: gate cancel <run_id>")
 		return exitUsage
 	}
 	ensureHome()
 	label, id := args[0], runOf(args[0])
-	if id != "" && !strings.ContainsAny(id, `/\`) && !isFile(detachFile(id)) { // in the foreground
-		if found, stopped := cancelHeld(id); found {
-			return cancelAnswer(label, stopped)
-		}
-	}
-	rec, ok := runStatusByID(id)
+	rec, foreground, ok := observe(id, true)
 	if !ok {
 		eprint("gate cancel: no such run: " + label)
 		return exitUsage
+	}
+	if foreground {
+		return cancelAnswer(label, cancelForeground(id, rec))
 	}
 	if rec["state"] != "running" {
 		fmt.Printf("run %s is not running (%s); nothing to cancel\n", label, str(rec, "state"))
