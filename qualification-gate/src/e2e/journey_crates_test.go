@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -115,14 +114,9 @@ func TestJourneyChangesInAnAppOfManyCrates(t *testing.T) {
 	j.write("other/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 
 	j.step("the first build hands Cargo the exact commands", func(t *testing.T) {
-		calls := ""
-		if runtime.GOOS != "windows" {
-			calls = cargoCalls(t, j.envBox)
-		}
+		// The native recorder forwards to real Cargo, including cargo.exe on Windows.
+		calls := cargoCalls(t, j.envBox)
 		builds(t, "jrn_app", "jrn_core", "jrn_other")
-		if calls == "" {
-			return
-		}
 		var got []string
 		for _, line := range strings.Split(readText(t, calls), "\n") {
 			if parts := strings.SplitN(line, "|", 3); len(parts) == 3 && strings.Contains(parts[2], "jrn_other") {

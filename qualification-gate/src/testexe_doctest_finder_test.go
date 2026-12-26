@@ -67,8 +67,8 @@ func TestRetainedDoctestEvidenceWrittenOnlyAfterPassing(t *testing.T) {
 		if got := keepTestExes(c, target, target, buildLog, env, func() float64 { return 30 }); (got == "") != pass {
 			t.Fatalf("Stage 2 pass=%t, got %q", pass, got)
 		}
-		for _, cmd := range []string{"cargo test --release --doc", "cargo test --release --doc -- --ignored", "cargo test --release --doc --lib", "cargo test --doc"} {
-			want := pass && cmd == "cargo test --release --doc"
+		for _, cmd := range []string{"cargo test --release --doc", "cargo test --release --doc --message-format=human", "cargo test --release --doc --message-format=json", "cargo test --release --doc -- --ignored", "cargo test --release --doc --lib", "cargo test --doc"} {
+			want := pass && (cmd == "cargo test --release --doc" || cmd == "cargo test --release --doc --message-format=human")
 			if code, _, timed, handled := runTestExes(cmd, target, target, Env{}, docLog, 30); (code == 0) != want || timed || !handled {
 				t.Errorf("Stage 2 pass=%t: %q: code=%d timeout=%t handled=%t", pass, cmd, code, timed, handled)
 			}

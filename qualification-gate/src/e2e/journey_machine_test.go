@@ -426,7 +426,19 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 			"    std::fs::write(out + \"/made.rs\", \"pub fn made() -> u32 { 7 }\").unwrap();\n"+
 			"    for i in 0..1500 {\n        println!(\"cargo::rustc-check-cfg=cfg(ssot_wide_{i})\");\n        println!(\"cargo::rustc-cfg=ssot_wide_{i}\");\n    }\n}\n")
 		j.write("src/lib.rs", "//! ```\n//! assert!(cfg!(ssot_wide_0) && cfg!(ssot_wide_1499));\n//! assert_eq!(jrn_shapes::made(), 7);\n//! ```\ninclude!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));\n\n"+
-			"#[cfg(test)]\nmod tests {\n    #[test]\n    fn generated() {\n        assert_eq!(super::made(), 7);\n    }\n}\n")
+			`#[cfg(test)]
+mod tests {
+    #[test]
+    fn generated() {
+        assert_eq!(super::made(), 7);
+        let expected: Vec<_> = std::iter::once(String::from("generated"))
+            .chain((0..400).map(|i| format!("no_such_test_{i:03}")))
+            .collect();
+        let actual: Vec<_> = std::env::args().skip(1).collect();
+        assert!(actual == expected, "wide-argv-witness: test arguments changed");
+    }
+}
+`)
 		wide := []string{"generated"}
 		for i := 0; i < 400; i++ {
 			wide = append(wide, fmt.Sprintf("no_such_test_%03d", i))
@@ -442,8 +454,15 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 		}
 		contains(t, "the wide test command", log("test:1"), "1 passed")
 		if text := log("b:1"); !strings.Contains(text, "Doc-tests") || !strings.Contains(text, "1 passed") || !strings.Contains(text, "ssot_wide_1499") {
-			t.Error("the doctest did not run with every argument")
+			t.Error("the doctest did not run with its end-to-end cfg controls")
 		}
+		// Only the middle of one unused filter changes. A zero-error build, the
+		// final filter still present, or the generated test merely running must not pass.
+		wide[200] = "no_such_test_changed"
+		app(map[string]any{"b": []string{libTests + " --no-run"},
+			"tests": []string{libTests + " -- " + strings.Join(wide, " ")}})
+		said = j.say(1, "build", "--workspace", "app")
+		contains(t, "the real test diagnosed the changed argument", log("test:1"), "wide-argv-witness: test arguments changed")
 	})
 
 	j.step("an app's own compile and the steps beside it share their crates", func(t *testing.T) {
