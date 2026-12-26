@@ -123,7 +123,7 @@ class ReleaseScript(unittest.TestCase):
         done = subprocess.run([node, "tools/release-local.mjs", "--no-upload"], cwd=ROOT, text=True, capture_output=True, timeout=120)
         self.assertNotEqual(done.returncode, 0, "a branch is never released")
         self.assertIn("preconditions for v", done.stdout)
-        self.assertRegex(done.stderr, "not on main|HEAD is not origin/main|the working tree is not clean")
+        self.assertRegex(done.stderr, "not on main|HEAD is not origin/main|the working tree is not clean|is a linked worktree|lies under")
 
 
 class P235(unittest.TestCase):
@@ -172,7 +172,8 @@ class P136(unittest.TestCase):
     def test_each_job_holds_only_the_permissions_it_needs(self):
         release = read(self.RELEASE)
         self.assertIn("permissions:\n  contents: read\n", release)
-        self.assertIn("    permissions:\n      contents: write\n      id-token: write\n", release)
+        self.assertIn("    permissions:\n      contents: read\n      id-token: write\n", release)
+        self.assertNotIn("contents: write", release)  # the finalize job publishes nothing (RELEASING.md)
         self.assertIn("    permissions:\n      contents: read\n      actions: read\n", release)
         qualification = read(self.CONSOLIDATED)
         self.assertIn("permissions:\n  contents: read\n", qualification)
@@ -229,7 +230,7 @@ class P098(unittest.TestCase):
         text = read(".github/workflows/release.yml")
         self.assertNotIn("@rightkit/release@0.", text)
         self.assertNotIn("m.default.rightkitRelease", text)  # read by the script alone, which refuses anything but x.y.z
-        self.assertEqual(text.count("rightkit-release-version.mjs"), 3)
+        self.assertEqual(text.count("rightkit-release-version.mjs"), 2)  # sign-macos and finalize-and-publish; build-natives needs no version
 
     def test_the_config_names_one_rightkit_version(self):
         self.assertRegex(read("right-release.config.mjs"), r'rightkitRelease: "\d+\.\d+\.\d+"')

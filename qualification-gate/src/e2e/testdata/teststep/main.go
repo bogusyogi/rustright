@@ -273,6 +273,15 @@ func main() {
 			}
 			switch {
 			case strings.HasSuffix(endpoint, "/dispatches"): // REST dispatch, API 2026-03-10: names the run it started
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-limited-once")); err == nil { // GitHub's secondary limit, once, with its head (26 December 2026)
+					_ = os.Remove(filepath.Join(selfDir, "gh-dispatch-limited-once"))
+					fmt.Println("HTTP/2.0 403 Forbidden\r\nRetry-After: 1\r\n\r\n{\"message\": \"You have exceeded a secondary rate limit.\"}")
+					os.Exit(1)
+				}
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-403")); err == nil { // a 403 for want of a right: no wait helps it (26 December 2026)
+					fmt.Println("HTTP/2.0 403 Forbidden\r\n\r\n{\"message\": \"Resource not accessible by integration\"}")
+					os.Exit(1)
+				}
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-422")); err == nil { // GitHub refuses the dispatch: no run starts (P054)
 					fmt.Fprintln(os.Stderr, "gh: Validation Failed (HTTP 422)")
 					os.Exit(1)

@@ -7,14 +7,14 @@ A release is a GitHub Release on `bogusyogi/rustright`: five native archives, an
 Signing credentials live on the Mac and the Dell, so the release runs from the Mac:
 
 1. Bump `VERSION` in `right-release.config.mjs` and `version` in `qualification-gate/src/cli.go`. Merge to `main`.
-2. On `main`, at `origin/main`, with a clean tree, build the commit: `gate build . --commit <sha> --workspace qualification-gate-src`. Build the same commit on the Dell too. The release refuses to run without both stored passes.
-3. Run `node tools/release-local.mjs`. Add `--no-upload` for a dry run that does everything but create the release.
+2. In the main folder, `/Volumes/D/claude/rustright`, on `main` at `origin/main` with a clean tree, build the commit: `gate build . --commit <sha> --workspace qualification-gate-src`. Build the same commit on the Dell too. The release refuses to run without both stored passes. Never build in a worktree or a copy under `/Volumes/D/scratch` (OD-21).
+3. Run `node tools/release-local.mjs` from that folder. It refuses any other checkout and names every difference: a branch other than `main`, a HEAD other than `origin/main`, a dirty tree (with its first paths), a linked worktree, or a folder under `/Volumes/D/scratch`. Add `--no-upload` for a dry run that does everything but create the release.
 
 The driver does, in order:
 
 | Step | Where | What |
 | --- | --- | --- |
-| Build | Mac | `go build` of the five natives (`-trimpath -buildvcs=false -X main.commit=<sha>`, `CGO_ENABLED=0`) from a clean worktree of the commit |
+| Build | Mac | `go build` of the five natives (`-trimpath -buildvcs=false -X main.commit=<sha>`, `CGO_ENABLED=0`) in the main folder at the checked-out commit, into `dist/` (named by `.gitignore`); no worktree |
 | Sign and notarize | Mac | `sign-macos.mjs` (Developer ID `6KLGD3LLKF`, hardened runtime), then `notarize-macos.mjs --no-staple` with the `apple-dev-notary` keychain profile |
 | Sign and finalize | Dell, over `ssh win` | `tools/release-dell.ps1`: `sign-windows.mjs` on `gate.exe` (Microsoft Artifact Signing), then `direct-release finalize`. Fresh temp folder, removed after |
 | Manifest signature | Mac | `release-manifest.sig`, ECDSA P-256, with `signReleaseManifestPosix`, verified against the key pinned in the config |
@@ -41,9 +41,13 @@ Adrian's Azure sign-in on the Dell has been genuinely missing once (2026-12-12, 
 | `az` is not recognized | az is not on that shell's `PATH` | `%LOCALAPPDATA%\AzureCLI\bin\az.cmd`; the signer adds it |
 | All of the above ruled out **and** `C:\Users\adrds\.azure` has no token (check file times, never contents) | The sign-in is really gone | Only then ask Adrian, once, with that evidence |
 
+### Gate's own release binaries: what the rule allows
+
+OD-21 (amended 24 December 2026) and AGENTS.md say a build runs only in the repository's own folder, never a worktree or a copy, and that Go compiles and tests go through `gate`, never raw. The installed Gate's `build` does that for the workspace: it compiles the files on disk in the main folder and stores a pass for the commit. It has no command that writes the five release binaries for the five targets with the commit stamped, so the driver's `go build` calls are raw compiles the rule does not cover. They run in the main folder with no worktree, and their output goes to `dist/`. This is an open exception for the owner: either a Gate command builds the five targets at a commit, or the rule is amended for this driver. The Dell's worktree in `tools/release-dell.ps1` (the signing and finalize half, which compiles nothing) is kept as it is.
+
 ## Cloud release
 
-`.github/workflows/release.yml` ("RustRight Direct Release", `workflow_dispatch`, input `release_tag`) runs the same steps in CI. It needs the Apple and Azure signing secrets in the repository settings, which are not set; until they are, it fails at the macOS signing step. Use the local release.
+`.github/workflows/release.yml` ("RustRight Direct Release", `workflow_dispatch`) runs the same steps in CI as a rehearsal: it builds, signs, finalizes and checks the candidate (`.github/scripts/check_release_files.py`). It does not publish, and it keeps nothing it makes (26 December 2026). It needs the Apple and Azure signing secrets in the repository settings, which are not set; until they are, it fails at the macOS signing step. Publish only with `tools/release-local.mjs`.
 
 ## After release: install and record the home
 
