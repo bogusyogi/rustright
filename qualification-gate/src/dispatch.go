@@ -43,17 +43,6 @@ func limited(answer string, now time.Time, again int) (time.Duration, bool) {
 	return min(time.Minute<<min(again, 4), 15*time.Minute), true // GitHub's own advice where it names no time: a minute, and longer each time
 }
 
-// dispatchLimitBound is the longest a start waits out GitHub's limit before it gives up for this ask (26 December 2026).
-const dispatchLimitBound = 10 * time.Minute
-
-// dispatchBody is a dispatch's JSON answer: gh api -i puts the response head before it.
-func dispatchBody(answer string) string {
-	if !strings.HasPrefix(answer, "HTTP/") {
-		return answer
-	}
-	_, body, _ := strings.Cut(strings.ReplaceAll(answer, "\r\n", "\n"), "\n\n")
-	return body
-}
 func ghRun(args ...string) (string, error) {
 	out, code, ok := ghCall(30*time.Second, args...)
 	return out, either[error](ok && code == 0, nil, fmt.Errorf("gh %s failed (ok=%v code=%d): %s", strings.Join(args, " "), ok, code, out))
@@ -198,7 +187,7 @@ func remoteSource(repo, sha string) (string, string) {
 
 // ghDispatch starts the workflow with the three inputs it needs, and gives gh's answer: the run it started.
 func ghDispatch(slug, wf, ref, requestID, sha, tree string) (string, int, bool) {
-	return ghCall(120*time.Second, "api", "-i", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
+	return ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
 		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
 		"-f", "inputs[request_id]="+requestID, "-f", "inputs[expected_sha]="+sha, "-f", "inputs[expected_tree]="+tree)
 }
@@ -290,7 +279,7 @@ func liveRun(slug, wf, sha string) (int64, error) {
 }
 
 // answerStatus is the HTTP status gh names in its error, as in "gh: Not Found (HTTP 404)".
-var answerStatus = regexp.MustCompile(`HTTP(?:/\d(?:\.\d)?)? (\d{3})\b`)
+var answerStatus = regexp.MustCompile(`HTTP (\d{3})\b`)
 
 // refusedByGitHub says that GitHub answered with a 4xx: it started no run, so the request is over and nothing is looked for.
 func refusedByGitHub(answer string) bool {
@@ -352,29 +341,11 @@ func (r *stageRun) startRun(slug, wf, ref string) (ciStart, string) {
 		return start, fmt.Sprintf("could not record the start: %v", err)
 	}
 	answer, code, answered := ghDispatch(slug, wf, ref, start.RequestID, r.sha, r.tree)
-	// GitHub's limit on a start is waited out, as its reads are (stages.go): nothing was started, so the same request is sent again (26 December 2026).
-	for waited, again := time.Duration(0), 0; answered && code != 0; again++ {
-		wait, limit := limited(answer, time.Now(), again)
-		if !limit {
-			break
-		}
-		if waited+wait > dispatchLimitBound {
-			return start, "GitHub kept limiting the dispatch: nothing was started, and request " + start.RequestID + " is still open. Ask again shortly"
-		}
-		eprint(fmt.Sprintf("GitHub limits requests: the dispatch is sent again at %s", time.Now().Add(wait).Format("15:04:05")))
-		for end := time.Now().Add(wait); time.Now().Before(end) && !stopping.Load(); time.Sleep(100 * time.Millisecond) {
-		}
-		if stopping.Load() {
-			return start, "stopped while GitHub limited the dispatch: request " + start.RequestID + " is still open, and nothing was started. Ask again to send"
-		}
-		waited += wait
-		answer, code, answered = ghDispatch(slug, wf, ref, start.RequestID, r.sha, r.tree)
-	}
 	var started struct {
 		ID int64 `json:"workflow_run_id"`
 	}
 	switch {
-	case answered && code == 0 && json.Unmarshal([]byte(dispatchBody(answer)), &started) == nil && started.ID > 0:
+	case answered && code == 0 && json.Unmarshal([]byte(answer), &started) == nil && started.ID > 0:
 		start.State, start.WorkflowRunID = "posted", started.ID
 	case answered && code != 0 && refusedByGitHub(answer):
 		start.State = "refused" // a request GitHub refused is over: the next ask for this commit is a new one

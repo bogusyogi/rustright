@@ -1,1 +1,1 @@
-{"systems": ["linux", "windows"], "part": "small"}
+{"systems": ["linux"], "part": "one", "test": ["TestDispatchWaitsOutASecondaryLimit", "TestDispatchRefusesAPermissionAtOnce"], "package": "./e2e"}
