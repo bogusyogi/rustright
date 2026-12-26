@@ -54,13 +54,19 @@ if NAME == "git":
     elif joined == "rev-parse --show-toplevel":
         print(os.environ["STUB_ROOT"])
     elif joined == "rev-parse --abbrev-ref HEAD":
-        print("main")
-    elif joined in ("rev-parse HEAD", "rev-parse origin/main"):
-        print(os.environ["STUB_SHA"])
-    elif joined == "status --porcelain" or joined.startswith(("fetch ", "worktree remove")):
+        print(os.environ["STUB_BRANCH"])
+    elif joined == "rev-parse HEAD":
+        print(os.environ["STUB_HEAD"])
+    elif joined == "rev-parse origin/main":
+        print(os.environ["STUB_ORIGIN"])
+    elif joined == "rev-parse --git-dir":
+        print(os.environ["STUB_GIT_DIR"])
+    elif joined == "rev-parse --git-common-dir":
+        print(os.environ["STUB_GIT_COMMON"])
+    elif joined == "status --porcelain":
+        sys.stdout.write(os.environ["STUB_STATUS"])
+    elif joined.startswith("fetch "):
         pass
-    elif joined.startswith("worktree add "):
-        os.makedirs(os.path.join(ARGS[4], "qualification-gate", "src"), exist_ok=True)
     elif ARGS[:2] == ["ls-remote", "--tags"]:
         sys.stdout.write(os.environ["STUB_TAG_LINES"])
     else:
@@ -128,12 +134,15 @@ def view_assets(digests=True, extra=()):
     return {"tagName": TAG, "targetCommitish": SHA, "assets": listed + list(extra)}
 
 
-def run_release(test, view=None, tag_lines="", mutate=None):
-    """Starts the whole script once in a fresh folder. Returns the finished process and the stand-ins' log."""
-    base = tempfile.mkdtemp(prefix="release-local-test-")
+def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=SHA, origin=SHA, status="",
+                git_dir=".git", common=".git", parent=None):
+    """Starts the whole script once in a fresh folder. Returns the finished process and the stand-ins' log.
+
+    The checkout's answers (branch, HEAD, origin/main, status, git dirs) are the stand-ins' too; parent puts the folder elsewhere."""
+    base = tempfile.mkdtemp(prefix="release-local-test-", dir=parent)
     test.addCleanup(shutil.rmtree, base, True)
     root, bin_dir, fix, rk = (os.path.join(base, name) for name in ("repo", "bin", "fix", "rk"))
-    for folder in (os.path.join(root, ".github", "scripts"), bin_dir, fix, rk):
+    for folder in (os.path.join(root, ".github", "scripts"), os.path.join(root, "qualification-gate", "src"), bin_dir, fix, rk):
         os.makedirs(folder)
     with open(os.path.join(root, "right-release.config.mjs"), "w", encoding="utf-8") as handle:
         handle.write(
@@ -171,6 +180,12 @@ def run_release(test, view=None, tag_lines="", mutate=None):
         "STUB_LOG": log,
         "STUB_ROOT": root,
         "STUB_SHA": SHA,
+        "STUB_BRANCH": branch,
+        "STUB_HEAD": head,
+        "STUB_ORIGIN": origin,
+        "STUB_STATUS": status,
+        "STUB_GIT_DIR": git_dir,
+        "STUB_GIT_COMMON": common,
         "STUB_RK_SHA": RK_SHA,
         "STUB_TAG_LINES": tag_lines,
         "STUB_VIEW": view_path if view is not None else "",
@@ -236,6 +251,53 @@ class ResumeBranchRunsWhole(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn("gh release create", log)
         self.assertIn(f"published {TAG}", done.stdout)
+
+
+@unittest.skipUnless(NODE, "node is not installed on this machine")
+class ReleasesOnlyFromTheMainFolder(unittest.TestCase):
+    # OD-21 (24 December 2026): a release builds in the repository's own folder, on origin/main, with a clean tree; never in a
+    # worktree or under scratch. A refusal names every difference and runs no build and no upload.
+    def assertRefused(self, done, log, *words):
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        for word in words:
+            self.assertIn(word, done.stderr)
+        self.assertNotIn("go build", log)
+        self.assertNotIn("gh release create", log)
+
+    def test_a_dirty_tree_is_refused_and_its_paths_are_named(self):
+        done, log = run_release(self, status=" M tools/release-local.mjs\n?? notes.txt\n")
+        self.assertRefused(done, log, "the working tree is not clean", "tools/release-local.mjs", "notes.txt")
+
+    def test_a_head_other_than_origin_main_is_refused_and_both_are_named(self):
+        done, log = run_release(self, head=OTHER)
+        self.assertRefused(done, log, "HEAD is not origin/main", OTHER[:12], SHA[:12])
+
+    def test_a_branch_other_than_main_is_refused(self):
+        done, log = run_release(self, branch="feature/x")
+        self.assertRefused(done, log, "not on main: the checkout is on feature/x")
+
+    def test_a_linked_worktree_is_refused(self):
+        done, log = run_release(self, git_dir="/x/.git/worktrees/gate-c", common="/x/.git")
+        self.assertRefused(done, log, "is a linked worktree")
+        self.assertNotIn("worktree add", log)
+
+    def test_a_folder_under_scratch_is_refused(self):
+        if not os.path.isdir("/Volumes/D/scratch"):
+            self.skipTest("no scratch folder on this machine")
+        done, log = run_release(self, parent="/Volumes/D/scratch")
+        self.assertRefused(done, log, "lies under /Volumes/D/scratch")
+
+    def test_every_difference_is_named_in_one_refusal(self):
+        done, log = run_release(self, head=OTHER, status=" M x.txt\n", git_dir="/x/.git/worktrees/w", common="/x/.git")
+        self.assertRefused(done, log, "HEAD is not origin/main", "the working tree is not clean", "is a linked worktree")
+
+    def test_a_clean_main_checkout_builds_in_dist_and_never_in_a_worktree(self):
+        done, log = run_release(self, view=None, tag_lines="")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("go build", log)
+        self.assertIn("/dist/release-local-", log)
+        self.assertNotIn("worktree", log)
+        self.assertIn("gh release create", log)
 
 
 if __name__ == "__main__":

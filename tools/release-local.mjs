@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Local release of the gate: build the five natives, sign on the Mac and on the Dell, finalize, sign the manifest, verify, upload.
-// Run from the primary checkout on the Mac: `node tools/release-local.mjs [--no-upload]`. See RELEASING.md.
+// Run from the primary checkout on the Mac: `node tools/release-local.mjs [--no-upload]`. It builds in that folder only, never in a
+// worktree or under scratch (OD-21), and refuses any other checkout. Its outputs go under dist/ (gitignored). See RELEASING.md.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checksumsOf, resumeProblems, tagCommitOf, tagProblems } from "./release-resume.mjs";
@@ -14,6 +15,7 @@ const DELL = process.env.RUSTRIGHT_DELL_HOST ?? "win"; // the ssh name of the De
 const NOTARY_PROFILE = "apple-dev-notary";
 const KEYCHAIN = { service: "rustright-posix-manifest-p256", account: "rustright-posix-ecdsa-v1" }; // the value is the PEM, base64 on one line
 const KEY_FILE = path.join(homedir(), "Library/RustRight/keys/rustright-posix-manifest-p256.pem");
+const SCRATCH = "/Volumes/D/scratch"; // OD-21: nothing is built or kept under it
 const DELL_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "release-dell.ps1");
 const TARGETS = [
   ["macos-arm64", "darwin", "arm64", "gate"],
@@ -50,12 +52,31 @@ const { version } = config;
 const tag = `v${version}`;
 const signer = config.directRelease.bootstrap.acceptedPosixManifestSigners[0];
 
+// What makes this checkout the wrong one to release from (OD-21: the main folder, the merged commit, a clean tree). Every
+// difference is named, so one refusal shows all of them.
+function checkoutProblems({ root, branch, head, originMain, changed, gitDir, commonDir }) {
+  const problems = [];
+  if (branch !== "main") problems.push(`not on main: the checkout is on ${branch}`);
+  if (head !== originMain) problems.push(`HEAD is not origin/main: HEAD is ${head.slice(0, 12)}, origin/main is ${originMain.slice(0, 12)}; release the merged commit only`);
+  if (changed.length > 0) problems.push(`the working tree is not clean: ${changed.length} path(s) differ, among them ${changed.slice(0, 5).map((line) => line.slice(3)).join(", ")}`);
+  if (gitDir !== commonDir) problems.push(`${root} is a linked worktree: builds run only in the repository's own folder (OD-21)`);
+  if (path.resolve(root).startsWith(`${SCRATCH}/`)) problems.push(`${root} lies under ${SCRATCH}: builds run only in the repository's own folder (OD-21)`);
+  return problems;
+}
+
 step(`preconditions for ${tag}`);
 run("git", ["fetch", "-q", "origin", "main"]);
 const sha = run("git", ["rev-parse", "HEAD"]).stdout.trim();
-if (run("git", ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim() !== "main") fail("not on main");
-if (sha !== run("git", ["rev-parse", "origin/main"]).stdout.trim()) fail("HEAD is not origin/main");
-if (run("git", ["status", "--porcelain"]).stdout.trim()) fail("the working tree is not clean");
+const problems = checkoutProblems({
+  root,
+  branch: run("git", ["rev-parse", "--abbrev-ref", "HEAD"]).stdout.trim(),
+  head: sha,
+  originMain: run("git", ["rev-parse", "origin/main"]).stdout.trim(),
+  changed: run("git", ["status", "--porcelain"]).stdout.split("\n").filter(Boolean),
+  gitDir: path.resolve(root, run("git", ["rev-parse", "--git-dir"]).stdout.trim()),
+  commonDir: path.resolve(root, run("git", ["rev-parse", "--git-common-dir"]).stdout.trim()),
+});
+if (problems.length > 0) fail(`this checkout cannot be released: ${problems.join("; ")}`);
 if (run("gate", ["stored", ".", "--commit", sha, "--workspace", "qualification-gate-src", "--to", "build"], { allowFail: true }).status !== 0) {
   fail(`no passing stored gate build for ${sha}: run  gate build . --commit ${sha} --workspace qualification-gate-src`);
 }
@@ -66,31 +87,31 @@ if (run("ssh", ["-o", "BatchMode=yes", DELL, `gate stored 'D:\\Claude\\rustright
 run("python3", [path.join(root, ".github/scripts/require_qualification.py"), sha, "--repo", config.directRelease.repository]);
 console.log(`${config.directRelease.product} ${version} at ${sha}`);
 
-const base = existsSync("/Volumes/D/scratch") ? "/Volumes/D/scratch" : tmpdir();
-const tmp = mkdtempSync(path.join(base, "release-local-"));
-const src = path.join(tmp, "src");
+// Outputs go under dist/, which .gitignore names: never a worktree or scratch (OD-21). Removed at the end.
+mkdirSync(path.join(root, "dist"), { recursive: true });
+const tmp = mkdtempSync(path.join(root, "dist", "release-local-"));
 const out = path.join(tmp, "upload");
 let dellDir = null;
 let dellScript = null;
 try {
-  step("build the five natives from a clean checkout of the commit");
-  run("git", ["worktree", "add", "-q", "--detach", src, sha]);
+  step("build the five natives in the main folder, at the checked-out commit");
+  // A raw go build: no Gate command makes these five targets with the commit stamped (RELEASING.md, "Gate's own release binaries").
   for (const [target, goos, goarch, exe] of TARGETS) {
-    const bin = path.join(src, "dist/native", target, "bin");
+    const bin = path.join(tmp, "native", target, "bin");
     mkdirSync(bin, { recursive: true });
     run("go", ["build", "-trimpath", "-buildvcs=false", "-ldflags", `-X main.commit=${sha}`, "-o", path.join(bin, exe), "."],
-      { cwd: path.join(src, "qualification-gate/src"), env: { CGO_ENABLED: "0", GOOS: goos, GOARCH: goarch, GOFLAGS: "-mod=readonly" } });
+      { cwd: path.join(root, "qualification-gate/src"), env: { CGO_ENABLED: "0", GOOS: goos, GOARCH: goarch, GOFLAGS: "-mod=readonly" } });
     console.log(`built ${target}`);
   }
 
   step("sign and notarize the macOS binaries (Developer ID, hardened runtime)");
-  const mac = ["macos-arm64", "macos-x86_64"].map((t) => path.join(src, "dist/native", t, "bin/gate"));
+  const mac = ["macos-arm64", "macos-x86_64"].map((t) => path.join(tmp, "native", t, "bin/gate"));
   run("node", [path.join(RK, "sign-macos.mjs"), "--receipt", path.join(tmp, "macos-sign.json"), ...mac]);
   for (const file of mac) run("codesign", ["--verify", "--strict", file]);
   const notary = path.join(tmp, "notary");
   for (const t of ["macos-arm64", "macos-x86_64"]) {
     mkdirSync(path.join(notary, t), { recursive: true });
-    copyFileSync(path.join(src, "dist/native", t, "bin/gate"), path.join(notary, t, "gate"));
+    copyFileSync(path.join(tmp, "native", t, "bin/gate"), path.join(notary, t, "gate"));
   }
   run("ditto", ["-c", "-k", notary, path.join(tmp, "notary.zip")]);
   // Apple's answer took 164 and 499 seconds on 23 December 2026 and changes no byte of the binaries (--no-staple): the Dell works meanwhile.
@@ -110,7 +131,7 @@ try {
   const rightkit = run("git", ["-C", path.dirname(path.dirname(RK)), "rev-parse", "HEAD"]).stdout.trim(); // the Dell signs with this RightKit
   dellDir = dellRun("prep", `-Sha ${sha} -RightKit ${rightkit}`).split("\n").pop().trim();
   const remote = dellDir.replaceAll("\\", "/");
-  for (const [target, , , exe] of TARGETS) run("scp", ["-q", path.join(src, "dist/native", target, "bin", exe), `${DELL}:${remote}/src/dist/native/${target}/bin/${exe}`]);
+  for (const [target, , , exe] of TARGETS) run("scp", ["-q", path.join(tmp, "native", target, "bin", exe), `${DELL}:${remote}/src/dist/native/${target}/bin/${exe}`]);
   dellRun("finalize", `-Dir ${dellDir}`);
   mkdirSync(out, { recursive: true });
   for (const sub of ["dist/archives", "dist/direct-release"]) run("scp", ["-q", `${DELL}:${remote}/src/${sub}/*`, out]);
@@ -180,6 +201,5 @@ try {
     try { if (dellDir) ssh(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${dellScript} clean -Dir ${dellDir}`); ssh(`Remove-Item -Force ${dellScript}`); }
     catch (e) { console.error(`Dell cleanup: ${e.message}`); }
   }
-  run("git", ["worktree", "remove", "--force", src], { allowFail: true });
   rmSync(tmp, { recursive: true, force: true });
 }

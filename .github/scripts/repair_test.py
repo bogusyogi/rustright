@@ -123,7 +123,7 @@ class ReleaseScript(unittest.TestCase):
         done = subprocess.run([node, "tools/release-local.mjs", "--no-upload"], cwd=ROOT, text=True, capture_output=True, timeout=120)
         self.assertNotEqual(done.returncode, 0, "a branch is never released")
         self.assertIn("preconditions for v", done.stdout)
-        self.assertRegex(done.stderr, "not on main|HEAD is not origin/main|the working tree is not clean")
+        self.assertRegex(done.stderr, "not on main|HEAD is not origin/main|the working tree is not clean|is a linked worktree|lies under")
 
 
 class P235(unittest.TestCase):
@@ -172,7 +172,8 @@ class P136(unittest.TestCase):
     def test_each_job_holds_only_the_permissions_it_needs(self):
         release = read(self.RELEASE)
         self.assertIn("permissions:\n  contents: read\n", release)
-        self.assertIn("    permissions:\n      contents: write\n      id-token: write\n", release)
+        self.assertIn("    permissions:\n      contents: read\n      id-token: write\n", release)
+        self.assertNotIn("contents: write", release)  # the finalize job publishes nothing (RELEASING.md)
         self.assertIn("    permissions:\n      contents: read\n      actions: read\n", release)
         qualification = read(self.CONSOLIDATED)
         self.assertIn("permissions:\n  contents: read\n", qualification)
