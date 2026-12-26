@@ -736,8 +736,6 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 			return nil, "inputs: " + r.Workspace + "/" + r.Rel + " is not inside .gate-inputs"
 		} else if r.Sha256 == "" {
 			return nil, fmt.Sprintf("input %s of %s has not passed and been stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
-		} else if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return nil, "inputs: " + err.Error()
 		} else if err := copyFile(p("artifacts", r.Key, filepath.FromSlash(r.Rel)), dst); err != nil {
 			return nil, "inputs: " + err.Error()
 		} else if fileDigest(dst) != r.Sha256 {
