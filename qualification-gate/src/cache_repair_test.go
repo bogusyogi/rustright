@@ -2,7 +2,7 @@ package main
 
 import "testing"
 
-// A pass of a check or a test that Gate 0.6.39 stored does not count: it was judged less strictly (P120, P165). A build's and a setup's do.
+// A pass of a check, a test or a setup that Gate 0.6.39 stored does not count: it was judged less strictly (P120, P165). A build's does.
 func TestOlderPassesOfChecksAndTestsDoNotCount(t *testing.T) {
 	old := func(kind string, schema int) string {
 		return digestOf(struct {
@@ -18,7 +18,7 @@ func TestOlderPassesOfChecksAndTestsDoNotCount(t *testing.T) {
 		kind   string
 		schema int // what 0.6.39 used
 		counts bool
-	}{{"check", 5, false}, {"test", 5, false}, {"setup", 5, true}, {"build", 3, true}} {
+	}{{"check", 5, false}, {"test", 5, false}, {"setup", 5, false}, {"build", 3, true}} {
 		if got := cacheKey(row.kind, "id", "cmd", [][2]string{{"a", "1"}}, nil) == old(row.kind, row.schema); got != row.counts {
 			t.Errorf("a %s that 0.6.39 passed counts: %v, want %v", row.kind, got, row.counts)
 		}
