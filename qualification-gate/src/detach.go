@@ -31,28 +31,44 @@ func watchStopSignals() {
 	go func() {
 		<-ch
 		stopping.Store(true)
+		noteCancel(stopRunID(), "an interrupt") // a stop asked for by a signal: a kill after it is cancelled, not unknown (six3, 1)
 		<-ch
-		noteCancel(detachedID, "a second signal") // the record names who ended it (P045, 26 December 2026)
-		killRun(os.Getpid())                      // a second request ends the tree at once, as the first does after its wait (P246, 26 December 2026)
+		noteCancel(stopRunID(), "a second signal") // the request names who ended it (P045, 26 December 2026)
+		killRun(os.Getpid())                       // a second request ends the tree at once, as the first does after its wait (P246, 26 December 2026)
 	}()
+}
+
+// stopRunID is the id of the run this process is: a detached child's, or that of a foreground run once it holds its folder ("" before).
+func stopRunID() string {
+	if detachedID != "" {
+		return detachedID
+	}
+	if held != nil {
+		return str(held.rec, "run_id")
+	}
+	return ""
 }
 
 // recordGap is the point between a detached child's read of its record and its write of the pid: a test writes there, as another process would.
 var recordGap = func() {}
 
-// noteCancel records in the run's record as it is now that a stop was asked for, and by whom (P045, 26 December 2026).
+// cancelFile is the stop request of a run, beside its record: a file of its own, so that a stop never rewrites the record the run writes its end into (six3, 2).
+func cancelFile(id string) string { return p("runs", id+".cancel") }
+
+// noteCancel records that a stop was asked for, and by whom (P045, 26 December 2026). It writes only the request's own file: the run's record
+// is written by the run alone, so a stop cannot put back a state the run has already ended with (six3, 2).
 func noteCancel(id, by string) {
 	if id == "" {
 		return
 	}
-	cur := readJSON(detachFile(id))
-	if cur == nil {
-		return
+	if err := writeBytes(cancelFile(id), []byte(by+"\n")); err != nil { // the stop is not on record: a run that ends then is unknown, not cancelled (attack 21, 2; attack 22, 1)
+		eprint("gate: the stop request could not be recorded in run " + id + ": " + err.Error())
 	}
-	cur["cancel_requested"], cur["cancelled_by"] = true, by
-	if err := writeJSON(detachFile(id), cur); err != nil { // the record is not updated, and the stop is not named in it (attack 21, 2; attack 22, 1)
-		eprint("gate: the stop request could not be recorded in run " + id + "'s record: " + err.Error())
-	}
+}
+
+// stopAsked is whether a stop was asked for: by its request file, or by the flag an older gate wrote into the record.
+func stopAsked(id string) bool {
+	return isFile(cancelFile(id)) || readJSON(detachFile(id))["cancel_requested"] == true
 }
 
 func stringsOf(v any) []string {
@@ -155,7 +171,7 @@ func finishRun(id, state string, code int, why string) error {
 	if rec == nil || rec["state"] != "running" {
 		return nil
 	}
-	if rec["cancel_requested"] == true && state != "pass" {
+	if stopAsked(id) && state != "pass" {
 		state, code, why = "cancelled", exitUsage, either(why != "", why, "cancelled by name")
 	}
 	rec["state"], rec["status"], rec["exit_code"], rec["finished_at"] = state, state, code, time.Now().UTC().Format(time.RFC3339)
@@ -333,12 +349,16 @@ func cancelRun(id string) int {
 		fmt.Printf("run %s ended after the stop, but its end could not be recorded: %v\n", id, err)
 		return exitFailed
 	}
+	if state := readJSON(detachFile(id))["state"]; state != "cancelled" { // a pass written between the check and the end stays the state (six3, 2)
+		fmt.Printf("run %s had ended by itself (%v) before the stop was recorded: nothing was cancelled\n", id, state)
+		return exitFailed
+	}
 	fmt.Printf("cancelled run %s\n", id)
 	return exitOK
 }
 
 // cancelAsked is whether a stop has been asked for in the run's record: a step looks before it starts (attack 20, 2).
-func cancelAsked(id string) bool { return readJSON(detachFile(id))["cancel_requested"] == true }
+func cancelAsked(id string) bool { return stopAsked(id) }
 
 // lockFor takes a lock, trying for up to the time given: a status question takes it for a moment (attack 20, 5).
 func lockFor(lock *OsLock, within time.Duration) bool {

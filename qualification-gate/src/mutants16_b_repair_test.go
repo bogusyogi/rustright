@@ -87,8 +87,8 @@ func TestM16BNoteCancelRecordsWhoAskedForTheStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	noteCancel(id, "the test")
-	if rec := readJSON(detachFile(id)); rec["cancel_requested"] != true || rec["cancelled_by"] != "the test" {
-		t.Errorf("the record says cancel_requested %v, cancelled_by %v: want true and the asker named", rec["cancel_requested"], rec["cancelled_by"])
+	if !stopAsked(id) || strings.TrimSpace(readText(cancelFile(id))) != "the test" { // the stop is kept in its own file, not in the record (six3, 2)
+		t.Errorf("the stop file says %q: want the asker named", readText(cancelFile(id)))
 	}
 }
 
