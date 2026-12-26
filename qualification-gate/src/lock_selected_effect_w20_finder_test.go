@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,7 @@ func TestLockSuccessRequiresTheSelectedCargoLock(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GATE_HOME", t.TempDir())
-	for _, state := range []string{"creates selected lock", "keeps selected lock", "creates virtual root lock", "writes another lock", "writes nothing", "nonregular selected lock"} {
+	for _, state := range []string{"creates selected lock", "keeps selected lock", "updates symlink to a regular lock", "creates virtual root lock", "writes another lock", "writes nothing", "nonregular selected lock"} {
 		t.Run(state, func(t *testing.T) {
 			repo := t.TempDir()
 			dir := filepath.Join(repo, "crate")
@@ -53,6 +54,17 @@ func TestLockSuccessRequiresTheSelectedCargoLock(t *testing.T) {
 				if err := os.WriteFile(target, []byte("unchanged lock"), 0o644); err != nil {
 					t.Fatal(err)
 				}
+			case "updates symlink to a regular lock":
+				if err := os.WriteFile(other, []byte("previous lock"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(other, target); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skipf("file symlink creation unavailable: %v", err)
+					}
+					t.Fatal(err)
+				}
+				env["FINDER_LOCK_OUTPUT"] = target
 			case "writes another lock":
 				env["FINDER_LOCK_OUTPUT"] = other
 			case "nonregular selected lock":
@@ -82,7 +94,13 @@ func TestLockSuccessRequiresTheSelectedCargoLock(t *testing.T) {
 					t.Fatalf("selected result must prove one %s and skip its identical alias: exit=%d reply=%v calls=%v", state, code, reply, calls)
 				}
 				if wantChanged && readText(target) != "synthetic regular lock" {
-					t.Fatal("a genuinely missing lock must be generated at the selected path")
+					t.Fatal("the selected lock must contain the synthetic Cargo output")
+				}
+				if state == "updates symlink to a regular lock" {
+					link, err := os.Readlink(target)
+					if err != nil || calls[0] != "update" || readText(other) != "synthetic regular lock" {
+						t.Fatalf("existing regular linked target must be refreshed, not regenerated: link=%q calls=%v error=%v", link, calls, err)
+					}
 				}
 				return
 			}
