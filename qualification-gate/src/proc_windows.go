@@ -196,13 +196,7 @@ func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	return detachedDone(c, err)
 }
 
-// OsLock opens the file with no sharing; Windows releases it if we die.
-type OsLock struct {
-	path string
-	last bool // it goes behind everyone who waits, whenever its run came
-	h    syscall.Handle
-	lockFault
-}
+type lockHandle = syscall.Handle
 
 func (l *OsLock) acquire() bool {
 	_ = os.MkdirAll(filepath.Dir(l.path), 0o755)
@@ -221,16 +215,11 @@ func (l *OsLock) acquire() bool {
 	if err != nil {
 		return false
 	}
-	l.h = h
+	l.handle = h
 	return true
 }
 
-func (l *OsLock) release() {
-	if l.h != 0 {
-		_ = syscall.CloseHandle(l.h)
-		l.h = 0
-	}
-}
+func closeLock(h lockHandle) { _ = syscall.CloseHandle(h) }
 
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt} }
 

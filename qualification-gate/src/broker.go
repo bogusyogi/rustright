@@ -755,6 +755,25 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string,
 	return refs, ""
 }
 
+// targetStep records only what the live target contains. A cached verdict and a retained seal are checked separately.
+func targetStep(marker string, step planStep, key string) error {
+	if step.Class == "test" {
+		return nil
+	}
+	last := readJSON(marker)
+	if key != "" {
+		if last == nil {
+			last = M{}
+		}
+		last[step.Name] = key
+	} else if last == nil {
+		return nil
+	} else {
+		delete(last, step.Name)
+	}
+	return writeJSON(marker, last)
+}
+
 // stopped says a step failed, or never started because the request's time was over: neither run is a pass.
 func stopped(entry M) bool {
 	return entry["status"] == "fail" || entry["reason"] == "over-deadline" || entry["reason"] == "cancelled"
@@ -783,19 +802,17 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				continue
 			}
 			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
-			if step.Class != "test" {
-				marker := filepath.Join(target, ".gate-last-built.json")
-				if last := readJSON(marker); last != nil {
-					delete(last, step.Name)
-					if err := writeJSON(marker, last); err != nil {
-						entry["status"], entry["tail"] = "fail", "could not invalidate target pass: "+err.Error()
-						report = append(report, entry)
-						failed = true
-						continue
-					}
-				}
+			marker := filepath.Join(target, ".gate-last-built.json")
+			if err := settled(func() error { return os.Remove(cachePath(step.Key)) }); err != nil && !os.IsNotExist(err) {
+				entry["status"], entry["tail"] = "fail", "could not invalidate cached pass: "+err.Error()
+			} else if err := targetStep(marker, step, ""); err != nil {
+				entry["status"], entry["tail"] = "fail", "could not invalidate target pass: "+err.Error()
 			}
-			remove(cachePath(step.Key))
+			if entry["status"] == "fail" {
+				report = append(report, entry)
+				failed = true
+				continue
+			}
 			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath))           // a test that had failed long ago could not be seen (Legion, 22 December 2026)
 			if step.Class == "package" || step.Class == "build" && len(step.Outputs) > 0 { // an earlier archive must not stand in for one this step fails to write
 				if err := clearOutputs(target, step.Outputs); err != nil {
@@ -844,18 +861,14 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				ok = problem == ""
 			}
 			if ok && !mixed {
-				problem = copyOutputs(target, step)
+				if err := targetStep(marker, step, step.Key); err != nil {
+					problem = "could not persist target pass: " + err.Error()
+				} else if problem = copyOutputs(target, step); problem != "" {
+					if err := targetStep(marker, step, ""); err != nil {
+						problem += "; could not retract target pass: " + err.Error()
+					}
+				}
 				ok = problem == ""
-			}
-			if ok && !mixed && step.Class != "test" {
-				last := readJSON(filepath.Join(target, ".gate-last-built.json"))
-				if last == nil {
-					last = M{}
-				}
-				last[step.Name] = step.Key
-				if err := writeJSON(filepath.Join(target, ".gate-last-built.json"), last); err != nil {
-					ok, problem = false, "could not persist target pass: "+err.Error()
-				}
 			}
 			if ok && mixed {
 				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", job["changed"]

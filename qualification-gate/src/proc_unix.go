@@ -164,13 +164,7 @@ func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	return detachedDone(c, c.Start())
 }
 
-// Kernel file locks are released on process exit.
-type OsLock struct {
-	path string
-	last bool // it goes behind everyone who waits, whenever its run came
-	f    *os.File
-	lockFault
-}
+type lockHandle = *os.File
 
 func (l *OsLock) acquire() bool {
 	_ = os.MkdirAll(filepath.Dir(l.path), 0o755)
@@ -189,16 +183,11 @@ func (l *OsLock) acquire() bool {
 		return false
 	}
 	l.note(nil)
-	l.f = f
+	l.handle = f
 	return true
 }
 
-func (l *OsLock) release() {
-	if l.f != nil {
-		l.f.Close()
-		l.f = nil
-	}
-}
+func closeLock(h lockHandle) { _ = h.Close() }
 
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt, syscall.SIGTERM} }
 

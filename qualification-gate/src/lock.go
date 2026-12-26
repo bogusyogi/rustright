@@ -33,6 +33,22 @@ func (f *lockFault) lasting() error {
 	return fmt.Errorf("lock-fault: a lock's file cannot be opened, and no other run holds it: %w", f.err)
 }
 
+// OsLock holds one native handle. The kernel releases it if the process dies.
+type OsLock struct {
+	path   string
+	last   bool // it goes behind everyone who waits, whenever its run came
+	handle lockHandle
+	lockFault
+}
+
+func (l *OsLock) release() {
+	var none lockHandle
+	if l.handle != none {
+		closeLock(l.handle)
+		l.handle = none
+	}
+}
+
 // lockHeld is true when some live process holds that lock.
 func lockHeld(path string) bool {
 	probe := &OsLock{path: path}

@@ -216,18 +216,16 @@ func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	if err := tree.start(c); err != nil {
 		return 0, "", false
 	}
-	done := make(chan error, 1)
-	go func() { done <- c.Wait() }()
+	done, _ := detachedDone(c, nil)
 	finished := false
 	timer, poll := time.NewTimer(timeout), time.NewTicker(100*time.Millisecond)
 	defer timer.Stop()
 	defer poll.Stop()
 wait:
-	for {
+	for !finished {
 		select {
 		case <-done:
 			finished = true
-			break wait
 		case <-timer.C:
 			break wait
 		case <-poll.C:

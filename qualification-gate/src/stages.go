@@ -622,13 +622,11 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		var written func()
 		if written, err = r.lockRepo(p("builds", r.rkey, "results.lock"), "another build's results to be written"); err == nil {
 			defer written()
-		}
-	}
-	if err == nil && status != "cancelled" {
-		r.keepEarlier(build, test)
-		if err = writeJSON(resultFile(r.rkey, r.tree, "build"), build); err == nil {
-			test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
-			err = writeJSON(resultFile(r.rkey, r.tree, "test"), test)
+			r.keepEarlier(build, test)
+			if err = writeJSON(resultFile(r.rkey, r.tree, "build"), build); err == nil {
+				test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
+				err = writeJSON(resultFile(r.rkey, r.tree, "test"), test)
+			}
 		}
 	}
 	code = either(status == "pass", exitOK, either(status == "changed", exitChanged, max(code, exitFailed)))
