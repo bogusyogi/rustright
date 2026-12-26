@@ -331,6 +331,9 @@ func runsIn(path string) (runs, waiting []M) {
 	})...)
 }
 
+// stopWait is how long a run may take to end after its stop request, and killWait after the kill: a run that holds its folder longer is not ended (26 December 2026).
+var stopWait, killWait = 20 * time.Second, 5 * time.Second
+
 // cancelHeld stops a run by its id, a foreground one and one that waits in line too: it is asked to stop, and killed after 20 seconds.
 // It says whether the run was found, and whether it ended: one that still holds its folder after the kill has not (2026-12-26).
 func cancelHeld(id string) (found, ended bool) {
@@ -349,10 +352,10 @@ func cancelHeld(id string) (found, ended bool) {
 		}
 		return true
 	}
-	ended = stopRun(int(pid)) == nil && ends(20*time.Second) // a stop that could not be written is not waited for (P050, 26 December 2026)
+	ended = stopRun(int(pid)) == nil && ends(stopWait) // a stop that could not be written is not waited for (P050, 26 December 2026)
 	if !ended {
 		killRun(int(pid))
-		ended = ends(5 * time.Second)
+		ended = ends(killWait)
 	}
 	liveRuns("asked") // what a killed one left is ended, and its end recorded, before anyone is told
 	liveRuns("running")

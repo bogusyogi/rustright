@@ -232,10 +232,13 @@ func startFile(r *stageRun) string { return resultFile(r.rkey, r.tree, "start-"+
 // liveStatus is what a run that has not ended says of itself on GitHub.
 var liveStatus = map[string]bool{"queued": true, "in_progress": true, "waiting": true, "requested": true, "pending": true}
 
+// ghReadWait is how long one read of GitHub through gh may take before it is a failed read (26 December 2026).
+var ghReadWait = 30 * time.Second
+
 // newestRun is the newest run of the workflow on the commit that keep accepts by its title and status, 0 when GitHub shows none. An error says the
 // runs could not be read, which is not the same as none.
 func newestRun(slug, wf, sha string, keep func(title, status string) bool) (int64, error) {
-	out, code, ok := ghCall(30*time.Second, "api", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, "repos/"+slug+"/actions/workflows/"+wf+"/runs?head_sha="+sha+"&per_page=100")
+	out, code, ok := ghCall(ghReadWait, "api", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, "repos/"+slug+"/actions/workflows/"+wf+"/runs?head_sha="+sha+"&per_page=100")
 	var listed struct {
 		Runs []struct {
 			ID     int64  `json:"id"`
@@ -259,11 +262,14 @@ func newestRun(slug, wf, sha string, keep func(title, status string) bool) (int6
 	return newest, nil
 }
 
-// pollRun asks find every 2 s for up to 20 s, and stops at the first find. It gives the run's id, or 0 with the error of the last look when that
+// runAppearWait is how long GitHub may take to show a posted run before none is found (a second start would follow), and runLookEvery the pause between looks.
+var runAppearWait, runLookEvery = 20 * time.Second, 2 * time.Second
+
+// pollRun asks find every runLookEvery for up to runAppearWait, and stops at the first find. It gives the run's id, or 0 with the error of the last look when that
 // look could not be read (a readable look that finds none gives 0 and no error).
 func pollRun(find func() (int64, error)) (int64, error) {
 	var problem error
-	for end := time.Now().Add(20 * time.Second); ; time.Sleep(2 * time.Second) {
+	for end := time.Now().Add(runAppearWait); ; time.Sleep(runLookEvery) {
 		id, err := find()
 		if id > 0 {
 			return id, nil
