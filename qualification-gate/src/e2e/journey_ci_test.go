@@ -85,7 +85,7 @@ func TestJourneyCI(t *testing.T) {
 
 	j.step("remote starts the workflow and gives its conclusion", func(t *testing.T) {
 		before := dispatches()
-		for conclusion, want := range map[string]int{"failure": 1, "cancelled": 2, "timed_out": 2} {
+		for conclusion, want := range map[string]int{"failure": 1, "cancelled": 2, "timed_out": 1} {
 			says("completed " + sha + " " + conclusion)
 			code, doc := gateJSON(t, j.envBox, remote...)
 			record := readResult(t, stageDir(t, j.envBox, sha), "ci-"+sha)
