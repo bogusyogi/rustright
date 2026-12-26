@@ -170,8 +170,9 @@ func buildOutputProof(steps []planStep) string {
 func keyedCmd(cmd string, onePass bool) string {
 	c, cargo := parseCargoTest(cmd)
 	keeps := cargo && c.noRun && !c.doc && c.format != "\x00"
+	hostLibdir := keeps && (c.target == "host-tuple" || c.target == "" && len(c.vars) != 0 && (Env{}).overlay(true, c.vars...)["CARGO_BUILD_TARGET"] == "host-tuple")
 	nativeEnvProof := runtime.GOOS == "windows" && cargo && len(c.vars) > 0 && (keeps || !c.noRun && !c.doc && c.format != "\x00")
-	return cmd + either(nativeEnvProof, "\x00retained-native-env", "") + either(cargo && (c.doc || !c.noRun || keeps), either(c.noRun, "\x00retained-test-scope", "\x00current-retained-test-scope"), "") + either(cargo && c.offline && (keeps || c.doc), "\x00doctests-offline", "") + either(onePass, "\x00one-pass", "") + either(keeps && (len(c.kinds) == 0 || slices.Contains(c.name, "")), "\x00doctests --locked", "")
+	return cmd + either(hostLibdir, "\x00retained-host-libdir", "") + either(nativeEnvProof, "\x00retained-native-env", "") + either(cargo && (c.doc || !c.noRun || keeps), either(c.noRun, "\x00retained-test-scope", "\x00current-retained-test-scope"), "") + either(cargo && c.offline && (keeps || c.doc), "\x00doctests-offline", "") + either(onePass, "\x00one-pass", "") + either(keeps && (len(c.kinds) == 0 || slices.Contains(c.name, "")), "\x00doctests --locked", "")
 }
 
 // outputsDir is a workspace's own CARGO_TARGET_DIR: its outputs, never another workspace's.

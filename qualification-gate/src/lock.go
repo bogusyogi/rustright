@@ -71,20 +71,29 @@ func arrival(came time.Time, parent string) time.Time {
 // A waiter says on stderr what it waits for and how many are in front, and at the end how long it took.
 func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 	dir, came, said, count := l.path+".queue", time.Now(), 0, time.Time{}
-	place := arrived.UnixNano() + turns.Add(1)
-	if l.last {
-		place = came.UnixNano()
+	ticketAt := func(place int64) *OsLock {
+		return &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", place, os.Getpid()))}
 	}
-	mine := &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", place, os.Getpid()))}
-	acquireSoon(mine)
+	mine := ticketAt(either(l.last, came.UnixNano(), arrived.UnixNano()+turns.Add(1)))
+	owned := acquireSoon(mine)
+	drop := func() {
+		if owned {
+			mine.release()
+			_ = os.Remove(mine.path)
+		}
+	}
 	return func() bool {
 			if l.last && time.Since(came) > testsWaitAtMost { // it has let the others go first for long enough
 				l.last = false
-				mine.release()
-				_ = os.Remove(mine.path)
-				mine = &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", arrived.UnixNano()+turns.Add(1), os.Getpid()))}
-				acquireSoon(mine)
+				drop()
+				mine = ticketAt(arrived.UnixNano() + turns.Add(1))
+				owned = acquireSoon(mine)
 			}
+			if !owned && !mine.acquire() {
+				l.note(mine.err)
+				return false
+			}
+			owned = true
 			var blocked error
 			front, held, all := 0, false, !time.Now().Before(count) // all are counted every 5 s; between, one in front is enough to wait
 			waiting, _ := os.ReadDir(dir)                           // by name
@@ -116,8 +125,7 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 			}
 			return false
 		}, func() {
-			mine.release()
-			_ = os.Remove(mine.path)
+			drop()
 			if said > 0 {
 				eprint(fmt.Sprintf("waited %.0f s for %s", time.Since(came).Seconds(), what))
 			}

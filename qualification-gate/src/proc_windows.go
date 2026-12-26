@@ -56,12 +56,10 @@ func comspec() string { return cmp.Or(os.Getenv("COMSPEC"), "cmd.exe") }
 
 // /s strips the outer wrapper quotes and preserves the command's own quotes.
 func shellCommand(cmd string) *exec.Cmd {
-	c := exec.Command(comspec())
-	c.SysProcAttr = &syscall.SysProcAttr{
-		CmdLine:       `"` + comspec() + `" /d /s /c "` + cmd + `"`,
-		HideWindow:    true,
-		CreationFlags: createNoWindow,
-	}
+	shell := comspec()
+	c := exec.Command(shell)
+	quiet(c)
+	c.SysProcAttr.CmdLine = `"` + shell + `" /d /s /c "` + cmd + `"`
 	return c
 }
 

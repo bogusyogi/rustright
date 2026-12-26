@@ -289,7 +289,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	probeEnv := env.overlay(true, c.vars...)
 	triple := cmp.Or(c.target, probeEnv["CARGO_BUILD_TARGET"])
 	probe := "rustc --print target-libdir"
-	if triple != "" {
+	if triple != "" && triple != "host-tuple" {
 		if strings.Trim(triple, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-") != "" {
 			return "cannot prove Rust runtime libraries for this target: " + triple
 		}

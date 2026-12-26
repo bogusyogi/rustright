@@ -200,10 +200,7 @@ func (c *Check) needsNoSetup() bool {
 
 func classAPassed(repo, sha string, cfg *Config, named []string, lint bool) bool {
 	planned, err := planChecks(repo, sha, cfg, named, lint)
-	if err != nil {
-		return false
-	}
-	return len(planned) > 0 && !slices.ContainsFunc(planned, func(item *planItem) bool { return !item.hit })
+	return err == nil && len(planned) > 0 && !slices.ContainsFunc(planned, func(item *planItem) bool { return !item.hit })
 }
 
 func trunkOf(repo string) string {
