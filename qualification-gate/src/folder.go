@@ -289,12 +289,15 @@ func liveRuns(dir string) (runs []M) {
 			// Its process is asked for too, and its other lock: a run gives its folder back while it waits, and takes it again under the same id.
 			id := strings.TrimSuffix(filepath.Base(file), ".json")
 			if pid, _ := num(rec, "pid"); pid > 1 && !holdsIn("asked", id) && !holdsIn("running", id) {
-				if now := leaderStart(int(pid)); now == "" || str(rec, "pid_start") != "" && now != str(rec, "pid_start") { // the pid may be another's by now
+				now := leaderStart(int(pid))
+				if processGoneB(int(pid)) || now != "" && str(rec, "pid_start") != "" && now != str(rec, "pid_start") { // gone, or the pid may be another's by now
 					endOrphans(id)
 					remove(stepsOf(id))
 					if !isFile(detachFile(id)) {
 						recordEnd(rec, "cancelled", exitUsage, "the run's process ended without a result")
 					}
+				} else if now == "" { // ps gave no answer, and the system says the process is there: nothing is ended, and its record stays (attack 23)
+					continue
 				} else if left := stepsLeft(id); left != "" { // not proven dead, so nothing is ended: it is named, and its record stays
 					eprint(fmt.Sprintf("left running: %s of run %s in %s, whose process %d gave up its lock but still exists", left, id, str(rec, "folder"), int(pid)))
 					continue
@@ -342,7 +345,7 @@ func cancelHeld(id string) (found, ended bool) {
 }
 
 // goneB is whether a process has ended already. Windows lists no start for a process, so every process there counts as there (attack 21, 3).
-func goneB(pid int) bool { return runtime.GOOS != "windows" && leaderStart(pid) == "" }
+func goneB(pid int) bool { return runtime.GOOS != "windows" && processGoneB(pid) }
 
 // cancelHeldB is cancelHeld, and also whether the run had ended by itself: before the stop, or with a pass during the wait. Then nothing was cancelled (attack 21, 3).
 func cancelHeldB(id string) (found, ended, byItself bool) {

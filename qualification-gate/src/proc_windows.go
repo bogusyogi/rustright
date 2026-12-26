@@ -219,10 +219,18 @@ func giveWay(*exec.Cmd) {}
 
 func leaderStart(pid int) string { return "" }
 
+// processGoneB on Windows is the absence of any start: a process there has no identity to read, so none is gone by the system's word (attack 23).
+func processGoneB(pid int) bool { return leaderStart(pid) == "" }
+
 // stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
 // stopRun asks, as SIGTERM does: Windows has no signal for a process without a console, so the request is a file its run looks for. The run was
 // killed instead, and one that lived a moment longer than its step stored a failure over the pass it had (the Dell, 23 December 2026).
-func stopRun(pid int) error { return writeBytes(p("stops", strconv.Itoa(pid)), nil) } // an error means nothing will ask the run to stop (P050, 26 December 2026)
+func stopRun(pid int) error { // an error means nothing will ask the run to stop (P050, 26 December 2026)
+	if pid <= 1 { // no run's process (attack 22, 4)
+		return os.ErrInvalid
+	}
+	return writeBytes(p("stops", strconv.Itoa(pid)), nil)
+}
 
 func onStopRequest(stop func()) {
 	request := p("stops", strconv.Itoa(os.Getpid()))
@@ -236,6 +244,9 @@ func onStopRequest(stop func()) {
 }
 
 func killRun(pid int) {
+	if pid <= 1 { // no run's process (attack 22, 4)
+		return
+	}
 	c := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
 	quiet(c)
 	_, _, _ = capture(c, 30*time.Second)
