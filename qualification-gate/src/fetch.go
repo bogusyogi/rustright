@@ -100,7 +100,7 @@ func fetchGit(repo string, deadline float64, args ...string) (string, error) {
 	return gitRunUntil(repo, map[string]string{"LC_ALL": "C"}, "", deadline, args...)
 }
 
-// lockOf identifies the actual Cargo lock or the nearest committed pnpm lock.
+// lockOf identifies the Cargo lock, committed pnpm lock or equivalent Go download work.
 func lockOf(repo, sha, lane string, ws *Workspace, deadline float64, probed map[string]string) (string, string) {
 	switch ws.Kind {
 	case "", "cargo":
@@ -114,6 +114,8 @@ func lockOf(repo, sha, lane string, ws *Workspace, deadline float64, probed map[
 		}
 		probed[key] = path.Join(filepath.ToSlash(dir), "Cargo.lock")
 		return probed[key], ""
+	case "go": // fetchWorkspace uses the same base settings and disables GOWORK for every alias
+		return either(lane == "fetch", path.Join(ws.Dir, "go.mod")+" using "+ws.Toolchain, ""), ""
 	case "node":
 		for at := path.Clean(ws.Dir); lane == "fetch" && now() < deadline; at = path.Dir(at) {
 			lock := path.Join(at, "pnpm-lock.yaml")
