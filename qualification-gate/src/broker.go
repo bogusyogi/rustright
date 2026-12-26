@@ -841,8 +841,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
-			entry["log"], entry["crates"] = logPath, crateCount(logPath)
-			problem := ""
+			stepLog, problem := readText(logPath), ""
+			entry["log"], entry["crates"] = logPath, crateCount(stepLog)
 			ok := code == 0
 			// A file that changed under the build, whoever changed it, does not end it: what it makes can be used. It is of no one set of files, so
 			// this step and the ones after it store no pass. The file is left as it is: it may be somebody's work.
@@ -853,7 +853,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			mixed := job["changed"] != nil
 			if ok && compilesTests.MatchString(step.Cmd) {
-				problem = quitTests(readText(logPath))
+				problem = quitTests(stepLog)
 				ok = problem == ""
 			}
 			if ok && keep {

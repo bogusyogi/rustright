@@ -81,11 +81,11 @@ func TestABuildPastALimitIsFlaggedWhileItRuns(t *testing.T) {
 func TestAStepSaysWhatItBuiltAndWhatItReused(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "b.log")
 	_ = writeBytes(log, []byte("$ cargo build\n       Fresh a v1.0.0\n       Fresh b v1.0.0\n       Fresh c v1.0.0\n       Dirty d v1.0.0: the file changed\n   Compiling d v1.0.0\n"))
-	if got := crateCount(log); got != "  crates: 1 built, 3 reused (75%)" {
+	if got := crateCount(readText(log)); got != "  crates: 1 built, 3 reused (75%)" {
 		t.Fatalf("the crates of a step: %q", got)
 	}
 	_ = writeBytes(log, []byte("$ go test ./...\nok\n"))
-	if got := crateCount(log); got != "" {
+	if got := crateCount(readText(log)); got != "" {
 		t.Fatalf("a step without Cargo counted crates: %q", got)
 	}
 }

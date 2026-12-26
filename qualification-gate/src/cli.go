@@ -167,7 +167,7 @@ var crateLine = regexp.MustCompile(`(?m)^ *(Compiling|Checking|Fresh) `)
 
 // crateCount is what a step's Cargo output says of the shared build folder: the crates it built and the ones it reused.
 func crateCount(log string) string {
-	lines, reused := crateLine.FindAllStringSubmatch(readText(log), -1), 0
+	lines, reused := crateLine.FindAllStringSubmatch(log, -1), 0
 	for _, line := range lines {
 		reused += either(line[1] == "Fresh", 1, 0)
 	}
