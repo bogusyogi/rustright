@@ -37,7 +37,7 @@ b = ["cargo build --locked --release"]
 		"other/Cargo.toml": "[package]\nname = \"other\"\nversion = \"0.1.0\"\n",
 		"other/Cargo.lock": "version = 4\n",
 	})
-	head, err := headOf(repo)
+	head, err := headOf(repo, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

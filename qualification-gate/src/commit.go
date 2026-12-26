@@ -143,8 +143,9 @@ func toplevel(path string) (string, error) {
 	return top, err
 }
 
-func headOf(repo string) (string, error) {
-	sha, err := gitLine(repo, "rev-parse", "HEAD")
+func headOf(repo string, deadline float64) (string, error) {
+	sha, err := gitRunUntil(repo, nil, "", deadline, "rev-parse", "HEAD")
+	sha = strings.TrimSpace(sha)
 	if err == nil {
 		fixedAnswers.Store(repo+"\x00cat-file\x00-t\x00"+sha+"\x00", "commit")
 	}
@@ -153,26 +154,26 @@ func headOf(repo string) (string, error) {
 
 // diskID names the files a run works on, as they are on disk: HEAD when the folder is as HEAD has it, and else the id git gives those files.
 // Adrian, 22 December 2026: "go back to just building ... on the ... disk"; a commit "means nothing. It lives only in git". Nothing has to be committed.
-func diskID(repo string) (string, error) {
-	head, err := headOf(repo)
+func diskID(repo string, deadline float64) (string, error) {
+	head, err := headOf(repo, deadline)
 	if err != nil { // no commit yet
-		return diskTree(repo, 0)
+		return diskTree(repo, deadline)
 	}
-	tree, err := treeOf(repo, head)
+	tree, err := gitRunUntil(repo, nil, "", deadline, "rev-parse", head+"^{tree}")
 	if err != nil {
 		return "", err
 	}
-	files, err := folderDiffers(repo, tree, 0)
+	files, err := folderDiffers(repo, strings.TrimSpace(tree), deadline)
 	if err != nil || len(files) == 0 {
 		return head, err
 	}
-	return diskTree(repo, 0)
+	return diskTree(repo, deadline)
 }
 
 // filesAsked is the id of what a request is about: the revision it names, or the files on disk.
 func filesAsked(repo, rev string, deadline float64) (string, error) {
 	if rev == "" {
-		return diskID(repo)
+		return diskID(repo, deadline)
 	}
 	sha, err := gitRunUntil(repo, nil, "", deadline, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 	if raw, hexErr := hex.DecodeString(rev); err != nil && hexErr == nil && len(raw) >= 20 {
@@ -258,7 +259,7 @@ func treeOf(repo, sha string) (string, error) { return gitLine(repo, "rev-parse"
 
 // Report tracked and unignored local changes without including them in the run.
 func dirty(repo string, deadline float64) ([]string, error) {
-	out, err := gitRunUntil(repo, nil, "", deadline, "status", "--porcelain")
+	out, err := gitRunUntil(repo, nil, "", deadline, "--no-optional-locks", "status", "--porcelain")
 	return strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }), err
 }
 

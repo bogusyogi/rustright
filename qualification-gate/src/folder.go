@@ -161,7 +161,7 @@ func folderProblem(root, sha string) string {
 	} else if len(files) == 0 {
 		return ""
 	}
-	if head, _ := headOf(root); head != sha && commitExists(root, sha) {
+	if head, _ := headOf(root, 0); head != sha && commitExists(root, sha) {
 		return fmt.Sprintf("folder-moved: %s is at %s, not at %s: check that commit out, or run the gate again for the one that is there", root, short(head), short(sha))
 	}
 	return fmt.Sprintf("folder-changed: %s changed in %s after this run was asked for: run the gate again", someOf(files), root)

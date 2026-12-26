@@ -8,7 +8,7 @@ func TestDirtyTreeHistoryCheckCacheBindsSourceHead(t *testing.T) {
 	r.write("source.txt", "base one\n")
 	firstHead := r.commit()
 	r.write("source.txt", "same candidate\n")
-	candidate, err := diskID(r.dir)
+	candidate, err := diskID(r.dir, 0)
 	if err != nil || candidate == firstHead {
 		t.Fatalf("expected dirty tree, got %q (%v)", candidate, err)
 	}
@@ -30,7 +30,7 @@ func TestDirtyTreeHistoryCheckCacheBindsSourceHead(t *testing.T) {
 	r.write("source.txt", "base two\n")
 	secondHead := r.commit()
 	r.write("source.txt", "same candidate\n")
-	if again, err := diskID(r.dir); err != nil || again != candidate {
+	if again, err := diskID(r.dir, 0); err != nil || again != candidate {
 		t.Fatalf("expected identical dirty tree %q, got %q (%v)", candidate, again, err)
 	}
 	second, committedAfter := plan(candidate), plan(firstHead)

@@ -214,7 +214,7 @@ func historyOf(repo, sha, trunk string) (string, error) {
 	if commitExists(repo, sha) {
 		return sha + ":" + trunk, nil
 	}
-	head, err := headOf(repo)
+	head, err := headOf(repo, 0)
 	return sha + ":" + trunk + ":" + head, err
 }
 

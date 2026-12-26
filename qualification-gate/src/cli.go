@@ -359,7 +359,7 @@ func cmdDoctor(args []string) int {
 			eprint("gate doctor: " + err.Error())
 			return exitUsage
 		}
-		sha, _ := diskID(repo)
+		sha, _ := diskID(repo, 0)
 		cfg, source, err := resolveConfig(repo, sha)
 		say(err == nil, fmt.Sprintf("%s at %s: step list from %s%s", repo, short(sha), source, either(err == nil, "", ": "+fmt.Sprint(err))))
 		if err == nil {
@@ -379,11 +379,10 @@ func cmdStored(args []string) int {
 	}
 	ensureHome()
 	repo, err := toplevel(pathArg(a.pos))
-	if err != nil {
-		eprint("gate stored: " + err.Error())
-		return exitUsage
+	var sha string
+	if err == nil {
+		sha, err = filesAsked(repo, a.one("commit", ""), 0)
 	}
-	sha, err := filesAsked(repo, a.one("commit", ""), 0)
 	if err != nil {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
@@ -413,7 +412,6 @@ func cmdStored(args []string) int {
 		// A named check is stored under all the workspaces it was asked for: a crate built in a group of 7 had "no preflight", and could not be published (RightKit, 23 December 2026).
 		passed = classAPassed(repo, sha, cfg, strs(doc["named"]), false)
 	}
-	classA := either(passed, "pass", "none")
 	stage := func(name string) (M, string) {
 		var receipt M
 		raw := readJSONInto(resultFile(rkey, tree, name), &receipt)
@@ -424,8 +422,8 @@ func cmdStored(args []string) int {
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
-	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": either(raw != nil, sha256Hex(raw), ""),
-		"build_digest": buildDigest, "test_digest": testDigest, "tests_status": "not-required"}, either(classA == "pass", exitOK, exitFailed)
+	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": either(raw != nil, sha256Hex(raw), ""),
+		"build_digest": buildDigest, "test_digest": testDigest, "tests_status": "not-required"}, either(passed, exitOK, exitFailed)
 	out["build_status"] = storedBuildStatus(build, tree, "")
 	id := a.one("workspace", "")
 	if digest, receipt := admittedPreflight(build, id); to != "check" && build != nil &&
@@ -529,20 +527,21 @@ func admittedPreflight(build M, id string) (string, string) {
 }
 
 func storedBuildStatus(doc M, tree, workspace string) string {
-	status := str(doc, "status")
-	if workspace != "" {
-		status = str(resultWorkspace(doc, workspace), "status")
-	}
+	status := str(either(workspace != "", resultWorkspace(doc, workspace), doc), "status")
 	return either(str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
 }
 
 // OD-10: each required test must have exactly one outcome linked to this tree and build.
 func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]string) string {
-	if digest := str(doc, "build_digest"); str(doc, "tree") != tree || digest == "" || digest != buildDigest {
+	raw, _ := doc["outcomes"].([]any)
+	typed, _ := doc["outcomes"].([]M)
+	rows := objs(doc["outcomes"])
+	if digest := str(doc, "build_digest"); str(doc, "tree") != tree || digest == "" || digest != buildDigest ||
+		(raw == nil && typed == nil || raw != nil && len(raw) != len(rows) || slices.ContainsFunc(typed, func(row M) bool { return row == nil })) {
 		return "missing"
 	}
 	status, seen := "pass", map[string]bool{}
-	for _, row := range objs(doc["outcomes"]) {
+	for _, row := range rows {
 		key := str(row, "workspace") + "\x00" + str(row, "name")
 		want, needed := required[key]
 		if !needed {
