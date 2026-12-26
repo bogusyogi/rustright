@@ -138,6 +138,7 @@ func shellRead(cmd string) string {
 type cargoRun struct {
 	before, verb string
 	args         []string
+	tail         []string // what follows `--`: the compiler's flags for rustc, rustdoc and clippy, the program's words for test and run (six2)
 }
 
 var cargoCall = regexp.MustCompile(`(?:^|[\s"'(;&|/\\])cargo(?:\.exe)?["']?((?:[ \t]+[^\s&|;]+)+)`) // A9-1: a line end ends the command; shellRead has already joined a backslash-newline
@@ -150,11 +151,15 @@ var cargoValueFlags = setOf(strings.Fields("-c -f -j -p -z --bench --benches --b
 func cargoRuns(cmd string) (runs []cargoRun) {
 	for _, m := range cargoCall.FindAllStringSubmatchIndex(cmd, -1) {
 		run := cargoRun{before: cmd[:m[0]]}
-		value := false
+		value, after := false, false
 		for _, arg := range strings.Fields(cmd[m[2]:m[3]]) {
 			arg = strings.Trim(arg, `"'`)
-			if arg == "--" {
-				break
+			if after || arg == "--" {
+				after = true
+				if arg != "--" {
+					run.tail = append(run.tail, arg)
+				}
+				continue
 			}
 			run.args = append(run.args, arg)
 			switch {
@@ -182,6 +187,49 @@ var (
 	rustcVariable = regexp.MustCompile(`(?i)\b(?:RUSTFLAGS|RUSTDOCFLAGS|RUSTC_BOOTSTRAP|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|RUSTC)\s*=`)
 )
 
+// cargoTailC is the compiler flag a rustc, rustdoc or clippy command passes after `--` that the gate refuses, or "": -C, -Z, --cfg,
+// --check-cfg, -L and -l (shellRead has lower-cased them). Clippy's lint flags -D, -W, -A and -F stay. What test and run pass to the
+// program is never read (six2, 26 December 2026).
+func cargoTailC(run cargoRun) string {
+	if !slices.Contains([]string{"rustc", "rustdoc", "clippy"}, run.verb) {
+		return ""
+	}
+	for _, arg := range run.tail {
+		for _, flag := range []string{"-c", "-z", "-l"} {
+			if strings.HasPrefix(arg, flag) {
+				return flag
+			}
+		}
+		for _, flag := range []string{"--cfg", "--check-cfg"} {
+			if strings.HasPrefix(arg, flag) {
+				return flag
+			}
+		}
+	}
+	return ""
+}
+
+// cargoFolderC is why a Cargo command names another folder than the workspace's: cargo -C DIR, or a --manifest-path that leaves
+// the folder (six2, 26 December 2026). "" when it stays in the folder.
+func cargoFolderC(run cargoRun) string {
+	for n, arg := range run.args {
+		if arg == "-c" || strings.HasPrefix(arg, "-c") && !strings.HasPrefix(arg, "--") {
+			return "changes folder before it runs Cargo (cargo -C): name the folder as the workspace's 'dir'"
+		}
+		value := ""
+		switch {
+		case arg == "--manifest-path" && n+1 < len(run.args):
+			value = run.args[n+1]
+		case strings.HasPrefix(arg, "--manifest-path="):
+			value = strings.TrimPrefix(arg, "--manifest-path=")
+		}
+		if strings.Contains(value, "..") || strings.HasPrefix(value, "/") || strings.HasPrefix(value, `\`) || len(value) > 1 && value[1] == ':' {
+			return "points Cargo at a manifest outside the workspace's folder (--manifest-path " + value + "): name the folder as the workspace's 'dir'"
+		}
+	}
+	return ""
+}
+
 // cargoProblem is why a step's Cargo commands are not allowed, or "": each command of a chain is read, under any of Cargo's names for it (L163, L175, LR10-9).
 func cargoProblem(cmd, class string) string {
 	for _, run := range cargoRuns(shellRead(cmd)) {
@@ -201,7 +249,11 @@ func cargoProblem(cmd, class string) string {
 		case cargoVariable.MatchString(run.before):
 			return "sets a Cargo variable of its own: the gate sets the job count (80% of the cores, util.go jobsFor) and the build folder itself (broker.go), so remove the variable and let the gate set it"
 		case rustcVariable.MatchString(run.before):
-			return "sets a rustc variable (RUSTFLAGS, RUSTC, RUSTC_WRAPPER or RUSTC_BOOTSTRAP) that changes what is compiled, and the standard accepts no compiler flag in a step or in the repository: declare what it switched on as a feature in .gate.toml (features), with the cfg in the source"
+			return "sets a rustc variable (RUSTFLAGS, RUSTC, RUSTC_WRAPPER or RUSTC_BOOTSTRAP) that changes what is compiled, and the standard accepts no compiler flag in a step or in the repository: declare what it switched on as a feature: `features` under [workspace.<id>] in .gate.toml, with the cfg in the source"
+		case cargoTailC(run) != "":
+			return "passes " + cargoTailC(run) + " to the compiler after `--`: compiler flags are the gate's, so set the feature or cfg it stands for as `features` under [workspace.<id>] in .gate.toml, with the cfg in the source"
+		case cargoFolderC(run) != "":
+			return cargoFolderC(run)
 		case toolchain:
 			return "names a toolchain of its own: the pin is rust-toolchain.toml"
 		case flag:

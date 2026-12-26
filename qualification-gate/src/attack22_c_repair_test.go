@@ -59,7 +59,7 @@ const attack22Baseline = "[workspace.app]\ndir = \"app\"\n" + attack22Steps
 // (and not a compiler flag in .cargo/config.toml, which the standard refuses), and that the way out stands with its step list.
 func TestAttack22RustcWayOutC(t *testing.T) {
 	why := cargoProblem("RUSTFLAGS=-Dwarnings cargo build --release --locked", "build")
-	if why == "" || strings.Contains(why, ".cargo/config") || !strings.Contains(why, "features") {
+	if why == "" || strings.Contains(why, ".cargo/config") || !strings.Contains(why, "`features` under [workspace.<id>] in .gate.toml") {
 		t.Errorf("the refusal's way out is not a feature in .gate.toml: %q", why)
 	}
 	r := stdApp(t)
