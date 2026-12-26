@@ -79,3 +79,43 @@ func TestWaitAcceptsOwnTerminalWriterOutcomes(t *testing.T) {
 		t.Fatalf("written cancellation lost its state or reason: %v", rec)
 	}
 }
+
+// A native lease establishes liveness, not identity of the metadata next to it.
+func TestRunStatusBindsRunningReceiptToRequestedID(t *testing.T) {
+	const id = "queried-run"
+	for _, tc := range []struct {
+		name, author string
+		held         bool
+	}{
+		{"own live writer", id, true},
+		{"foreign live writer", "other-run", true},
+		{"foreign receipt without lease", "other-run", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GATE_HOME", t.TempDir())
+			path := detachFile(id)
+			payload := encodeJSON(M{"run_id": tc.author, "state": "running", "status": "running", "pid": 1})
+			if err := writeBytes(path, payload); err != nil {
+				t.Fatal(err)
+			}
+			if tc.held {
+				lease := &OsLock{path: detachLock(id)}
+				if !lease.acquire() {
+					t.Fatal("could not hold synthetic lease")
+				}
+				t.Cleanup(lease.release)
+			}
+			rec, found := runStatusByID(id)
+			if tc.author == id {
+				if !found || str(rec, "state") != "running" || str(rec, "run_id") != id {
+					t.Fatalf("own running record was refused: %v", rec)
+				}
+			} else if !found || str(rec, "state") != "unreadable" || str(rec, "run_id") != id || !strings.Contains(str(rec, "reason"), path) {
+				t.Errorf("foreign running record was not named and refused: %v", rec)
+			}
+			if readText(path) != string(payload) {
+				t.Error("observation rewrote the run receipt")
+			}
+		})
+	}
+}

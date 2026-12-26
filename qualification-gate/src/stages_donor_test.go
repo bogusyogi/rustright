@@ -79,3 +79,46 @@ func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 		})
 	}
 }
+
+func TestKeepEarlierDoesNotPromoteIncompleteDonorWorkspaces(t *testing.T) {
+	for _, tc := range []struct {
+		name, flaw string
+		noTests    bool
+		wantCarry  bool
+		wantCount  int
+	}{
+		{"complete donor", "", false, true, 2},
+		{"properly declared no tests", "", true, true, 1},
+		{"a complete record of an unrun test", "not-run", false, true, 2},
+		{"missing required outcome", "missing", false, false, 1},
+		{"duplicate required outcome", "duplicate", false, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, alpha, beta := donorFinderFixture(t)
+			if tc.noTests {
+				alpha.Tests = nil
+			}
+			results := donorFinderPassingResult(alpha)
+			r.preflightDigest = "present-fixture-proof"
+			donorBuild, donorTest := r.buildDoc([]*Workspace{alpha}, results), r.testDoc([]*Workspace{alpha}, results)
+			writeDonorFinderDocument(t, r, "build", donorBuild)
+			donorTest["build_digest"] = resultDigest(r.rkey, r.tree, "build")
+			rows := donorTest["outcomes"].([]M)
+			switch tc.flaw {
+			case "missing":
+				donorTest["outcomes"] = []M{}
+			case "duplicate":
+				donorTest["outcomes"] = append(rows, rows[0])
+			case "not-run":
+				rows[0]["status"] = "not-run"
+			}
+			writeDonorFinderDocument(t, r, "test", donorTest)
+			newResults := donorFinderPassingResult(beta)
+			build, tests := r.buildDoc([]*Workspace{beta}, newResults), r.testDoc([]*Workspace{beta}, newResults)
+			r.keepEarlier(build, tests)
+			if _, carried := build["workspaces"].(M)[alpha.ID]; carried != tc.wantCarry || len(objs(tests["outcomes"])) != tc.wantCount {
+				t.Errorf("carry = %v want %v, emitted %v", carried, tc.wantCarry, tests)
+			}
+		})
+	}
+}

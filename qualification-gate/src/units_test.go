@@ -506,6 +506,19 @@ func slowTool(t *testing.T, name string) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
+	if trace := os.Getenv("FINDER_PNPM_CWD_TRACE"); trace != "" && len(os.Args) == 2 && os.Args[1] == "fetch" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			os.Exit(2)
+		}
+		f, err := os.OpenFile(trace, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		_, _ = fmt.Fprintf(f, "%s\t%s\n", strings.TrimSpace(readText("pnpm-lock.yaml")), cwd)
+		_ = f.Close()
+		os.Exit(0)
+	}
 	if trace := os.Getenv("FINDER_LOCK_RESULT_TRACE"); trace != "" && len(os.Args) > 1 && (os.Args[1] == "generate-lockfile" || os.Args[1] == "update") {
 		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {

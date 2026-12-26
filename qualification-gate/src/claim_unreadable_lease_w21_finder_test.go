@@ -14,7 +14,8 @@ func TestRemoteClaimRefusesUnverifiableLiveLease(t *testing.T) {
 	}{
 		{"live verified unrelated commit", true, `{"run_id":"previous","repo_key":"repo","route":"remote","commit":"other","workspaces":[]}`, true},
 		{"live exact same commit", true, `{"run_id":"previous","repo_key":"repo","route":"remote","commit":"selected","workspaces":[]}`, false},
-		{"live readable claim for another repository needs no commit here", true, `{"run_id":"previous","repo_key":"other-repo","route":"remote"}`, true},
+		{"live readable claim for another repository needs no commit here", true, `{"repo_key":"other-repo"}`, true},
+		{"live readable claim for another route needs no repository here", true, `{"route":"ci"}`, true},
 		{"live same-scope claim with missing commit", true, `{"run_id":"previous","repo_key":"repo","route":"remote"}`, false},
 		{"live claim with missing routing scope", true, `{"run_id":"previous"}`, false},
 		{"live unreadable claim", true, "{", false},
