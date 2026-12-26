@@ -16,8 +16,15 @@ import (
 )
 
 // commitFiles is the commit's files (their paths from its root) and the blob each one is.
-func commitFiles(repo, sha string) (files map[string]bool, blobs map[string]string, err error) {
-	entries, err := commitEntries(repo, sha)
+func deadlineOf(budget []float64) float64 {
+	if len(budget) > 0 {
+		return budget[0]
+	}
+	return 0
+}
+
+func commitFiles(repo, sha string, budget ...float64) (files map[string]bool, blobs map[string]string, err error) {
+	entries, err := commitEntries(repo, sha, budget...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -35,12 +42,13 @@ var blobTexts sync.Map
 
 // blobReader answers file reads through one lazily started `git cat-file --batch`, and remembers the answers.
 type blobReader struct {
-	repo  string
-	blobs map[string]string
-	cmd   *exec.Cmd
-	in    io.WriteCloser
-	out   *bufio.Reader
-	err   error
+	repo     string
+	deadline float64
+	blobs    map[string]string
+	cmd      *exec.Cmd
+	in       io.WriteCloser
+	out      *bufio.Reader
+	err      error
 }
 
 func (b *blobReader) start() {
@@ -70,13 +78,23 @@ func (b *blobReader) read(rel string) string {
 	if id == "" || b.err != nil {
 		return ""
 	}
-	if b.cmd == nil {
-		if b.start(); b.err != nil {
+	if b.deadline != 0 {
+		// Let the bounded tool runner own the entire tree & pipes.
+		var data string
+		data, b.err = gitRunUntil(b.repo, nil, id+"\n", b.deadline, "cat-file", "--batch")
+		if b.err != nil {
 			return ""
 		}
-	}
-	if _, b.err = io.WriteString(b.in, id+"\n"); b.err != nil {
-		return ""
+		b.out = bufio.NewReader(strings.NewReader(data))
+	} else {
+		if b.cmd == nil {
+			if b.start(); b.err != nil {
+				return ""
+			}
+		}
+		if _, b.err = io.WriteString(b.in, id+"\n"); b.err != nil {
+			return ""
+		}
 	}
 	header, err := b.out.ReadString('\n')
 	fields := strings.Fields(header)
@@ -105,8 +123,8 @@ func (b *blobReader) close() {
 }
 
 // discoverPlan is the step list internal/discover makes from a commit's files, as JSON, and what it came from.
-func discoverPlan(repo string, files map[string]bool, blobs map[string]string) (plan, source string, found bool, err error) {
-	reader := &blobReader{repo: repo, blobs: blobs}
+func discoverPlan(repo string, files map[string]bool, blobs map[string]string, budget ...float64) (plan, source string, found bool, err error) {
+	reader := &blobReader{repo: repo, blobs: blobs, deadline: deadlineOf(budget)}
 	defer reader.close()
 	plan, source, found, err = discover.Discover(files, reader.read)
 	if err == nil && reader.err != nil {

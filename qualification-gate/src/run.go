@@ -218,29 +218,44 @@ func detachedDone(c *exec.Cmd, err error) (<-chan struct{}, error) {
 // Bound a short tool query. The last result indicates whether it ran to completion.
 func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	var out strings.Builder
-	c.Stdout = &out
+	c.Stdout, c.WaitDelay = &out, 3*time.Second // a child outside the group may hold the pipe open
 	tree := ownTree(c)
 	defer tree.close()
 	if err := tree.start(c); err != nil {
 		return 0, "", false
 	}
-	done, _ := detachedDone(c, nil)
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
 	timer, poll := time.NewTimer(timeout), time.NewTicker(100*time.Millisecond)
 	defer timer.Stop()
 	defer poll.Stop()
+	var waitErr error
+	finished := false
+wait:
 	for {
 		select {
-		case <-done:
-			tree.endAll(c, true)
-			return c.ProcessState.ExitCode(), out.String(), true
+		case waitErr = <-done:
+			finished = true
+			break wait
 		case <-timer.C:
+			break wait
 		case <-poll.C:
-			if !endOnStop || !stopping.Load() {
-				continue
+			if endOnStop && stopping.Load() {
+				break wait
 			}
 		}
-		tree.endAll(c, false)
-		<-done
+	}
+	tree.endAll(c, finished)
+	if !finished {
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+		}
 		return 0, "", false
 	}
+	// An exit status is a completed command. A pipe wait failure leaves output incomplete.
+	if _, exited := waitErr.(*exec.ExitError); waitErr != nil && !exited {
+		return 0, "", false
+	}
+	return c.ProcessState.ExitCode(), out.String(), true
 }

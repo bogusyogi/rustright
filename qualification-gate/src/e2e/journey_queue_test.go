@@ -366,6 +366,9 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 
 // Several projects build at once: one compiles at a time in the order they came, whole builds at a time, and everything else goes on.
 func TestJourneyManyProjectsInOneLine(t *testing.T) {
+	// This journey asserts both an uncontended and a contended compile lane.
+	// Keep other parallel journeys paused until this serial journey finishes.
+	atOnce.Store(t.Name(), true)
 	j := newJourney(t)
 	noHold := filepath.Join(j.tmp, "no-hold") // never there: `hold` takes that as released
 	holdBuild, holdTests, holdChecks := filepath.Join(j.tmp, "hold-build"), filepath.Join(j.tmp, "hold-tests"), filepath.Join(j.tmp, "hold-checks")

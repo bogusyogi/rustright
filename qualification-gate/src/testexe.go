@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,9 +30,11 @@ type testExe struct {
 }
 
 type testSet struct {
-	Exes   []testExe `json:"exes"`
-	Lib    bool      `json:"lib"` // a library whose doctests there are
-	LibDir string    `json:"libdir"`
+	Exes   []testExe         `json:"exes"`
+	Lib    bool              `json:"lib"` // a library whose doctests there are
+	LibDir string            `json:"libdir"`
+	Hashes map[string]string `json:"hashes,omitempty"`
+	Launch nativeLaunch      `json:"launch"`
 }
 
 type cargoTest struct {
@@ -73,6 +76,19 @@ func parseCargoTest(cmd string) (cargoTest, bool) {
 	args := w[2:]
 	for i := 0; i < len(args); i++ {
 		a, value, start := args[i], "", i
+		if a == "--jobs" || a == "-j" || strings.HasPrefix(a, "--jobs=") || strings.HasPrefix(a, "-j") {
+			n := strings.TrimPrefix(strings.TrimPrefix(a, "--jobs="), "-j")
+			if a == "--jobs" || a == "-j" {
+				if i++; i >= len(args) {
+					return c, false
+				}
+				n = args[i]
+			}
+			if jobs, err := strconv.Atoi(n); n != "default" && (err != nil || jobs == 0) {
+				return c, false
+			}
+			continue
+		}
 		flag, joined, has := strings.Cut(a, "=")
 		if has && strings.HasPrefix(a, "--") && (selValues[flag] != "" || kindValues[flag] != "" || flag == "--message-format") {
 			a, value = flag, joined
@@ -279,15 +295,86 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 	return exes, lib, os.WriteFile(logPath, []byte(out.String()), 0o644)
 }
 
+// doctestSelection reads library artifacts as well as unit-test artifacts:
+// a library can enable doctests while disabling its unit-test harness.
+func doctestSelection(logPath, cwd string, c cargoTest) (bool, []string) {
+	f, err := os.Open(logPath)
+	if err != nil {
+		return false, nil
+	}
+	defer f.Close()
+	workspace := slices.Contains(c.sel, "--workspace") || slices.Contains(c.sel, "--all")
+	var packages []string
+	for i := 0; i+1 < len(c.sel); i++ {
+		if c.sel[i] == "--package" {
+			packages = append(packages, c.sel[i+1])
+		}
+	}
+	enabled, disabled := false, map[string]bool{}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<26)
+	for sc.Scan() {
+		var m cargoMessage
+		line := sc.Bytes()
+		if len(line) == 0 || line[0] != '{' || json.Unmarshal(line, &m) != nil || m.Reason != "compiler-artifact" {
+			continue
+		}
+		if !slices.Contains(m.Target.Kind, "lib") && !slices.Contains(m.Target.Kind, "proc-macro") {
+			continue
+		}
+		name, _ := packageOf(m.PackageID, m.ManifestPath)
+		dir := filepath.Dir(m.ManifestPath)
+		rel, err := filepath.Rel(cwd, dir)
+		selected := slices.Contains(packages, name)
+		if workspace {
+			selected = m.Profile.Test || err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+		} else if len(packages) == 0 {
+			selected = m.Profile.Test || m.ManifestPath == "" || err == nil && rel == "."
+		}
+		if !selected {
+			continue
+		}
+		enabled = enabled || m.Target.Doctest
+		if !m.Target.Doctest && workspace && name != "" {
+			disabled[name] = true
+		}
+	}
+	excluded := make([]string, 0, len(disabled))
+	for name := range disabled {
+		excluded = append(excluded, name)
+	}
+	slices.Sort(excluded)
+	return enabled, excluded
+}
+
 func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
+	launch, err := readNativeLaunch(logPath)
+	if err != nil {
+		return "could not read Cargo launch evidence: " + err.Error()
+	}
+	enabled, excludedDocs := doctestSelection(logPath, cwd, c)
 	exes, lib, err := readNoRunLog(logPath, cwd)
+	lib = lib || enabled
+	if !lib && len(c.kinds) == 0 && len(exes) == 0 && !slices.Contains(c.sel, "--package") {
+		lib = doctestOnlyLibrary(cwd)
+	}
 	if err != nil {
 		return "the gate could not read Cargo's messages: " + err.Error()
 	}
-	set := testSet{Exes: exes, Lib: lib}
+	set := testSet{Exes: exes, Lib: lib, Hashes: make(map[string]string, len(exes))}
+	for _, e := range exes {
+		set.Hashes[e.Exe] = fileDigest(e.Exe)
+		if set.Hashes[e.Exe] == "" {
+			return "cannot hash the retained test executable: " + e.Exe
+		}
+	}
 	probeEnv := env.overlay(true, c.vars...)
 	triple := cmp.Or(c.target, probeEnv["CARGO_BUILD_TARGET"])
 	probe := "rustc --print target-libdir"
+	compiler := probeEnv["RUSTC"]
+	if compiler != "" {
+		probe = either(runtime.GOOS == "windows", `"%RUSTC%" --print target-libdir`, `"$RUSTC" --print target-libdir`)
+	}
 	if triple != "" && triple != "host-tuple" {
 		if strings.Trim(triple, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-") != "" {
 			return "cannot prove Rust runtime libraries for this target: " + triple
@@ -302,10 +389,17 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	}
 	if code, out, ok := capture(rc, min(remaining, 30*time.Second)); ok && code == 0 {
 		set.LibDir = strings.TrimSpace(out)
+	} else if compiler != "" {
+		return "could not probe selected RUSTC for Rust runtime libraries"
 	}
 	if left() <= 0 {
 		return "Rust runtime library lookup ran over the step's time"
 	}
+	launch.Runner, err = cargoNativeRunner(cwd, probeEnv, triple, set.LibDir, probe, left)
+	if err != nil {
+		return "could not determine Cargo's native runner: " + err.Error()
+	}
+	set.Launch = launch
 	all, docKey := readState[map[string]*testSet](testExesFile(target)), c.docKey()
 	if all == nil {
 		all = map[string]*testSet{}
@@ -318,7 +412,19 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	if !lib {
 		return ""
 	}
-	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc", "--locked"), c.sel...), " ") + either(c.offline, " --offline", "")
+	flags := slices.Clone(c.sel)
+	for i, flag := range flags {
+		if flag == "--package" {
+			flags[i] = "-p"
+		}
+	}
+	doc := strings.Join(append(append(append([]string{}, c.lead...), "cargo", "test", "--doc", "--locked"), flags...), " ") + either(c.offline, " --offline", "")
+	for _, name := range excludedDocs {
+		if name == "" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {
+			return "invalid package for doctest selection"
+		}
+		doc += " --exclude " + name
+	}
 	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 || timedOut {
 		return either(timedOut, "the doctests ran over the step's time", "the doctests failed (exit "+fmt.Sprint(code)+"):\n"+logTail(logPath))
 	}
@@ -349,8 +455,13 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 	set, exact := all[c.key()]
 	if !exact {
 		best, broad, lib, prefix := "", len(c.kinds) == 0 || slices.Contains(c.scope(), "test/"), slices.Contains(c.kinds, "lib"), c.prefix()
+		if slices.ContainsFunc(c.name, func(n string) bool { return n != "" }) && !c.singlePackageNamed(cwd) {
+			appendLine(logPath, "$ "+cmd+"\ngate: named tests across packages require an exact Stage 2 --no-run selection")
+			return 101, 0, false, true
+		}
 		for k, candidate := range all {
 			scope, same := strings.CutPrefix(k, prefix)
+
 			if same && (best == "" || k < best) && coversTestScope(strings.Fields(scope), c.scope()) && (!broad || hasTestMetadata(*candidate)) && (!lib || slices.ContainsFunc(candidate.Exes, func(e testExe) bool { return e.cargoKind() == "lib" })) {
 				best, set = k, candidate
 			}
@@ -383,14 +494,19 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 			return either(cancelled, stepCancelExit, 124), time.Since(started).Seconds(), !cancelled, true
 		}
 		dir := either(filepath.IsAbs(e.Dir), e.Dir, filepath.Join(cwd, filepath.FromSlash(e.Dir)))
-		if !isFile(e.Exe) {
+		if !isFile(e.Exe) || set.Hashes != nil && (set.Hashes[e.Exe] == "" || fileDigest(e.Exe) != set.Hashes[e.Exe]) {
 			appendLine(logPath, "gate: the test executable "+e.Exe+" is not there: ask for the build again")
 			return 127, time.Since(started).Seconds(), false, true
 		}
 		args := append(append([]string{e.Exe}, c.filters...), c.tail...)
 		exeEnv := env.overlay(true, c.vars...).with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
 			"CARGO_CRATE_NAME", strings.ReplaceAll(e.Name, "-", "_"))
-		exeEnv = withPath(withPath(exeEnv, libraryVariable, filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir), "PATH", noCargoDir())
+		for k, v := range set.Launch.Env[e.Exe] {
+			exeEnv[k] = v
+		}
+		dirs := append([]string{filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir}, set.Launch.Paths...)
+		exeEnv = withPath(withPath(exeEnv, libraryVariable, dirs...), "PATH", noCargoDir())
+		args = append(append([]string{}, set.Launch.Runner...), args...)
 		left, display := timeoutS-time.Since(started).Seconds(), strings.Join(args, " ")
 		from := int64(len(display) + len("$ \n")) // what this program says begins after that line
 		if info, err := os.Stat(logPath); err == nil {
@@ -425,7 +541,9 @@ func testExesKept(target, cmd string) bool {
 	}
 	all := readState[map[string]*testSet](testExesFile(target))
 	set := all[c.key()]
-	return set != nil && (len(c.kinds) != 0 && !slices.Contains(c.kinds, "all") || hasTestMetadata(*set)) && (!set.Lib || all[c.docKey()].hasDocs()) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool { return !isFile(e.Exe) })
+	return set != nil && (len(c.kinds) != 0 && !slices.Contains(c.kinds, "all") || hasTestMetadata(*set)) && (!set.Lib || all[c.docKey()].hasDocs()) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool {
+		return !isFile(e.Exe) || set.Hashes != nil && (set.Hashes[e.Exe] == "" || fileDigest(e.Exe) != set.Hashes[e.Exe])
+	})
 }
 
 func withPath(env Env, name string, dirs ...string) Env { // env is the caller's private child environment

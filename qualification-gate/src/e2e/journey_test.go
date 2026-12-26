@@ -23,6 +23,7 @@ type journey struct {
 func newJourney(t *testing.T) *journey {
 	t.Helper()
 	b := newBox(t)
+	b.write("src.txt", t.Name()+"\n") // the default input named by space
 	return &journey{envBox: b, whole: t, boxes: []*envBox{b}}
 }
 

@@ -619,32 +619,37 @@ var (
 // Cargo sees the exit code alone. Announcements and results are matched by number, for programs that print at the same time. Only a program's
 // first announcement is its own: a test may start its program again, print through it and end it on purpose.
 func quitTests(log string) string {
-	counted := map[int]int{}
-	for _, m := range testsCounted.FindAllStringSubmatch(log, -1) {
+	// Only a result printed after an announcement can complete it. A nested
+	// program may print extra results before the next retained program starts.
+	counted := map[int][]int{}
+	for _, m := range testsCounted.FindAllStringSubmatchIndex(log, -1) {
 		total := 0
-		for _, n := range m[1:] {
-			v, _ := strconv.Atoi(n)
+		for i := 2; i < len(m); i += 2 {
+			v, _ := strconv.Atoi(log[m[i]:m[i+1]])
 			total += v
 		}
-		counted[total]++
+		counted[total] = append(counted[total], m[0])
 	}
 	programs, announced := testProgram.FindAllStringIndex(log, -1), testsAnnounced.FindAllStringSubmatchIndex(log, -1)
-	of := func(at int) int { // the program whose output this is in
+	of := func(at int) int {
 		return sort.Search(len(programs), func(k int) bool { return programs[k][0] > at }) - 1
 	}
-	for i := len(announced) - 1; i >= 0; i-- { // the result that is missing is of the last one of that number
+	for i := len(announced) - 1; i >= 0; i-- {
 		program := of(announced[i][0])
 		if i > 0 && program >= 0 && of(announced[i-1][0]) == program {
-			continue
+			continue // a test may start its own program again
 		}
 		n, _ := strconv.Atoi(log[announced[i][2]:announced[i][3]])
-		if counted[n]--; counted[n] < 0 {
-			who := "a test program"
-			if program >= 0 {
-				who = strings.TrimPrefix(strings.TrimSpace(log[programs[program][0]:programs[program][1]]), "$ ")
-			}
-			return fmt.Sprintf("%s: %d tests were announced and no result came for them, so this is no pass: a test ended the program itself", who, n)
+		results := counted[n]
+		if len(results) > 0 && results[len(results)-1] > announced[i][0] {
+			counted[n] = results[:len(results)-1]
+			continue
 		}
+		who := "a test program"
+		if program >= 0 {
+			who = strings.TrimPrefix(strings.TrimSpace(log[programs[program][0]:programs[program][1]]), "$ ")
+		}
+		return fmt.Sprintf("%s: %d tests were announced and no result came for them, so this is no pass: a test ended the program itself", who, n)
 	}
 	return ""
 }

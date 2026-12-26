@@ -285,7 +285,8 @@ func TestJourneyCI(t *testing.T) {
 	j.step("a commit that fails here is not sent", func(t *testing.T) {
 		before := dispatches()
 		j.write("flag.txt", "BAD\n")
-		j.commit("a failing test")
+		failing := j.commit("a failing test")
+		j.git("update-ref", "refs/remotes/origin/main", failing) // the local test must be reached after branch admission
 		if doc := j.ask(1, "ci", "--workspace", "ws"); doc["status"] != "fail" || doc["ci"] != nil || dispatches() != before {
 			t.Errorf("gate ci with a failing test: %v, %d dispatches", doc, dispatches()-before)
 		}

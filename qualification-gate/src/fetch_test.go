@@ -70,7 +70,29 @@ func writeFakeTool(t *testing.T, dir, name, shBody, cmdBody string) string {
 		if err := os.WriteFile(full, []byte("@echo off\r\n"+cmdBody), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		return full
+		if name != "cargo" && name != "go" {
+			return full
+		}
+		// Gate selects native executables only for Cargo & Go. Use the test
+		// executable as a native launcher for this fixture's script.
+		launcher := filepath.Join(dir, name+".exe")
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Link(self, launcher); err != nil && !os.IsExist(err) {
+			raw, readErr := os.ReadFile(self)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if err = os.WriteFile(launcher, raw, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = os.Rename(full, launcher+".gate-test-tool.cmd"); err != nil {
+			t.Fatal(err)
+		}
+		return launcher
 	}
 	full := filepath.Join(dir, name)
 	if err := os.WriteFile(full, []byte("#!/bin/sh\n"+shBody), 0o755); err != nil {

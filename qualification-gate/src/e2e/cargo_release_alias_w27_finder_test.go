@@ -26,16 +26,26 @@ func TestRetainedCargoReleaseShortAndLongShareProof(t *testing.T) {
 			})))
 			j.commit("native release alias: producer " + v.producer + ", consumer " + v.consumer)
 			code, doc := gateJSON(t, j.envBox, "build", "--workspace", "app", "--json")
+			if v.consumer == "--profile dev" {
+				// P6 refuses non-release Cargo commands before Stage 3.
+				// TestCargoSelectionAliasesKeepOnlyEquivalentProof also checks
+				// that the dev profile cannot borrow release proof.
+				standard := checkRows(doc)["standard"]
+				log, _ := standard["log"].(string)
+				raw, err := os.ReadFile(log)
+				if code == 0 || standard["status"] != "fail" || err != nil ||
+					!strings.Contains(string(raw), "P6 workspace") || !strings.Contains(string(raw), "--profile dev") ||
+					strings.Contains(string(raw), marker) {
+					t.Errorf("developer profile must be refused by the standard: %d %v %q (%v)", code, doc, raw, err)
+				}
+				continue
+			}
 			p, _ := at(doc, "test", "outcomes", 0, "log").(string)
 			raw, err := os.ReadFile(p)
 			if err != nil {
 				t.Fatalf("required native log missing: %v (%v)", err, doc)
 			}
-			if v.consumer == "--profile dev" {
-				if code == 0 || strings.Contains(string(raw), marker) || !strings.Contains(string(raw), "did not keep a compatible test target scope") {
-					t.Errorf("developer profile borrowed the release program: %d %s", code, raw)
-				}
-			} else if code != 0 || !strings.Contains(string(raw), marker) {
+			if code != 0 || !strings.Contains(string(raw), marker) {
 				t.Errorf("equivalent Cargo flags %+v must execute the release binary: %d %s (%v)", v, code, raw, doc)
 			}
 		}

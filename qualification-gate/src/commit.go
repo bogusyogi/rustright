@@ -36,19 +36,33 @@ func gitEnv(extra map[string]string) []string {
 var fixedAnswers sync.Map
 
 func fixed(env map[string]string, stdin string, args []string) bool {
-	named := func(text string) bool {
-		_, err := hex.DecodeString(text[:min(len(text), 40)])
-		return len(text) >= 40 && err == nil
-	}
-	switch {
-	case len(env) > 0 || len(args) < 2:
+	if len(env) > 0 || len(args) < 2 || stdin != "" {
 		return false
-	case args[0] == "rev-parse" && (args[1] == "--git-common-dir" || args[1] == "--absolute-git-dir"):
-		return true
-	case args[0] == "cat-file" && args[1] == "--batch-check":
-		return stdin != "" && !slices.ContainsFunc(splitLines(stdin), func(q string) bool { return !named(q) })
 	}
-	return (args[0] == "ls-tree" || args[0] == "show" || args[0] == "rev-parse") && slices.ContainsFunc(args[1:], named)
+	last := args[len(args)-1]
+	switch args[0] {
+	case "rev-parse":
+		if len(args) == 2 && (last == "--git-common-dir" || last == "--absolute-git-dir") {
+			return true
+		}
+		if strings.HasSuffix(last, "^{tree}") {
+			last = strings.TrimSuffix(last, "^{tree}")
+		} else {
+			last = strings.TrimSuffix(last, "^{commit}")
+		}
+	case "show":
+		last, _, _ = strings.Cut(last, ":")
+	case "ls-tree":
+	default:
+		return false
+	}
+	for _, flag := range args[1 : len(args)-1] {
+		if !slices.Contains([]string{"-r", "-t", "-z", "--verify", "--quiet", "--full-tree", "--name-only"}, flag) {
+			return false
+		}
+	}
+	_, err := hex.DecodeString(last)
+	return (len(last) == 40 || len(last) == 64) && err == nil
 }
 
 func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {
@@ -100,7 +114,22 @@ func gitRunUntil(repo string, env map[string]string, stdin string, deadline floa
 		}
 		return "", fmt.Errorf("%s", msg)
 	}
+	// A full id for one object format can be a moving ref in another.
+	if len(env) == 0 && len(args) > 1 && args[0] == "rev-parse" && (args[1] == "HEAD" || strings.HasSuffix(args[len(args)-1], "^{commit}") || strings.HasSuffix(args[len(args)-1], "^{tree}")) {
+		id := strings.TrimSpace(out.String())
+		if _, err := hex.DecodeString(id); err == nil && (len(id) == 40 || len(id) == 64) {
+			fixedAnswers.Store(repo+"\x00object-width", len(id))
+		}
+	}
 	if fixed(env, stdin, args) {
+		if args[1] != "--git-common-dir" && args[1] != "--absolute-git-dir" {
+			width, _ := fixedAnswers.Load(repo + "\x00object-width")
+			id, _, _ := strings.Cut(args[len(args)-1], ":")
+			id, _, _ = strings.Cut(id, "^")
+			if width != len(id) {
+				return out.String(), nil
+			}
+		}
 		fixedAnswers.Store(key, out.String())
 	}
 	return out.String(), nil
@@ -315,8 +344,8 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	return result, nil
 }
 
-func commitEntries(repo, sha string) (map[string][3]string, error) {
-	text, err := git(repo, "ls-tree", "-r", "-t", "-z", sha)
+func commitEntries(repo, sha string, budget ...float64) (map[string][3]string, error) {
+	text, err := gitRunUntil(repo, nil, "", deadlineOf(budget), "ls-tree", "-r", "-t", "-z", sha)
 	if err != nil {
 		return nil, err
 	}

@@ -841,7 +841,11 @@ func (r *stageRun) keepEarlier(build, test M) {
 		if ws := r.cfg.workspace(id); ws == nil || mine[id] != nil || was == nil || roster[id] != [2]int{len(ws.Tests), len(ws.Tests)} {
 			continue
 		}
-		digest, receipt := admittedPreflight(wasBuild, id)
+		digest, _, valid := verifiedPreflight(wasBuild, id, r.tree)
+		if !valid {
+			continue
+		}
+		_, receipt := admittedPreflight(wasBuild, id)
 		delete(was, "preflight_digest")
 		if digest != str(build, "preflight_digest") {
 			was["preflight_digest"], receipts[digest], build["preflight_receipts"] = digest, receipt, receipts
@@ -974,7 +978,7 @@ func runCI(a *parsed, route string) int {
 			return code
 		}
 	}
-	code, ci := run.dispatchAndWatch(route, slug, ref)
+	code, ci := run.dispatchAndWatch(route, slug, ref, out)
 	out["status"], out["ci"] = either(code == exitOK, "pass", either(code == exitFailed, "fail", "refused")), ci
 	a.show(out, func(M) {
 		details := fmt.Sprintf("%v %v  %v", ci["status"], ci["conclusion"], ci["url"])
@@ -984,7 +988,7 @@ func runCI(a *parsed, route string) int {
 }
 
 // dispatchAndWatch starts and watches one workflow attempt and stores its final result by commit, not tree alone.
-func (r *stageRun) dispatchAndWatch(route, slug, ref string) (int, M) {
+func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M) {
 	sent := M{}
 	stop := func(format string, a ...any) (int, M) { // a run that was sent stays named, whatever ended the watch
 		sent["status"], sent["error"] = "refused", fmt.Sprintf(format, a...)
@@ -1033,6 +1037,10 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string) (int, M) {
 			case f[0] == "completed":
 				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": sent["request_id"], "workflow": wf,
 					"workflow_run_id": started.ID, "workflow_run_attempt": 1, "url": url, "status": "completed", "conclusion": f[2]}
+				ci["preflight_digest"] = r.preflightDigest
+				if len(local) != 0 && route == "ci" {
+					ci["build_digest"], ci["test_digest"] = local[0]["build_digest"], local[0]["test_digest"]
+				}
 				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
 					return stop("could not write the receipt: %v", err)
 				}

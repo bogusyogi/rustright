@@ -506,6 +506,25 @@ func slowTool(t *testing.T, name string) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
+	// Windows fixture executables launch their sibling command script. This
+	// keeps native process lookup and exit status intact for Gate's probes.
+	if runtime.GOOS == "windows" {
+		if self, err := os.Executable(); err == nil {
+			if script := self + ".gate-test-tool.cmd"; isFile(script) {
+				cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), append([]string{"/d", "/c", "call", script}, os.Args[1:]...)...)
+				quiet(cmd)
+				cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+				if err := cmd.Run(); err != nil {
+					if exit, ok := err.(*exec.ExitError); ok {
+						os.Exit(exit.ExitCode())
+					}
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(127)
+				}
+				os.Exit(0)
+			}
+		}
+	}
 	if trace := os.Getenv("FINDER_SETUP_GIT_TRACE"); trace != "" && len(os.Args) > 3 && os.Args[1] == "-C" {
 		if slices.Equal(os.Args[3:], []string{"ls-files", "-o", "--directory", "-z"}) {
 			appendLine(trace, "setup fallback inventory")

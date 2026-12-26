@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,9 @@ func gateJSON(t *testing.T, b *envBox, args ...string) (int, map[string]any) {
 
 func gateJSONIn(t *testing.T, b *envBox, dir string, args ...string) (int, map[string]any) {
 	t.Helper()
+	if len(args) > 0 && args[0] != "stored" && !slices.Contains(args, "--json") {
+		args = append(args, "--json")
+	}
 	code, out, errOut := b.gateIn(dir, args...)
 	var doc map[string]any
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {

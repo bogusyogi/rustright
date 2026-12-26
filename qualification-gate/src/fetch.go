@@ -160,8 +160,15 @@ func uncommittedFetchInput(repo, rel string, committed map[string]bool) bool {
 }
 
 // Cargo reads each checkout ancestor starting in the selected manifest's directory.
-func uncommittedCargoConfig(repo, dir string, committed map[string]bool) string {
+func uncommittedCargoConfig(repo, dir string, committed map[string]bool, pin ...func(string) bool) string {
 	for at := dir; ; at = path.Dir(at) {
+		if len(pin) > 0 {
+			for _, name := range []string{"rust-toolchain", "rust-toolchain.toml"} {
+				if rel := path.Join(at, name); pin[0](rel) {
+					return rel
+				}
+			}
+		}
 		for _, name := range []string{".cargo/config", ".cargo/config.toml"} {
 			if rel := path.Join(at, name); uncommittedFetchInput(repo, rel, committed) {
 				return rel
@@ -203,6 +210,57 @@ func selectWorkspaces(cfg *Config, want []string, sha string) ([]*Workspace, err
 	return out, nil
 }
 
+// pnpmLocalIncludes reads the local file keys in pnpm's include mapping.
+// Unsupported forms are refused so fetch cannot silently omit settings.
+func pnpmLocalIncludes(text string) ([]string, error) {
+	var includes []string
+	inInclude, indent := false, 0
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		depth := len(line) - len(strings.TrimLeft(line, " "))
+		if depth == 0 {
+			inInclude = false
+			key, value, ok := strings.Cut(trimmed, ":")
+			if ok && (key == "include" || key == "'include'" || key == `"include"`) {
+				if value = strings.TrimSpace(value); value != "" && !strings.HasPrefix(value, "#") {
+					return nil, fmt.Errorf("unsupported pnpm include mapping")
+				}
+				inInclude, indent = true, 0
+			}
+			continue
+		}
+		if !inInclude {
+			continue
+		}
+		if indent == 0 {
+			indent = depth
+		}
+		if depth != indent {
+			return nil, fmt.Errorf("unsupported pnpm include mapping")
+		}
+		key, _, ok := strings.Cut(trimmed, ":")
+		key = strings.TrimSpace(key)
+		if len(key) >= 2 && key[0] == 0x27 && key[len(key)-1] == 0x27 {
+			key = strings.ReplaceAll(key[1:len(key)-1], "''", "'")
+		} else if strings.HasPrefix(key, `"`) {
+			var err error
+			key, err = strconv.Unquote(key)
+			if err != nil {
+				return nil, fmt.Errorf("unsupported pnpm include path")
+			}
+		}
+		rel := path.Clean(key)
+		if !ok || key == "" || strings.ContainsAny(key, "\\:") || path.IsAbs(key) || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+			return nil, fmt.Errorf("unsupported pnpm include path %q", key)
+		}
+		includes = append(includes, rel)
+	}
+	return includes, nil
+}
+
 // pnpmLockCopy writes the committed files that `pnpm fetch` reads: the lock, pnpm's settings and the patches.
 func pnpmLockCopy(repo, sha, at, to string, deadline float64) error {
 	entries, err := fetchGit(repo, deadline, "ls-tree", "-r", "-z", "--full-tree", sha, "--", path.Join(at, "pnpm-lock.yaml"),
@@ -210,11 +268,40 @@ func pnpmLockCopy(repo, sha, at, to string, deadline float64) error {
 	if err != nil {
 		return err
 	}
+	var includes []string
 	for entry := range strings.SplitSeq(strings.TrimSuffix(entries, "\x00"), "\x00") {
 		meta, name, _ := strings.Cut(entry, "\t")
 		rel := strings.TrimPrefix(name, either(at == ".", "", at+"/"))
 		if mode, _, _ := strings.Cut(meta, " "); mode != "100644" && mode != "100755" || strings.Contains(rel, "/") && !strings.HasPrefix(rel, "patches/") {
 			return fmt.Errorf("pnpm fetch input is not a regular file in the selected commit: %s", name)
+		}
+		text, err := fetchGit(repo, deadline, "show", sha+":"+name)
+		if err != nil {
+			return err
+		}
+		if rel == "pnpm-workspace.yaml" {
+			if includes, err = pnpmLocalIncludes(text); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+		}
+		file := filepath.Join(to, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
+	for _, rel := range includes {
+		name := path.Join(at, rel)
+		entry, err := fetchGit(repo, deadline, "ls-tree", "-z", "--full-tree", sha, "--", name)
+		if err != nil {
+			return err
+		}
+		meta, selected, ok := strings.Cut(strings.TrimSuffix(entry, "\x00"), "\t")
+		mode, _, _ := strings.Cut(meta, " ")
+		if !ok || selected != name || mode != "100644" && mode != "100755" {
+			return fmt.Errorf("pnpm include is not a regular file in the selected commit: %s", name)
 		}
 		text, err := fetchGit(repo, deadline, "show", sha+":"+name)
 		if err != nil {
@@ -382,7 +469,10 @@ func execDependency(repoPath, rev, lane string, want []string, offline bool, tim
 	} else if err != nil {
 		return M{"status": "error", "error": either(lane == "fetch", "no such commit: ", "cannot read the files: ") + err.Error()}, exitUsage
 	}
-	cfg, source, err := resolveConfig(repo, sha)
+	cfg, source, err := resolveConfig(repo, sha, deadline)
+	if now() >= deadline {
+		return M{"status": "timeout", "error": "request deadline reached reading the step list", "workspaces": []M{}}, exitTimeout
+	}
 	rkey, kerr := repoKey(repo)
 	if err != nil || kerr != nil {
 		return M{"status": "error", "error": fmt.Sprintf("cannot read step list: %v %v", err, kerr)}, exitFailed
@@ -435,7 +525,20 @@ func execDependency(repoPath, rev, lane string, want []string, offline bool, tim
 				if rel := path.Join(path.Dir(lock), "Cargo.toml"); !cfg.committed[rel] {
 					return M{"workspace": ws.ID, "kind": "cargo", "status": "fail", "tail": "Cargo manifest does not belong to the selected commit: " + rel}, exitFailed
 				}
-				if rel := uncommittedCargoConfig(repo, path.Dir(lock), cfg.committed); rel != "" {
+				pinChanged := func(rel string) bool {
+					if !cfg.committed[rel] {
+						return uncommittedFetchInput(repo, rel, cfg.committed)
+					}
+					file := filepath.Join(repo, filepath.FromSlash(rel))
+					info, err := os.Lstat(file)
+					if err != nil || !info.Mode().IsRegular() {
+						return true
+					}
+					disk, err := os.ReadFile(file)
+					selected, why := fetchGit(repo, deadline, "show", sha+":"+rel)
+					return err != nil || why != nil || string(disk) != selected
+				}
+				if rel := uncommittedCargoConfig(repo, path.Dir(lock), cfg.committed, pinChanged); rel != "" {
 					return M{"workspace": ws.ID, "kind": "cargo", "status": "fail", "tail": "Cargo config does not belong to the selected commit: " + rel}, exitFailed
 				}
 			case "go":

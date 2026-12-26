@@ -93,9 +93,16 @@ func (a *parsed) one(name, def string) string {
 	return def
 }
 
+// stagedJSON holds a staged route's final JSON until its terminal receipt is recorded.
+var stagedJSON *M
+
 // show prints a reply as JSON when asked, or uses the optional text renderer.
 func (a *parsed) show(reply M, text func(M)) {
 	if a.flag["json"] {
+		if stagedJSON != nil {
+			*stagedJSON = reply
+			return
+		}
 		printJSON(reply)
 	} else if text != nil {
 		text(reply)
@@ -284,12 +291,18 @@ func cmdWait(args []string) int {
 	ensureHome()
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
 	pending := a.pos
+	grace := earlierTime(deadline, time.Now().Add(time.Second))
 	worst, changed := exitOK, false
 	for len(pending) > 0 && time.Now().Before(deadline) {
 		pending = slices.DeleteFunc(pending, func(label string) bool {
 			id := runOf(label)
-			rec, _, ok := observeRun(id, false)
+			if !time.Now().Before(deadline) {
+				return false
+			}
+			rec, _, ok := observeRunUntil(id, false, time.Now())
 			switch {
+			case !ok && time.Now().Before(grace):
+				return false
 			case !ok:
 				eprint("gate wait: no such run: " + label)
 				worst = max(worst, exitUsage)
@@ -304,7 +317,9 @@ func cmdWait(args []string) int {
 			return true
 		})
 		if len(pending) > 0 {
-			time.Sleep(200 * time.Millisecond)
+			if left := time.Until(deadline); left > 0 {
+				time.Sleep(min(200*time.Millisecond, left))
+			}
 		}
 	}
 	if len(pending) > 0 {
@@ -415,14 +430,16 @@ func cmdStored(args []string) int {
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
 	latestScoped := str(doc, "schema") == "rustright.preflight/1" && str(doc, "tree") == tree && (id == "" || slices.Contains(strs(doc["named"]), id))
-	admittedLatest := to != "check" || raw == nil && absent("preflight") || latestScoped
-	preflightDigest, scope := either(raw != nil && admittedLatest, sha256Hex(raw), ""), either(latestScoped, doc, nil)
-	if digest, receipt := admittedPreflight(build, id); to != "check" && build != nil && (preflightDigest != digest || !latestScoped || str(doc, "status") != "pass") {
-		body, admitted := []byte(receipt), M(nil)
-		valid := sha256Hex(body) == digest && json.Unmarshal(body, &admitted) == nil && str(admitted, "schema") == "rustright.preflight/1" &&
-			str(admitted, "tree") == tree && str(admitted, "status") == "pass" && (id == "" || slices.Contains(strs(admitted["named"]), id))
+	latestPass := latestScoped && str(doc, "status") == "pass"
+	admittedLatest := absent("preflight") || latestPass
+	preflightDigest, scope := either(latestPass, sha256Hex(raw), ""), either(latestScoped, doc, nil)
+	if to != "check" && build != nil {
+		// Even matching latest bytes cannot replace the build's own admission.
+		digest, admitted, valid := verifiedPreflight(build, id, tree)
 		preflightDigest = either(valid, digest, "")
-		scope = either(!latestScoped && valid, admitted, scope) // another workspace's latest check must not change this build's history (L351)
+		if !latestScoped && valid {
+			scope = admitted // another workspace's latest check cannot change this build's history
+		}
 	}
 	if len(named) == 0 && scope["named"] != nil {
 		named = strs(scope["named"])
@@ -435,7 +452,7 @@ func cmdStored(args []string) int {
 		// A named check can use its admitting group when that genuinely differs from the already-checked scope (RightKit, 23 December 2026).
 		passed = classAPassed(repo, sha, cfg, group, false)
 	}
-	eligible := passed && admittedLatest && (to == "check" || (build == nil || preflightDigest != "") &&
+	eligible := passed && (to != "check" || admittedLatest) && (to == "check" || (build != nil && preflightDigest != "" || build == nil && absent("build") && admittedLatest) &&
 		(!(&stageRun{cfg: cfg}).lintsAlone() || classAPassed(repo, sha, cfg, named, true))) // a lints-only build leaves no build.json
 	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": preflightDigest,
 		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(eligible, exitOK, exitFailed)
@@ -524,6 +541,20 @@ func admittedPreflight(build M, id string) (string, string) {
 		return digest, str(receipts, digest)
 	}
 	return str(build, "preflight_digest"), str(build, "preflight_receipt")
+}
+
+// verifiedPreflight validates the exact bytes bound by this workspace's build.
+func verifiedPreflight(build M, id, tree string) (string, M, bool) {
+	if storedBuildStatus(build, tree, "") == "missing" {
+		return "", nil, false
+	}
+	digest, receipt := admittedPreflight(build, id)
+	body := []byte(receipt)
+	var doc M
+	valid := digest != "" && sha256Hex(body) == digest && json.Unmarshal(body, &doc) == nil &&
+		str(doc, "schema") == "rustright.preflight/1" && str(doc, "tree") == tree && str(doc, "status") == "pass" &&
+		(id == "" || slices.Contains(strs(doc["named"]), id))
+	return digest, doc, valid
 }
 
 func storedBuildStatus(doc M, tree, workspace string) string {
@@ -682,7 +713,19 @@ func cliMain(args []string) int {
 		return exitOK
 	}
 	if run := routes[verb]; run != nil {
-		return ended(run(rest))
+		var reply M
+		if slices.Contains(rest, "--json") {
+			stagedJSON = &reply
+			defer func() { stagedJSON = nil }()
+		}
+		code, err := finishForeground(run(rest))
+		if reply != nil {
+			if err != nil {
+				reply = M{"status": "refused", "error": "could not record the terminal receipt: " + err.Error()}
+			}
+			printJSON(reply)
+		}
+		return code
 	}
 	if run := directCommands[verb]; run != nil {
 		return run(rest)

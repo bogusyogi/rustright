@@ -517,6 +517,28 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, base Env) string {
 	if cmd.Args[0] == "rustc" && strings.HasPrefix(value, "0:") {
 		hash := fileDigest(cmd.Path)
 		value = either(hash == "", "error:cannot hash rustc", value+"\nsha256:"+hash)
+		// Rustup proxies can stay unchanged while the selected compiler changes.
+		// Resolve through the same rustup, environment and working directory.
+		up := filepath.Join(filepath.Dir(cmd.Path), "rustup"+filepath.Ext(cmd.Path))
+		proxyInfo, proxyErr := os.Stat(cmd.Path)
+		upInfo, upErr := os.Stat(up)
+		if proxyErr == nil && upErr == nil && os.SameFile(proxyInfo, upInfo) {
+			which := exec.Command(up, "which", "rustc")
+			which.Dir, which.Env = where, env
+			left := min(goAnswerS, either(c.deadline <= 0, goAnswerS, c.deadline-now()))
+			if left <= 0 {
+				value = "error:cannot resolve rustc"
+			} else if code, out, ok := capture(which, time.Duration(left*float64(time.Second))); ok && code == 0 {
+				selected := strings.TrimSpace(out)
+				if digest := fileDigest(selected); digest != "" {
+					value += "\nselected-sha256:" + digest
+				} else {
+					value = "error:cannot hash selected rustc"
+				}
+			} else {
+				value = "error:cannot resolve rustc"
+			}
+		}
 	}
 	if c.said == nil {
 		c.said = map[string]string{}
@@ -667,9 +689,21 @@ func (c *Config) checkGoPins() error {
 // Copy the nearest committed rustup pin once into a content-addressed folder.
 // On copy failure, probing the default would silently key the wrong compiler.
 func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
+	entries, err := commitEntries(c.repo, c.sha)
+	if err != nil {
+		return "", "", err
+	}
 	for d := dir; ; d = path.Dir(d) {
 		for _, name := range []string{"rust-toolchain", "rust-toolchain.toml"} {
-			if text, ok := readCommitFile(c.repo, c.sha, path.Join(d, name)); ok {
+			rel := path.Join(d, name)
+			if entry, exists := entries[rel]; exists {
+				if entry[2] != "100644" && entry[2] != "100755" {
+					return "", "", fmt.Errorf("toolchain file %s is not regular in the selected commit", rel)
+				}
+				text, ok := readCommitFile(c.repo, c.sha, rel)
+				if !ok {
+					return "", "", fmt.Errorf("could not read toolchain file %s", rel)
+				}
 				root, why := rustupLocation(stepEnv(c.Env).list())
 				if why != nil {
 					return "", "", why
@@ -845,15 +879,15 @@ func readOnce(repo, sha string) stepList {
 }
 
 // resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard check is given the row.
-func resolveConfig(repo, sha string) (*Config, string, error) {
-	files, blobs, err := commitFiles(repo, sha)
+func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error) {
+	files, blobs, err := commitFiles(repo, sha, budget...)
 	if err != nil {
 		return nil, "", fmt.Errorf("could not list the commit's files: %v", err)
 	}
 	if files[retiredConfig] {
 		return nil, "", &ConfigError{[]string{retiredMessage}}
 	}
-	text, label, found, err := discoverPlan(repo, files, blobs)
+	text, label, found, err := discoverPlan(repo, files, blobs, budget...)
 	if err != nil {
 		return nil, "", &ConfigError{[]string{err.Error()}}
 	}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -38,13 +39,20 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) (string, error) {
 	}
 	readsCommand := func(st Step) bool { return readsTags(st.Cmd) }
 	reads := slices.ContainsFunc([][]Step{ws.B, ws.Build, ws.Package, ws.Tests}, func(steps []Step) bool { return slices.ContainsFunc(steps, readsCommand) })
-	files, _ := lsFiles(repo, sha, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}))
+	files, err := lsFiles(repo, sha, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}))
+	if err != nil {
+		return "", err
+	}
+	reader := blobReader{repo: repo, blobs: make(map[string]string)}
+	defer reader.close()
 	for _, f := range files {
-		if reads || filepath.Base(f[0]) != "build.rs" {
-			continue
+		if !reads && filepath.Base(f[0]) == "build.rs" {
+			_, reader.blobs[f[0]], _ = strings.Cut(f[1], ":")
+			reads = readsTags(reader.read(f[0]))
+			if reader.err != nil {
+				return "", fmt.Errorf("reading %s: %w", f[0], reader.err)
+			}
 		}
-		text, _ := readCommitFile(repo, sha, f[0])
-		reads = readsTags(text)
 	}
 	if !reads {
 		return "", nil
@@ -56,7 +64,23 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) (string, error) {
 // Plan only necessary steps; a runner also needs the shared target and setup to hold the build, a reader (`gate stored`) only the commit's own record and outputs.
 func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runner bool) ([]planStep, error) {
 	// A step that declares its own reads is keyed on them, not the workspace's (D11): a file only one step reads reruns only that step.
-	readsOf := func(s Step) []string { return either(len(s.Reads) > 0, s.Reads, ws.Reads) }
+	readsOf := func(s Step) []string {
+		reads := either(len(s.Reads) > 0, s.Reads, ws.Reads)
+		if ws.Kind == "cargo" || ws.Kind == "" {
+			// Step-specific reads cannot opt out of Cargo's implicit inputs.
+			for dir := cleanOrDot(ws.Dir); ; dir = path.Dir(dir) {
+				for _, name := range []string{"Cargo.toml", "Cargo.lock", ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml"} {
+					if rel := path.Join(dir, name); cfg.committed[rel] && !slices.Contains(reads, rel) {
+						reads = append(reads[:len(reads):len(reads)], rel)
+					}
+				}
+				if dir == "." || dir == "/" {
+					break
+				}
+			}
+		}
+		return reads
+	}
 	ctx := cfg.workspaceContext(ws)
 	setup, err := setupKeys(repo, sha, ws.Setup, ws.setupOwner(), ctx)
 	if err != nil {
@@ -90,7 +114,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	var builds, built []string
 	for _, class := range classes[:2] {
 		for _, step := range ws.steps(class) {
-			builds = append(builds, keyedCmd(step.Cmd, ws.OnePass))
+			builds = append(builds, workspaceKeyedCmd(step.Cmd, ws.OnePass, cfg.Env))
 			built = append(built, readsOf(step)...)
 		}
 	}
@@ -117,7 +141,7 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 				}
 			}
 			inputs := ids[strings.Join(reads, "\x00")]
-			k := cacheKey(class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), inputs, extra)
+			k := cacheKey(class, ws.ID, workspaceKeyedCmd(step.Cmd, ws.OnePass, cfg.Env), inputs, extra)
 			passed := cacheGet(k, func(record M) bool {
 				from := str(record, "first_commit") // GATE_COMMIT is visible even to helpers; retain only the selected revision or its uncommitted tree verdict.
 				return class != "test" || from != "" && (from == sha || from == verdictTree() && cfg.firstDirtyCommit(repo, sha, str(record, "dirty_anchor")))
@@ -168,6 +192,20 @@ func buildOutputProof(steps []planStep) string {
 		}
 	}
 	return either(len(sums) == 0, "", digestOf(sums))
+}
+
+// Explicit compiler selection needs evidence newer than the legacy default-compiler proof.
+func workspaceKeyedCmd(cmd string, onePass bool, env []string) string {
+	key := keyedCmd(cmd, onePass)
+	c, ok := parseCargoTest(cmd)
+	if !ok || !c.noRun {
+		return key
+	}
+	explicit := slices.ContainsFunc(env, func(name string) bool { return strings.EqualFold(name, "RUSTC") })
+	for i := 0; i+1 < len(c.vars); i += 2 {
+		explicit = explicit || strings.EqualFold(c.vars[i], "RUSTC")
+	}
+	return key + either(explicit, "\x00retained-selected-rustc", "")
 }
 
 // keyedCmd is a step's command as its key and its diagnosis see it: the signing programs it names, and one pass
