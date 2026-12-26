@@ -217,6 +217,9 @@ func (r *stageRun) preflightInTurn(must bool) (bool, error) {
 // lockBuilds is one build at a time of the repository's Rust, and of each of its Go workspaces: each has an outputs folder of its own. A build of
 // Go alone waits only for one that builds the same workspace. The locks are taken in one order, so two builds never wait for each other.
 func (r *stageRun) lockBuilds(selected []*Workspace) (func(), error) {
+	asked := now() // repository contention counts as waiting, not working (build and ci)
+	r.began = either(r.began == 0, asked, r.began)
+	defer func() { r.waited += now() - asked }()
 	var paths []string
 	for _, ws := range selected {
 		if ws.Kind == "go" {
@@ -313,10 +316,7 @@ func cmdBuild(a *parsed) int {
 		pass, err := run.preflightInTurn(false)
 		// A build of Go alone waits for no build of its repository, and none waits for it: its tests stood behind Rust compiles (Adrian, 23 December 2026).
 		if err == nil && pass && release == nil {
-			asked := now() // waiting behind a build of the same repository is waiting in line: it was in neither figure, so never flagged
-			run.began = either(run.began == 0, asked, run.began)
-			release, err = run.lockBuilds(selected)
-			if run.waited += now() - asked; err == nil {
+			if release, err = run.lockBuilds(selected); err == nil {
 				defer release()
 			}
 		}

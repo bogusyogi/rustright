@@ -493,7 +493,7 @@ func cmdStored(args []string) int {
 	}
 	if to != "check" {
 		if out["test_digest"] != "" || out["build_status"] == "missing" && (buildDigest != "" || !absent("build")) { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			status := linkedTestsStatus(tests, tree, either(authored != "" && out["build_status"] != "missing" && authored == str(tests, "commit") && (authored == sha || dirtyPair), buildDigest, ""), required)
+			status := linkedTestsStatus(tests, tree, either(authored != "" && out["build_status"] != "missing" && authored == str(tests, "commit") && (authored == sha || dirtyPair) && (id == "" || storedBuildStatus(build, tree, id) != "missing"), buildDigest, ""), required)
 			out["tests_status"], code = either(dirtyPair && len(required) == 0 && status == "pass", "not-required", status), either(status != "pass", exitUsage, code)
 		} else if to == "package" || !absent("test") {
 			out["tests_status"], code = "missing", exitUsage // packages need Stage 3; an unreadable receipt is not legacy absence
