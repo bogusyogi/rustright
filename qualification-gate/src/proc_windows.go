@@ -122,10 +122,7 @@ func (t *procTree) start(c *exec.Cmd) error {
 	t.close()
 	_ = c.Process.Kill()
 	_ = c.Wait()
-	if err != nil {
-		return err
-	}
-	return errors.New("the gate could not own this command's process tree")
+	return either[error](err != nil, err, errors.New("the gate could not own this command's process tree"))
 }
 
 func (t *procTree) endAll(c *exec.Cmd, finished bool) { _, _, _ = terminateJob.Call(t.job, 1) }

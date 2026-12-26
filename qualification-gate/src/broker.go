@@ -727,8 +727,7 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, expected str
 	}
 	if left() <= 0 {
 		return false, "inputs: the request's deadline has passed: nothing was staged"
-	}
-	if err := dropInputs(root); err != nil {
+	} else if err := dropInputs(root); err != nil {
 		return true, "inputs: the last job's copies could not be removed: " + err.Error()
 	}
 	entries := []M{}
@@ -736,6 +735,8 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, expected str
 		dst := filepath.Join(root, r.Workspace, filepath.FromSlash(r.Rel))
 		if in, err := filepath.Rel(root, dst); err != nil || in == ".." || strings.HasPrefix(in, ".."+string(filepath.Separator)) || filepath.IsAbs(in) {
 			return true, "inputs: " + r.Workspace + "/" + r.Rel + " is not inside .gate-inputs"
+		} else if left() <= 0 {
+			return true, "inputs: the request's deadline has passed"
 		} else if err := copyFile(p("artifacts", r.Key, filepath.FromSlash(r.Rel)), dst); err != nil {
 			return true, "inputs: " + err.Error()
 		} else if fileDigest(dst) != r.Sha256 {
@@ -745,7 +746,9 @@ func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, expected str
 		}
 		entries = append(entries, M{"workspace": r.Workspace, "rel": r.Rel, "sha256": r.Sha256})
 	}
-	if err := writeJSON(filepath.Join(root, "manifest.json"), M{"schema": "rightkit.gate-inputs/1", "commit": sha, "entries": entries}); err != nil {
+	if left() <= 0 {
+		return true, "inputs: the request's deadline has passed"
+	} else if err := writeJSON(filepath.Join(root, "manifest.json"), M{"schema": "rightkit.gate-inputs/1", "commit": sha, "entries": entries}); err != nil {
 		return true, "inputs: " + err.Error()
 	}
 	return true, ""
