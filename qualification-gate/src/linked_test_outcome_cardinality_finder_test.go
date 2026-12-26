@@ -32,3 +32,31 @@ func TestLinkedTestsRejectDuplicateRequiredOutcomes(t *testing.T) {
 		})
 	}
 }
+
+// An outcome row's gross shape cannot be inferred from workspace selection.
+// An unrelated complete row remains outside the selected test verdict.
+func TestLinkedTestOutcomesDistinguishEmptyListsAndMalformedRows(t *testing.T) {
+	const tree, build = "fixture-tree", "fixture-build"
+	row := M{"workspace": "other", "name": "test:1", "status": "pass", "key": "inputs"}
+	for _, tc := range []struct {
+		name string
+		rows any
+		want string
+	}{
+		{"typed present empty", []M{}, "pass"},
+		{"JSON present empty", []any{}, "pass"},
+		{"typed nil is not an empty list", []M(nil), "missing"},
+		{"JSON nil is not an empty list", []any(nil), "missing"},
+		{"unselected well-shaped row", []M{row}, "pass"},
+		{"unselected plus typed null row", []M{row, nil}, "missing"},
+		{"unselected plus JSON null row", []any{row, nil}, "missing"},
+		{"unselected plus JSON scalar row", []any{row, false}, "missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := M{"tree": tree, "build_digest": build, "outcomes": tc.rows}
+			if got := linkedTestsStatus(doc, tree, build, nil); got != tc.want {
+				t.Errorf("status = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

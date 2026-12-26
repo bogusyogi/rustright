@@ -1,6 +1,11 @@
 package e2e_test
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestStoredExactPackageAcceptsGeneratedEmptyTestReceipt(t *testing.T) {
 	j := newJourney(t)
@@ -15,6 +20,36 @@ func TestStoredExactPackageAcceptsGeneratedEmptyTestReceipt(t *testing.T) {
 		if receipt["commit"] != commit || receipt["build_digest"] != built["build_digest"] ||
 			at(receipt, "counts", "total") != float64(0) || built["test_digest"] == "" {
 			t.Fatalf("fixture did not produce the exact empty Stage 3 receipt: %v", receipt)
+		}
+		path := filepath.Join(j.resultsOf(built), "test.json")
+		original, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcomes, ok := receipt["outcomes"].([]any); !ok || len(outcomes) != 0 {
+			t.Fatalf("the genuine receipt must explicitly encode an empty array: %v", receipt)
+		}
+		for _, shape := range []string{"omitted", "null", "object", "scalar row"} {
+			switch shape {
+			case "omitted":
+				delete(receipt, "outcomes")
+			case "null":
+				receipt["outcomes"] = nil
+			case "object":
+				receipt["outcomes"] = map[string]any{}
+			case "scalar row":
+				receipt["outcomes"] = []any{false}
+			}
+			if err := os.WriteFile(path, must(json.Marshal(receipt)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			code, got := gateJSON(t, j.envBox, "stored", "--workspace", "app", "--to", "package")
+			if code == 0 || got["tests_status"] != "missing" || got["test_digest"] == "" {
+				t.Errorf("%s outcomes must not attest an exact empty Stage 3 receipt: exit %d, %v", shape, code, got)
+			}
+		}
+		if err := os.WriteFile(path, original, 0o644); err != nil {
+			t.Fatal(err)
 		}
 		code, got := gateJSON(t, j.envBox, "stored", "--workspace", "app", "--to", "package")
 		if code != 0 || got["commit"] != commit || got["test_digest"] != built["test_digest"] ||
