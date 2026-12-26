@@ -509,8 +509,14 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
 			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": strings.Join(r.named, " "), "history": r.cfg.history}
 		if held != nil {
-			_ = os.MkdirAll(p("jobs", id), 0o755)
-			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
+			err := os.MkdirAll(p("jobs", id), 0o755)
+			if err == nil {
+				err = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
+			}
+			if err != nil { // cancel and wait find a job by its run (runOf), so a job without its record is not started (26 December 2026)
+				eprint("the record of this job could not be written, so the build is not started: " + err.Error())
+				return exitUsage, nil
+			}
 		}
 		next, stop := iter.Pull(func(yield func(M) bool) { yield(runWorkspace(job, func() { yield(nil) })) }) // it stops three times: linted, compiled, and its tests compiled
 		defer stop()
@@ -669,6 +675,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		if written, err = r.lockRepo(p("builds", r.rkey, "results.lock"), "another build's results to be written"); err == nil {
 			defer written()
 		} else if stopping.Load() && strings.HasPrefix(err.Error(), "cancelled while it waited") {
+			eprint(err.Error()) // the one who pressed the key is told what the wait was for
 			err, cut, status = nil, true, "cancelled"
 		}
 	}

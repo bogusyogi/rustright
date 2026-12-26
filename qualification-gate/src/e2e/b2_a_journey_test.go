@@ -54,3 +54,27 @@ func TestP245CancelWhileTheResultsLockIsWaitedForIsCancelled(t *testing.T) {
 		t.Errorf("exit %d, want 2 (the code a refused wait gives)\n%s", code, errOut)
 	}
 }
+
+// TestAJobWithoutItsRecordIsNotStarted (audit of stages.go, 26 December 2026): a job whose run record cannot be written is not
+// started. cancel and wait find a job by that record, so a job without it would be looked for under the wrong name. The Gate home's
+// jobs folder is made a file, so no record can be made in it.
+func TestAJobWithoutItsRecordIsNotStarted(t *testing.T) {
+	j := newJourney(t)
+	j.write("src.txt", "x\n")
+	j.writeConfig(map[string]any{"workspaces": []map[string]any{space("ws", map[string]any{"build": []string{stepCmd("pass")}, "tests": []string{stepCmd("pass")}})}})
+	j.commit("a build whose job record cannot be written")
+	jobs := filepath.Join(j.home, "jobs")
+	if err := os.RemoveAll(jobs); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jobs, []byte("not a folder"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errOut := j.gate("build", "--workspace", "ws")
+	if !strings.Contains(errOut, "the record of this job could not be written") {
+		t.Errorf("a job with no record is not refused:\n%s", errOut)
+	}
+	if code != 2 {
+		t.Errorf("exit %d, want 2 (a refused start)\n%s", code, errOut)
+	}
+}
