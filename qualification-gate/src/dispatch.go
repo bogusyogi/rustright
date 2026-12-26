@@ -235,12 +235,13 @@ func (r *stageRun) ciStartable() string {
 	return ""
 }
 
-// Check after Class A and again immediately before dispatch in case visibility changed.
-func remoteSource(repo, sha, ref string) (string, string) {
+// Check before Class A and again before dispatch; an admitted destination cannot change.
+func remoteSource(repo, sha, ref, admitted string) (string, string) {
 	origin, _ := gitLine(repo, "remote", "get-url", "origin")
 	match := githubSlug.FindStringSubmatch(origin)
-	if match == nil {
-		return "", "CI is started only for a GitHub repository whose visibility the gate can check, and origin is not one"
+	if stopped := admitted != "" && stopping.Load(); stopped || match == nil || admitted != "" && !strings.EqualFold(match[1], admitted) {
+		return "", either(stopped, "the gate was told to stop before dispatch; no hosted run was started",
+			either(match == nil, "CI is started only for a GitHub repository whose visibility the gate can check, and origin is not one", "origin changed after CI admission: ask again for the current repository"))
 	}
 	slug := match[1]
 	if priv, err := ghRun("api", "repos/"+slug, "--jq", ".private"); err != nil || priv != "false" {

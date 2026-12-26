@@ -944,7 +944,7 @@ func runCI(a *parsed, route string) int {
 		return refused(a, err)
 	}
 	defer unclaim()
-	slug, why := remoteSource(run.repo, run.sha, ref)
+	slug, why := remoteSource(run.repo, run.sha, ref, "")
 	if why != "" {
 		return refused(a, refusal{why})
 	}
@@ -996,9 +996,9 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string) (int, M) {
 		sent["status"], sent["error"] = "refused", fmt.Sprintf(format, a...)
 		return exitUsage, sent
 	}
-	wf := r.cfg.CI.Workflow                                                                               // Admission already checked the selected commit's config.
-	if current, why := remoteSource(r.repo, r.sha, ref); why != "" || !strings.EqualFold(current, slug) { // recheck the same destination before sending
-		return stop("%s", cmp.Or(why, "origin changed after CI admission: ask again for the current repository"))
+	wf := r.cfg.CI.Workflow                                          // Admission already checked the selected commit's config.
+	if _, why := remoteSource(r.repo, r.sha, ref, slug); why != "" { // prove the already admitted destination again
+		return stop("%s", why)
 	} else if stopping.Load() {
 		return stop("the gate was told to stop before dispatch; no hosted run was started")
 	}

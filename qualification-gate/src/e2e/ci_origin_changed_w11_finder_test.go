@@ -42,7 +42,8 @@ func TestGateRefusesDispatchWhenOriginChangesAfterAdmission(t *testing.T) {
 			exit := going.ends()
 			calls := readOr(callLog)
 			if replacement == "" || strings.EqualFold(original, replacement) {
-				if exit != 0 || strings.Count(calls, "repos/"+original+"/actions/workflows/ci.yml/dispatches") != 1 {
+				if exit != 0 || strings.Count(calls, "repos/"+original+"/actions/workflows/ci.yml/dispatches") != 1 ||
+					strings.Count(calls, "--jq .private") != 2 || strings.Count(calls, "/git/ref/heads/main") != 2 {
 					t.Fatalf("stable origin control: exit %d, calls:\n%s\n%s%s", exit, calls, going.out(), going.err())
 				}
 				return
