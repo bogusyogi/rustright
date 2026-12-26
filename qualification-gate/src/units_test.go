@@ -506,7 +506,7 @@ func slowTool(t *testing.T, name string) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
-	if fixture := os.Getenv("FINDER_STAGED_NATIVE"); fixture != "" && len(os.Args) > 1 && (os.Args[1] == "env" || os.Args[1] == "version") {
+	if fixture := os.Getenv("FINDER_STAGED_NATIVE"); fixture != "" && len(os.Args) > 1 && (os.Args[1] == "env" || os.Args[1] == "version" || os.Args[1] == "fixture-staged-setup") {
 		os.Exit(stagedNativeGo(fixture))
 	}
 	if fixture := os.Getenv("FINDER_CI_CANCEL_MOCK"); fixture != "" && len(os.Args) > 1 && os.Args[1] == "api" {

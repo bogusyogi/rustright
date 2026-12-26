@@ -16,7 +16,7 @@ type stagedConsumerFixture struct {
 	switchFile  string
 }
 
-func newStagedConsumerFixture(t *testing.T) stagedConsumerFixture {
+func newStagedConsumerFixture(t *testing.T, setupCommand ...string) stagedConsumerFixture {
 	t.Helper()
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
@@ -38,6 +38,9 @@ func newStagedConsumerFixture(t *testing.T) stagedConsumerFixture {
 		{ID: "consumer", Dir: "consumer", Kind: "go", TimeoutS: 30, Toolchain: "go1.27.5", Reads: []string{"consumer/input"},
 			Inputs: []WorkspaceInput{{Workspace: "producer", Output: "payload"}}, Build: []Step{{Cmd: "gate-staged-consumer"}}},
 	}, Checks: []Check{{ID: "check", Cmd: "echo preflight", Kind: "node", Dir: ".", Reads: []string{"consumer/input"}}}}
+	if len(setupCommand) != 0 {
+		cfg.Workspaces[1].Setup = []Step{{Cmd: setupCommand[0], Reads: []string{"consumer/input"}, Outputs: []string{"prep-stamp"}}}
+	}
 	toolBin, swaps := t.TempDir(), t.TempDir()
 	runLog, switchFile := filepath.Join(swaps, "consumer.log"), filepath.Join(swaps, "switch")
 	toolSettings := filepath.Join(swaps, "go-settings.json")
@@ -108,6 +111,18 @@ func TestActiveConsumerStagesEachAdmittedProducerGeneration(t *testing.T) {
 
 // stagedNativeGo is the native go stand-in used by this fixture on all three systems.
 func stagedNativeGo(settings string) int {
+	if os.Args[1] == "fixture-staged-setup" {
+		if len(os.Args) > 2 && os.Args[2] == "rewrite" {
+			input := filepath.Join(".gate-inputs", "producer", "payload")
+			if os.Chmod(input, 0o644) != nil || os.WriteFile(input, []byte("setup-replacement\n"), 0o644) != nil || os.Chmod(input, 0o555) != nil {
+				return 2
+			}
+		}
+		if os.WriteFile("prep-stamp", []byte("setup-completed"), 0o644) != nil {
+			return 2
+		}
+		return 0
+	}
 	data := readJSON(settings)
 	switchFile := str(data, "switch")
 	if exists(switchFile) {
