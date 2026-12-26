@@ -4,8 +4,8 @@ import "testing"
 
 func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 	for _, tc := range []struct {
-		name, commit                             string
-		torn, foreign, missing, unbound, stamped bool
+		name, commit, badSchema                                string
+		torn, foreign, missing, unbound, stamped, schemaAbsent bool
 	}{
 		{name: "same commit", commit: "earlier"},
 		{name: "same tree different commit", commit: "later"},
@@ -14,6 +14,8 @@ func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 		{name: "different donor commits", commit: "earlier", foreign: true},
 		{name: "test missing", commit: "earlier", missing: true},
 		{name: "test not linked", commit: "earlier", unbound: true},
+		{name: "future test schema", commit: "earlier", badSchema: "rustright.test/2"},
+		{name: "untagged test schema", commit: "earlier", schemaAbsent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("GATE_HOME", t.TempDir())
@@ -50,6 +52,11 @@ func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 			if tc.unbound {
 				delete(donorTest, "build_digest")
 			}
+			if tc.badSchema != "" {
+				donorTest["schema"] = tc.badSchema
+			} else if tc.schemaAbsent {
+				delete(donorTest, "schema")
+			}
 			if !tc.missing {
 				store("test", donorTest)
 			}
@@ -58,7 +65,7 @@ func TestKeepEarlierRequiresLinkedDonor(t *testing.T) {
 			// Merging unnamed rows must not relabel their commit provenance.
 			// Standalone evidence or cache reuse for identical trees is governed
 			// separately by the rules for that evidence; it is not a donor merge.
-			want := tc.commit == donor.sha && !tc.torn && !tc.foreign && !tc.missing && !tc.unbound
+			want := tc.commit == donor.sha && !tc.torn && !tc.foreign && !tc.missing && !tc.unbound && tc.badSchema == "" && !tc.schemaAbsent
 			_, carried := build["workspaces"].(M)[alpha.ID]
 			if carried != want || len(objs(test["outcomes"])) != either(want, 2, 1) {
 				t.Fatalf("carry = %v, want %v; outcomes = %v", carried, want, test["outcomes"])

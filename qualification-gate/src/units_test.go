@@ -506,6 +506,20 @@ func slowTool(t *testing.T, name string) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
+	if trace := os.Getenv("FINDER_LOCK_RESULT_TRACE"); trace != "" && len(os.Args) > 1 && (os.Args[1] == "generate-lockfile" || os.Args[1] == "update") {
+		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		_, _ = fmt.Fprintln(f, os.Args[1])
+		_ = f.Close()
+		if path := os.Getenv("FINDER_LOCK_OUTPUT"); path != "" {
+			if err := os.WriteFile(path, []byte("synthetic regular lock"), 0o644); err != nil {
+				os.Exit(2)
+			}
+		}
+		os.Exit(0)
+	}
 	if fixture := os.Getenv("FINDER_STAGED_NATIVE"); fixture != "" && len(os.Args) > 1 && (os.Args[1] == "env" || os.Args[1] == "version" || os.Args[1] == "fixture-staged-setup") {
 		os.Exit(stagedNativeGo(fixture))
 	}
