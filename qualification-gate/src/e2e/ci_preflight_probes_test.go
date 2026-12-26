@@ -76,6 +76,8 @@ func ciPreflightGitProbes(t *testing.T, path string) []string {
 			continue
 		}
 		switch {
+		case event.Argv[3] == "worktree" && event.Argv[4] == "list":
+			probes = append(probes, "native worktree list")
 		case event.Argv[3] == "cat-file" && event.Argv[4] == "-t":
 			probes = append(probes, "commit type")
 		case event.Argv[3] == "show" && strings.HasSuffix(event.Argv[4], ":.github/workflows/ci.yml"):

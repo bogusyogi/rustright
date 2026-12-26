@@ -86,8 +86,20 @@ func TestStoredPackageRejectsUnknownAdmittingPreflightSchema(t *testing.T) {
 			}
 		})
 	}
+	// The standalone preflight projection doesn't have a Stage 2 envelope
+	// against which to check the latest bytes. It still must not advertise an
+	// unknown envelope even while the independently checked Class A stays warm.
+	checkOnly := []string{"stored", "--workspace", "app", "--to", "preflight"}
+	write("preflight", badPreflight)
+	if code, got := gateJSON(t, j.envBox, checkOnly...); code == 0 || got["status"] != "not-stored" ||
+		got["class_a"] != "pass" || got["preflight_digest"] != "" || j.noted() != notes {
+		t.Errorf("preflight-only result exposed an unsupported envelope or changed independent evidence: %d %v", code, got)
+	}
 	write("preflight", goodPreflight)
 	write("build", goodBuild)
 	write("test", goodTests)
 	healthy()
+	if code, got := gateJSON(t, j.envBox, checkOnly...); code != 0 || got["class_a"] != "pass" || got["preflight_digest"] != digest(goodPreflight) || j.noted() != notes {
+		t.Errorf("restored genuine Stage 1 evidence was not reusable: %d %v", code, got)
+	}
 }

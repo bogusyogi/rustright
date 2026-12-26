@@ -33,7 +33,7 @@ func TestBuildDoesNotRunPackageOnlyCommitProbe(t *testing.T) {
 			defer delete(j.env, "GIT_TRACE2_EVENT")
 			args := []string{"build", "--commit", tc.revision, "--workspace", "app", "--to", tc.route}
 			if tc.probe {
-				code, doc := gateJSON(t, j.envBox, args...)
+				code, doc := gateJSON(t, j.envBox, append(args, "--json")...)
 				if why, _ := doc["error"].(string); code != 2 || !strings.Contains(why, "commit them first") {
 					t.Fatalf("raw tree was not refused at package admission: %d %v", code, doc)
 				}
