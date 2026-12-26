@@ -676,10 +676,13 @@ func cmdVersion(rest []string) int {
 	return exitOK
 }
 
+// executableOf is os.Executable, a variable so a test can make it fail as it does where /proc is missing (install-bin on Linux).
+var executableOf = os.Executable
+
 // installSelf copies the running gate to dst. The copy is checked where it lands, before it replaces anything: a copy that is not a
 // signed release is removed, and what was refused is returned (P099, 26 December 2026). Refused is "" when the copy is installed.
 func installSelf(dst string) (refused string, err error) {
-	exe, err := os.Executable()
+	exe, err := executableOf()
 	if err != nil {
 		return "", err
 	}
@@ -752,6 +755,9 @@ func releasedBuild(exe string) string {
 	return ""
 }
 
+// signatureWait is how long a signature check may run before it is a refusal: a check that hangs must not hold an install (26 December 2026).
+var signatureWait = 60 * time.Second
+
 // codesignArgs is the command that checks path against the release requirement. The "=" says that the requirement follows the -R;
 // without it codesign takes the text for a file's name and refuses every program.
 func codesignArgs(path string) []string {
@@ -762,7 +768,7 @@ func codesignArgs(path string) []string {
 
 // codesignProblem is what codesign says against the release requirement, or "" when path satisfies it.
 func codesignProblem(path string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), signatureWait)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/usr/bin/codesign", codesignArgs(path)...).CombinedOutput()
 	if err != nil {
@@ -778,7 +784,7 @@ func authenticodeProblem(exe string) string {
 		return "SystemRoot is not set, so Windows PowerShell cannot be found"
 	}
 	ps := filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), signatureWait)
 	defer cancel()
 	script := `$s = Get-AuthenticodeSignature -LiteralPath $env:GATE_CHECK; if ($s.Status -ne 'Valid' -or -not $s.SignerCertificate) { 'status ' + $s.Status; exit 3 }; ` +
 		`$n = 'CN=' + $s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false); ` +

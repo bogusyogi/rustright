@@ -31,7 +31,9 @@ func sha256Hex(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToStri
 
 // accountHome is this user's home as the system has it on record, whatever HOME, USERPROFILE and LOCALAPPDATA say. Each
 // Claude profile sets its own, and followed there the gate kept one build folder and one compile lock per profile.
-func accountHome() string {
+var accountHome = currentAccountHome // a variable so a test can have no account home (P265, 26 December 2026)
+
+func currentAccountHome() string {
 	if u, err := user.Current(); err == nil && filepath.IsAbs(u.HomeDir) {
 		return u.HomeDir
 	}
