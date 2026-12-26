@@ -14,6 +14,10 @@ func TestFetchDeadlineBoundsInitialManifestCheck(t *testing.T) {
 	testFetchDeadlineBoundsPrecheck(t, "initial manifest scan", true)
 }
 
+func TestFetchDeadlineBoundsRepositoryDiscovery(t *testing.T) {
+	testFetchDeadlineBoundsPrecheck(t, "repository discovery", false)
+}
+
 func TestFetchDeadlineBoundsExplicitCheckoutPin(t *testing.T) {
 	testFetchDeadlineBoundsPrecheck(t, "explicit pin", false)
 }

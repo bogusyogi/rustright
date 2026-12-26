@@ -570,6 +570,8 @@ func TestMain(m *testing.M) {
 			phase := os.Getenv("FINDER_FETCH_PRECHECK_PHASE")
 			matches := slices.Contains(os.Args[3:], "--porcelain=v2")
 			switch phase {
+			case "repository discovery":
+				matches = slices.Contains(os.Args[3:], "--show-toplevel")
 			case "explicit pin":
 				matches = slices.Contains(os.Args[3:], "--verify") && strings.HasSuffix(os.Args[len(os.Args)-1], "^{commit}")
 			case "plan blobs":

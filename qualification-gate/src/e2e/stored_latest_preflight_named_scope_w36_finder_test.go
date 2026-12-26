@@ -37,6 +37,10 @@ func TestStoredNamedBuildRejectsLatestReceiptOfAnotherWorkspace(t *testing.T) {
 	if unmodified := j.ask(0, args...); unmodified["preflight_digest"] != digest(original) || unmodified["tests_status"] != "pass" {
 		t.Fatalf("genuine Alpha evidence was not reusable: %v", unmodified)
 	}
+	standalone := []string{"stored", "--workspace", "alpha", "--to", "preflight"}
+	if own := j.ask(0, standalone...); own["preflight_digest"] != digest(original) || own["class_a"] != "pass" {
+		t.Fatalf("Alpha's own latest standalone receipt was not usable: %v", own)
+	}
 	// Author a genuinely Beta-only admission while preserving cached checks
 	// and the legitimate Alpha workspace build and verdict.
 	if err := os.Remove(path("preflight")); err != nil {
@@ -47,6 +51,12 @@ func TestStoredNamedBuildRejectsLatestReceiptOfAnotherWorkspace(t *testing.T) {
 	scope, _ := readResult(t, dir, "preflight")["named"].([]any)
 	if !slices.Equal(scope, []any{"beta"}) || digest(beta) == digest(original) {
 		t.Fatalf("fixture did not produce a distinct Beta-only admission: %v", scope)
+	}
+	if code, doc := gateJSON(t, j.envBox, standalone...); code == 0 || doc["class_a"] != "pass" || doc["preflight_digest"] != "" {
+		t.Fatalf("Alpha standalone read exposed Beta's receipt or changed independent Class A: %d %v", code, doc)
+	}
+	if unselected := j.ask(0, "stored", "--to", "preflight"); unselected["preflight_digest"] != digest(beta) || unselected["class_a"] != "pass" {
+		t.Fatalf("no-selector view should still verify its authentic Beta scope: %v", unselected)
 	}
 	// First verify legitimate historical Alpha delivery while Beta is latest.
 	if kept := j.ask(0, args...); kept["preflight_digest"] != digest(original) || kept["tests_status"] != "pass" {
