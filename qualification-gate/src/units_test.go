@@ -506,6 +506,9 @@ func slowTool(t *testing.T, name string) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
+	if fixture := os.Getenv("FINDER_STAGED_NATIVE"); fixture != "" && len(os.Args) > 1 && (os.Args[1] == "env" || os.Args[1] == "version") {
+		os.Exit(stagedNativeGo(fixture))
+	}
 	if fixture := os.Getenv("FINDER_CI_CANCEL_MOCK"); fixture != "" && len(os.Args) > 1 && os.Args[1] == "api" {
 		cancelDispatchMock(fixture)
 		os.Exit(0)
@@ -516,8 +519,14 @@ func TestMain(m *testing.M) {
 	if real := os.Getenv("FINDER_FETCH_POSTCHECK_GIT"); real != "" && len(os.Args) > 3 {
 		if trace := os.Getenv("FINDER_FETCH_PRECHECK_TRACE"); trace != "" {
 			phase := os.Getenv("FINDER_FETCH_PRECHECK_PHASE")
-			if (phase == "explicit pin" && slices.Contains(os.Args[3:], "--verify") && strings.HasSuffix(os.Args[len(os.Args)-1], "^{commit}") ||
-				phase != "explicit pin" && slices.Contains(os.Args[3:], "--porcelain=v2")) && !exists(trace) {
+			matches := slices.Contains(os.Args[3:], "--porcelain=v2")
+			switch phase {
+			case "explicit pin":
+				matches = slices.Contains(os.Args[3:], "--verify") && strings.HasSuffix(os.Args[len(os.Args)-1], "^{commit}")
+			case "plan blobs":
+				matches = os.Args[3] == "cat-file" && slices.Contains(os.Args[4:], "--batch")
+			}
+			if matches && !exists(trace) {
 				if err := os.WriteFile(trace, []byte(either(phase == "", "initial manifest scan", phase)), 0o644); err != nil {
 					os.Exit(2)
 				}
@@ -532,7 +541,7 @@ func TestMain(m *testing.M) {
 			time.Sleep(8 * time.Second)
 		}
 		c := exec.Command(real, os.Args[1:]...)
-		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 		if err := c.Run(); err != nil {
 			if status, ok := err.(*exec.ExitError); ok {
 				os.Exit(status.ExitCode())

@@ -22,6 +22,10 @@ func TestFetchDeadlineBoundsDefaultDiskFingerprint(t *testing.T) {
 	testFetchDeadlineBoundsPrecheck(t, "disk fingerprint", false)
 }
 
+func TestFetchDeadlineBoundsCommittedPlanBlobRead(t *testing.T) {
+	testFetchDeadlineBoundsPrecheck(t, "plan blobs", false)
+}
+
 func testFetchDeadlineBoundsPrecheck(t *testing.T, phase string, resolved bool) {
 	t.Helper()
 	t.Setenv("GATE_HOME", t.TempDir())
@@ -34,7 +38,7 @@ func testFetchDeadlineBoundsPrecheck(t *testing.T, phase string, resolved bool) 
 		name := either(slow, "stalled", "normal")
 		t.Run(name, func(t *testing.T) {
 			repo := initFetchRepo(t, map[string]string{
-				".gate.toml":     "[workspace.web]\ndir = \".\"\nkind = \"node\"\ntests = [\"node -e 1\"]\n",
+				".gate.toml":     "# " + phase + " " + name + " " + t.TempDir() + "\n[workspace.web]\ndir = \".\"\nkind = \"node\"\ntests = [\"node -e 1\"]\n",
 				"pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
 				"package.json":   "{}\n",
 			})
@@ -90,8 +94,8 @@ func testFetchDeadlineBoundsPrecheck(t *testing.T, phase string, resolved bool) 
 				if resolved && (len(rows) != 1 || str(rows[0], "workspace") != "web" || str(rows[0], "status") != "not-run") {
 					t.Fatalf("admission timeout must leave the selected workspace not-run: %v", rows)
 				}
-				if !resolved && (len(rows) != 0 || str(doc, "commit") != "") {
-					t.Fatalf("unresolved pin must not claim a commit or selected workspaces: %v", doc)
+				if !resolved && (len(rows) != 0 || phase != "plan blobs" && str(doc, "commit") != "") {
+					t.Fatalf("unfinished admission must not claim unresolved evidence: %v", doc)
 				}
 				if code != exitTimeout || str(doc, "status") != "timeout" || called || elapsed > 10*time.Second {
 					t.Fatalf("expected bounded timeout before first fetch: exit=%d doc=%v called=%v elapsed=%s", code, doc, called, elapsed)

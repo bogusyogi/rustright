@@ -29,7 +29,7 @@ func TestStoredExactPackageAcceptsGeneratedEmptyTestReceipt(t *testing.T) {
 		if outcomes, ok := receipt["outcomes"].([]any); !ok || len(outcomes) != 0 {
 			t.Fatalf("the genuine receipt must explicitly encode an empty array: %v", receipt)
 		}
-		for _, shape := range []string{"omitted", "null", "object", "scalar row"} {
+		for _, shape := range []string{"omitted", "null", "object", "scalar row", "empty row object", "row missing identity"} {
 			switch shape {
 			case "omitted":
 				delete(receipt, "outcomes")
@@ -39,6 +39,10 @@ func TestStoredExactPackageAcceptsGeneratedEmptyTestReceipt(t *testing.T) {
 				receipt["outcomes"] = map[string]any{}
 			case "scalar row":
 				receipt["outcomes"] = []any{false}
+			case "empty row object":
+				receipt["outcomes"] = []any{map[string]any{}}
+			case "row missing identity":
+				receipt["outcomes"] = []any{map[string]any{"workspace": "app", "status": "pass"}}
 			}
 			if err := os.WriteFile(path, must(json.Marshal(receipt)), 0o644); err != nil {
 				t.Fatal(err)
