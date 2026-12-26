@@ -161,8 +161,7 @@ func stdCode(text string, re *regexp.Regexp) bool {
 				code = code[2:]
 			}
 			_, rest, closed := strings.Cut(code, "*/")
-			inBlock = !closed
-			code = strings.TrimSpace(rest)
+			code, inBlock = strings.TrimSpace(rest), !closed
 			if !closed {
 				break
 			}
@@ -272,15 +271,10 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			continue
 		}
 		locked, cargo := false, false
+		prefix := either(base != "", base+"/", "")
 		for _, rel := range all {
-			inner := rel
-			if base != "" {
-				if !strings.HasPrefix(rel, base+"/") {
-					continue
-				}
-				inner = rel[len(base)+1:]
-			}
-			if strings.Count(inner, "/") > 1 {
+			inner, within := strings.CutPrefix(rel, prefix)
+			if !within || strings.Count(inner, "/") > 1 {
 				continue
 			}
 			// a Cargo root: the manifest at the workspace's folder, or, with none there, a workspace's manifest one below
@@ -396,10 +390,9 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		say("W1", "%s names a compiler wrapper or sccache", name)
 	}
 	conf, _ := discover.ParseTOML(read(".gate.toml"))
-	ready := false // R5 holds for an app on @rightkit/release 0.6.120 or later, which derives what it refuses
-	for name := range files {
-		ready = ready || slices.Contains([]string{"right-release.config.json", "right-release.config.mjs"}, path.Base(name)) && discover.RightKitReady(read, path.Dir(name))
-	}
+	ready := slices.ContainsFunc(all, func(name string) bool { // R5 holds for apps on @rightkit/release 0.6.120 or later
+		return slices.Contains([]string{"right-release.config.json", "right-release.config.mjs"}, path.Base(name)) && discover.RightKitReady(read, path.Dir(name))
+	})
 	if owned := ownedStep(conf); owned != "" && ready && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
 		say("R5", ".gate.toml names %q: the gate derives the unsigned app build from right-release.config and the journeys build from journeys.toml; an app declares no package step; delete it", owned)
 	}
@@ -432,9 +425,8 @@ func stdManifest(text, dir string, files map[string]bool) (name string, leaves b
 	if err != nil {
 		return "", true, nil
 	}
-	if pkg, ok := doc["package"].(map[string]any); ok {
-		name, _ = pkg["name"].(string)
-	}
+	pkg, _ := doc["package"].(map[string]any)
+	name, _ = pkg["name"].(string)
 	var walk func(v any)
 	walk = func(v any) {
 		switch t := v.(type) {
