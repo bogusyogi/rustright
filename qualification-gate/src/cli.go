@@ -442,7 +442,7 @@ func cmdStored(args []string) int {
 		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(eligible, exitOK, exitFailed)
 	spaces, required, legacy, authored := M{}, map[string]string{}, "pass", str(build, "commit")
 	verdict, dirtyPair := map[string]string{}, to != "package" && authored == tree && authored != sha
-	if str(tests, "schema") == testReceiptSchema && authored == sha && out["build_status"] != "missing" && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
+	if to != "check" && str(tests, "schema") == testReceiptSchema && authored == sha && out["build_status"] != "missing" && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
 		for _, row := range objs(tests["outcomes"]) {
 			if str(row, "status") == "pass" {
 				verdict[str(row, "workspace")+"\x00"+str(row, "name")] = str(row, "key")

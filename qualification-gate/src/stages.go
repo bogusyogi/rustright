@@ -974,7 +974,7 @@ func runCI(a *parsed, route string) int {
 		}
 		out["build_digest"], out["test_digest"] = doc["build_digest"], doc["test_digest"]
 		if code != exitOK {
-			out["status"] = either(code == exitChanged, "changed", either(code == exitFailed, "fail", "refused"))
+			out["status"] = either(code == exitChanged || doc["status"] == "cancelled", str(doc, "status"), either(code == exitFailed, "fail", "refused"))
 			if a.flag["json"] {
 				printJSON(out)
 			}

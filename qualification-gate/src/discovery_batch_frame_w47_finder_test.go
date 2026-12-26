@@ -98,3 +98,39 @@ func TestDiscoveryBatchUsesOnlyArrivingBodyBytes(t *testing.T) {
 			requests.String(), got, reader.err, stored, short.largest, buffer.Size())
 	}
 }
+
+func TestDiscoveryBatchPreservesTheFollowingFrameAfterAnEmptyBlob(t *testing.T) {
+	for _, digits := range []int{40, 64} {
+		t.Run(strconv.Itoa(digits), func(t *testing.T) {
+			empty, filled := sha256Hex([]byte(t.Name() + "/empty"))[:digits], sha256Hex([]byte(t.Name() + "/filled"))[:digits]
+			t.Cleanup(func() { blobTexts.Delete(empty); blobTexts.Delete(filled) })
+			second, sentinel := filled+" blob 5\nbytes\n", "following input"
+			input := bufio.NewReader(strings.NewReader(empty + " blob 0\n\n" + second + sentinel))
+			var requests strings.Builder
+			reader := &blobReader{
+				blobs: map[string]string{"empty": empty, "filled": filled},
+				cmd:   &exec.Cmd{}, in: syntheticBatchInput{&requests}, out: input,
+			}
+			if got := reader.read("empty"); got != "" || reader.err != nil {
+				t.Fatalf("zero-byte frame should be a valid empty blob: got=%q error=%v", got, reader.err)
+			}
+			if cached, found := blobTexts.Load(empty); !found || cached != "" || requests.String() != empty+"\n" {
+				t.Fatalf("empty blob must be stored as valid evidence, with one request: cached=%v found=%v requests=%q", cached, found, requests.String())
+			}
+			next, err := input.Peek(len(second))
+			if err != nil || string(next) != second {
+				t.Fatalf("reading the empty frame must preserve the whole next frame: next=%q error=%v", next, err)
+			}
+			if got := reader.read("filled"); got != "bytes" || reader.err != nil {
+				t.Fatalf("second frame should decode with exact length: got=%q error=%v", got, reader.err)
+			}
+			rest, err := io.ReadAll(input)
+			if err != nil || string(rest) != sentinel || requests.String() != empty+"\n"+filled+"\n" {
+				t.Fatalf("second frame must not consume following input: rest=%q requests=%q error=%v", rest, requests.String(), err)
+			}
+			if reader.read("empty") != "" || reader.read("filled") != "bytes" || requests.String() != empty+"\n"+filled+"\n" {
+				t.Fatalf("warm reads must not make a third request: %q", requests.String())
+			}
+		})
+	}
+}
