@@ -98,9 +98,17 @@ func TestJourneyCI(t *testing.T) {
 				t.Errorf("a %s run: exit %d, want %d: %v", conclusion, code, want, doc)
 			}
 		}
+		preflightPath := filepath.Join(stageDir(t, j.envBox, sha), "preflight.json")
+		admitted := fileSHA(t, preflightPath)
 		says("in_progress " + sha)
 		going := j.start(j.repo, remote...)
 		until(t, "the run is watched", func() bool { return strings.Count(calls(), "/actions/runs/") >= 5 })
+		// Same commit, genuine standalone preflight readback: cache provenance
+		// differs even though checks do not execute again.
+		j.ask(0, "preflight", "--workspace", "ws")
+		if current := fileSHA(t, preflightPath); current == admitted {
+			t.Fatal("fixture did not replace the admitted preflight while the run was pending")
+		}
 		says("completed " + sha + " success")
 		going.passes("a run that completed while it was watched")
 		record := readResult(t, stageDir(t, j.envBox, sha), "ci-"+sha)
@@ -108,6 +116,9 @@ func TestJourneyCI(t *testing.T) {
 			record["workflow"] != "ci.yml" || record["workflow_run_id"] != float64(27100000001) || record["url"] != "https://github.com/example/app/actions/runs/27100000001" ||
 			record["run_id"] == "" || record["tree"] != j.git("rev-parse", sha+"^{tree}") {
 			t.Errorf("the receipt: %v", record)
+		}
+		if record["preflight_digest"] != admitted || record["build_digest"] != nil || record["test_digest"] != nil {
+			t.Errorf("remote receipt must bind only its local preflight: %v", record)
 		}
 		if j.noted() != "preflight" || dispatches() != before+4 {
 			t.Errorf("four requests ran %q and dispatched %d times", j.noted(), dispatches()-before)
@@ -185,12 +196,21 @@ func TestJourneyCI(t *testing.T) {
 			}
 		}
 		says("completed " + sha + " success")
-		if doc := j.ask(0, "ci", "--workspace", "ws"); doc["status"] != "pass" || at(doc, "ci", "conclusion") != "success" || dispatches() != before+2 {
+		doc := j.ask(0, "ci", "--workspace", "ws")
+		if doc["status"] != "pass" || at(doc, "ci", "conclusion") != "success" || dispatches() != before+2 {
 			t.Errorf("gate ci: %v, %d dispatches", doc, dispatches()-before)
 		}
 		for _, name := range []string{"preflight", "build", "test", "ci-" + sha} {
 			if readResult(t, stageDir(t, j.envBox, sha), name)["commit"] != sha {
 				t.Errorf("%s.json is not this commit's", name)
+			}
+		}
+		dir := stageDir(t, j.envBox, sha)
+		receipt := readResult(t, dir, "ci-"+sha)
+		for _, stage := range []string{"preflight", "build", "test"} {
+			key, want := stage+"_digest", fileSHA(t, filepath.Join(dir, stage+".json"))
+			if receipt[key] != want || doc[key] != want {
+				t.Errorf("CI receipt does not bind the admitted %s bytes: stored %v, presented %v, want %s", stage, receipt[key], doc[key], want)
 			}
 		}
 		says("completed " + sha + " failure")

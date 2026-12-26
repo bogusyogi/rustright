@@ -47,6 +47,19 @@ func TestCargoFetchRequiresTheSelectedRegularPinBytes(t *testing.T) {
 			if code, reply := captureFetchJSON(t, r.dir, "--commit", current, "--workspace", "tool"); code != exitOK || strings.Count(readText(cargoCalls), "selected") != 1 {
 				t.Fatalf("matching another normal selected Cargo pin must reach the offline stand-in exactly once: exit=%d reply=%v calls=%q", code, reply, readText(cargoCalls))
 			}
+			r.write(pin, format("1.102.0"))
+			if code, reply := captureFetchJSON(t, r.dir, "--workspace", "tool"); code != exitOK || str(reply, "commit") == current || strings.Count(readText(cargoCalls), "selected") != 2 {
+				t.Fatalf("default disk fetch must still authorize the changed on-disk pin: exit=%d reply=%v calls=%q", code, reply, readText(cargoCalls))
+			}
+
+			r.git("rm", "-f", "--", pin)
+			r.write(".gitignore", pin+"\n")
+			absent := r.commit()
+			r.write(pin, format("1.103.0"))
+			r.git("check-ignore", "--", pin)
+			if code, reply := captureFetchJSON(t, r.dir, "--commit", absent, "--workspace", "tool"); code == exitOK || !strings.Contains(string(encodeJSON(reply)), pin) || strings.Count(readText(cargoCalls), "selected") != 2 {
+				t.Fatalf("ignored pin with no selected committed bytes must refuse before invoking Cargo: exit=%d reply=%v calls=%q", code, reply, readText(cargoCalls))
+			}
 		})
 	}
 }
