@@ -90,7 +90,7 @@ func expanded(args []string) (out []string) {
 
 // realTool is the first program of that name on PATH that is not a gate home's shim (<home>/bin/native).
 func realTool(name string) string {
-	exts := either(exeSuffix != "", []string{".exe", ".cmd", ".bat"}, []string{""})
+	exts := either(exeSuffix != "", []string{".exe"}, []string{""})
 	for _, dir := range slices.DeleteFunc(filepath.SplitList(os.Getenv("PATH")), gateShimPath) {
 		for _, ext := range exts {
 			prog := filepath.Join(dir, name+ext)
