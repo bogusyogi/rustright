@@ -481,7 +481,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			parts[i].done = M{"status": "fail", "steps": lints, "reason": "a lint failed, so nothing was compiled"}
 		}
 	}
-	r.lintTogether(to, selected, jobs)
+	r.lintTogether(to, either(ok, selected, nil), jobs)
 	// after is the part that failed first, once the build gives the line back: a build that cannot pass went on compiling while others waited,
 	// 123 minutes in one night (Adrian, 23 December 2026). While nobody waits it goes on, so one round names every part's errors: ViewRight
 	// needed three rounds for four (23 December 2026). On GitHub, which has no line, it goes on.
