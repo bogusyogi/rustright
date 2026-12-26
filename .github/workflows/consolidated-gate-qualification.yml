@@ -140,9 +140,12 @@ jobs:
         if: ${{ matrix.system == 'linux' && matrix.part == 'small' }}
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s .github/scripts -p '*_test.py'
-          python3 -m unittest discover -s .github/scripts -p 'test_*.py'
-          node --test tools/*.test.mjs
+          # The runner fails on any skipped test: a skip is a test that did not run (26 December 2026).
+          python3 .github/scripts/run_script_tests.py '*_test.py'
+          python3 .github/scripts/run_script_tests.py 'test_*.py'
+          node --test --test-reporter=tap tools/*.test.mjs > "$RUNNER_TEMP/node-tests.tap"
+          cat "$RUNNER_TEMP/node-tests.tap"
+          if grep -q "# SKIP" "$RUNNER_TEMP/node-tests.tap"; then echo "a node test was skipped" >&2; exit 1; fi
       # Linux only, and only in the full run: gofmt over Gate's source, and the race detector over the small tests (26 December 2026).
       - name: gofmt and the race detector over the small tests
         if: ${{ matrix.system == 'linux' && matrix.part == 'small' && needs.plan.outputs.has_file != 'true' }}

@@ -131,6 +131,8 @@ elif NAME == "ssh":
     if "GetTempPath" in command:
         print("C:\\\\Temp\\\\")
     elif " prep " in command:
+        if os.environ.get("STUB_PREP_FAILS"):
+            refuse("prep failed after it made its folder")
         print("C:\\\\stub\\\\rr-dir")
     elif "gate stored" in command:  # the Dell's own Gate build of the commit
         print(os.environ["STUB_DELL_JSON"])
@@ -186,7 +188,7 @@ def view_assets(digests=True, extra=()):
 
 def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=SHA, origin=SHA, status="",
                 git_dir=".git", common=".git", parent=None, rk_status="", cli_version=VERSION, built=None,
-                dell_exe=None, rk_version=RIGHTKIT_PIN):
+                dell_exe=None, rk_version=RIGHTKIT_PIN, prep_fails=False, reported_root=None):
     """Starts the whole script once in a fresh folder. Returns the finished process and the stand-ins' log.
 
     The checkout's answers (branch, HEAD, origin/main, status, git dirs) are the stand-ins' too; parent puts the folder elsewhere."""
@@ -247,7 +249,7 @@ def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=
         **os.environ,
         "PATH": os.pathsep.join([bin_dir, node_dir, os.environ["PATH"]]),
         "STUB_LOG": log,
-        "STUB_ROOT": root,
+        "STUB_ROOT": reported_root or root,  # what git reports as the checkout's root (a case may name another)
         "STUB_SHA": SHA,
         "STUB_BRANCH": branch,
         "STUB_HEAD": head,
@@ -257,6 +259,7 @@ def run_release(test, view=None, tag_lines="", mutate=None, branch="main", head=
         "STUB_GIT_COMMON": common,
         "STUB_RK_SHA": RK_SHA,
         "STUB_RK_STATUS": rk_status,  # the RightKit folder is clean unless a case says otherwise
+        "STUB_PREP_FAILS": "1" if prep_fails else "",
         "STUB_BUILT_VERSION": built_version,
         "STUB_BUILT_COMMIT": built_commit,
         "STUB_STORE_JSON": json.dumps(gate_json),
@@ -380,6 +383,15 @@ class ASecondTryOfTheSameCommit(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, "node is not installed on this machine")
+class TheDellFolderIsRemovedWhenPrepFails(unittest.TestCase):
+    # 26 December 2026: nothing persists. A prep that fails after it made its folder is cleaned by the driver's finally.
+    def test_a_failed_prep_is_followed_by_a_clean_of_the_folder_it_names(self):
+        done, log = run_release(self, prep_fails=True)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("clean -Dir", log)
+        self.assertIn("rr-release-" + SHA[:12], log)
+
+
 class ReleaseNativesAndRightKit(unittest.TestCase):
     # Round 22: Gate compiles the natives (a package step, copied from Gate's store, sums checked); the Windows gate.exe must be the one
     # the Dell's Gate built for this commit; the RightKit checkout must be the version the config pins.
@@ -476,10 +488,10 @@ class ReleasesOnlyFromTheMainFolder(unittest.TestCase):
         self.assertRefused(done, log, "is a linked worktree")
         self.assertNotIn("worktree add", log)
 
-    def test_a_folder_under_scratch_is_refused(self):
-        if not os.path.isdir("/Volumes/D/scratch"):
-            self.skipTest("no scratch folder on this machine")
-        done, log = run_release(self, parent="/Volumes/D/scratch")
+    def test_a_checkout_named_under_scratch_is_refused_before_the_script_enters_it(self):
+        # The script is told a root under /Volumes/D/scratch (the folder need not exist: the name is judged before it is entered),
+        # so the refusal runs on every machine, the hosted runner included. OD-21 (26 December 2026).
+        done, log = run_release(self, reported_root="/Volumes/D/scratch/release-test/repo")
         self.assertRefused(done, log, "lies under /Volumes/D/scratch")
 
     def test_every_difference_is_named_in_one_refusal(self):

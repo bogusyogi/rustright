@@ -39,6 +39,8 @@ switch ($Action) {
     if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     Run 'git fetch' { git -C $Repo fetch -q origin main }
+    # A worktree, not the main folder: finalize needs a git checkout of the app root whose HEAD is the commit and whose tree is clean
+    # (@rightkit/release direct-release-command.mjs, finalizeDirectRelease), and the main folder may be busy with a build.
     Run 'git worktree add' { git -C $Repo worktree add -q --detach "$folder\src" $Sha }
     foreach ($target in 'macos-arm64', 'macos-x86_64', 'linux-x86_64', 'linux-arm64', 'windows-x86_64') {
       New-Item -ItemType Directory -Force -Path "$folder\src\dist\native\$target\bin" | Out-Null
