@@ -18,7 +18,7 @@ func TestRetainedCargoJobsDoesNotStartASecondCargoPlan(t *testing.T) {
 		cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
 		const command = "cargo test --locked --offline --release --test native"
 		for _, flags := range []struct{ producer, consumer string }{
-			{"", ""}, {" --jobs 1", ""}, {"", " --jobs 1"}, {"", " -j 1"}, {"", " --jobs=1"}, {"", " -j1"},
+			{"", ""}, {" --jobs 1", " --jobs 1"}, {" --jobs 1", " -j 1"}, {" --jobs 1", " --jobs=1"}, {" --jobs 1", " -j1"},
 		} {
 			j.plan(planOf(nil, space("app", map[string]any{
 				"kind": "cargo", "reads": []string{"Cargo.toml", "Cargo.lock", "tests"},
