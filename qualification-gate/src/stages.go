@@ -553,7 +553,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 				}
 			}
 			if !linting && !onGitHub() && len(linted) == 0 && ok {
-				first = broken
+				first = cmp.Or(first, broken)
 			}
 			if turn == 2 && part.done == nil && r.cfg.Parallel && to == "build" {
 				ran[i], part.job["in_line"] = make(chan struct{}), inLineS()
