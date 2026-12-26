@@ -34,7 +34,6 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	reads, lock := []string{}, []string{path.Join(dir, "Cargo.toml")}
 	ownLen := 0         // reads[:ownLen] are the crate's own
 	extra := []string{} // what a source file or a build script names beyond its crate
-	has := func(p string) bool { return f.committed(p) }
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -47,12 +46,12 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		} else {
 			reads = append(reads, "Cargo.toml")
 			for _, name := range []string{"Cargo.lock", "src", "build.rs", "tests", "benches", "examples"} {
-				if has(name) {
+				if f.committed(name) {
 					reads = append(reads, name)
 				}
 			}
 			for _, m := range pathValue.FindAllStringSubmatch(body, -1) { // a target's source, outside src/
-				if p := path.Clean(m[1]); strings.HasSuffix(p, ".rs") && !strings.HasPrefix(p, "../") && has(p) {
+				if p := path.Clean(m[1]); strings.HasSuffix(p, ".rs") && !strings.HasPrefix(p, "../") && f.committed(p) {
 					reads = append(reads, strings.SplitN(p, "/", 2)[0])
 				}
 			}
@@ -90,7 +89,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 				}
 			}
 		}
-		if has(path.Join(d, ".cargo")) {
+		if f.committed(path.Join(d, ".cargo")) {
 			reads = append(reads, path.Join(d, ".cargo"))
 		}
 	}

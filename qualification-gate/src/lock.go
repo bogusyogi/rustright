@@ -91,11 +91,11 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 		return &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", place, os.Getpid()))}
 	}
 	mine := ticketAt(either(l.last, came.UnixNano(), arrived.UnixNano()+turns.Add(1)))
-	owned := acquireSoon(mine)
+	var noTicket lockHandle
+	acquireSoon(mine)
 	drop := func() {
-		if owned {
+		if mine.handle != noTicket {
 			mine.discardTicket()
-			owned = false
 		}
 	}
 	return func() bool {
@@ -103,13 +103,12 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 				l.last = false
 				drop()
 				mine = ticketAt(arrived.UnixNano() + turns.Add(1))
-				owned = acquireSoon(mine)
+				acquireSoon(mine)
 			}
-			if !owned && !mine.acquire() {
+			if mine.handle == noTicket && !mine.acquire() {
 				l.note(mine.err)
 				return false
 			}
-			owned = true
 			waiting, blocked := os.ReadDir(dir) // by name
 			if blocked != nil {
 				l.note(blocked)
