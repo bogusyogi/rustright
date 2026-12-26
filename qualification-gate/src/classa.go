@@ -333,9 +333,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		began, ended := make([]time.Time, len(todo)), make([]time.Time, len(todo))
 		var wg sync.WaitGroup
 		for i, item := range todo {
-			wg.Add(1)
-			go func(i int, item *planItem) {
-				defer wg.Done()
+			wg.Go(func() {
 				slots <- struct{}{}
 				defer func() { <-slots }()
 				switch {
@@ -348,7 +346,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 					outcomes[i] = runCheck(repo, item, logDir, env, deadline)
 					ended[i] = time.Now()
 				}
-			}(i, item)
+			})
 		}
 		wg.Wait()
 		// A check may not change the commit's files, and nobody may while the checks read them: no pass is stored then.

@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -17,7 +18,7 @@ func membersFile() string { return sharedPath("members.json") }
 // packageMembers is the package name of each Cargo.toml the commit has inside the workspace's folder, with the folder it is in, relative to the repository; not to be changed. A name two
 // manifests give is left out: Cargo refuses it in one workspace, and a fixture's copy of a crate would otherwise move the real one back and forth.
 func packageMembers(repo, sha string, ws *Workspace) map[string]string {
-	found, twice := map[string]string{}, map[string]bool{}
+	found := map[string]string{}
 	dir, key := cleanOrDot(ws.Dir), ""
 	if tree, err := treeOf(repo, sha); err == nil { // the same files give the same names: a build asked before every step, 2 s each in RightKit
 		key = strings.Join([]string{"members", repo, tree, dir}, "\x00")
@@ -46,14 +47,11 @@ func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 		}
 		pkg, _ := doc["package"].(map[string]any)
 		if name, _ := pkg["name"].(string); name != "" {
-			twice[name], found[name] = found[name] != "", at
+			_, seen := found[name]
+			found[name] = either(seen, "", at) // the empty string cannot be a directory from path.Dir
 		}
 	}
-	for name := range twice {
-		if twice[name] {
-			delete(found, name)
-		}
-	}
+	maps.DeleteFunc(found, func(_, dir string) bool { return dir == "" })
 	if key != "" && reader.err == nil {
 		fixedAnswers.Store(key, found)
 	}

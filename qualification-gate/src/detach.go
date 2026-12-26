@@ -35,8 +35,27 @@ func watchStopSignals() {
 	}()
 }
 
-// routes are the verbs that can be detached, each the function that runs it here.
-var routes = map[string]func([]string) int{"preflight": cmdPreflight, "build": cmdBuild, "ci": cmdCI, "remote": cmdRemote}
+// routes are the verbs that share argument validation and detached execution.
+var routes = map[string]func([]string) int{
+	"preflight": stageRoute("preflight", []string{"commit", "workspace"}, []string{"dry-run", "json", "detach"}, " --workspace ID... [--dry-run]", cmdPreflight),
+	"build":     stageRoute("build", []string{"commit", "workspace", "to"}, []string{"json", "detach"}, " --workspace ID... [--to package]", cmdBuild),
+	"ci":        stageRoute("ci", []string{"commit", "workspace"}, []string{"json", "detach"}, " --workspace ID...", func(a *parsed) int { return runCI(a, "ci") }),
+	"remote":    stageRoute("remote", []string{"commit"}, []string{"json", "detach"}, "", func(a *parsed) int { return runCI(a, "remote") }),
+}
+
+func stageRoute(route string, values, flags []string, usage string, run func(*parsed) int) func([]string) int {
+	return func(args []string) int {
+		a, err := parseArgs(args, values, flags)
+		if to := a.one("to", "build"); err != nil || len(a.pos) > 1 || route == "build" && to != "build" && to != "package" {
+			eprint("usage: gate " + route + " [repo] [--commit SHA]" + usage + " [--detach] [--json]")
+			return exitUsage
+		}
+		if a.flag["detach"] {
+			return detachRun(route, a, args)
+		}
+		return run(a)
+	}
+}
 
 func detachFile(id string) string { return p("runs", id+".json") }
 func stepsOf(id string) string    { return p("runs", id+".steps") }

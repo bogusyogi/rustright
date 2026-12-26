@@ -542,11 +542,6 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	return value
 }
 
-// context is what can change a result of a step that runs in dir.
-func (c *Config) context(dir string) Context {
-	return c.contextFor(dir, "", true)
-}
-
 func contextKey(dir, kind string) string {
 	return cleanOrDot(dir) + either(kind == "node" || kind == "go", "\x00"+kind, "")
 }

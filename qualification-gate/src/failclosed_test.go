@@ -68,11 +68,11 @@ func TestAToolUpdatedBetweenTwoRequestsIsSeenByTheSecond(t *testing.T) {
 	cmd := either(runtime.GOOS == "windows", "type ", "cat ") + answer
 	_ = os.WriteFile(answer, []byte("tool 1.0\n"), 0o644)
 	for i := 0; i < 40; i++ { // many requests, as a service sees
-		(&Config{Fingerprints: []string{cmd}}).context(".")
+		(&Config{Fingerprints: []string{cmd}}).contextFor(".", "", true)
 	}
 	_ = os.WriteFile(answer, []byte("tool 1.1\n"), 0o644)
 	for i := 0; i < 40; i++ {
-		if got := (&Config{Fingerprints: []string{cmd}}).context(".").Fingerprints[0][1]; got != "0:tool 1.1" {
+		if got := (&Config{Fingerprints: []string{cmd}}).contextFor(".", "", true).Fingerprints[0][1]; got != "0:tool 1.1" {
 			t.Fatalf("a request after the update saw the tool as it was: %q", got)
 		}
 	}
@@ -180,7 +180,7 @@ func TestTheMachinesCargoConfigurationIsInTheKey(t *testing.T) {
 	cargoHome := t.TempDir()
 	t.Setenv("CARGO_HOME", cargoHome)
 	ensureHome()
-	key := func() string { return digestOf((&Config{}).context(".")) }
+	key := func() string { return digestOf((&Config{}).contextFor(".", "", true)) }
 	none := key()
 	config := filepath.Join(cargoHome, "config.toml")
 	_ = os.WriteFile(config, []byte(blockBegin+"\n[build]\nrustc-wrapper = \"gate-rustc\"\n"+blockEnd+"\n"), 0o644)

@@ -319,13 +319,12 @@ func stored(step planStep) M {
 	if len(step.Outputs) == 0 || len(sums) == 0 {
 		return nil
 	}
-	files := M{}
-	for rel, v := range sums {
+	for rel, v := range sums { // sealedOutputs returns a freshly decoded map; do not recopy it.
 		value, _ := v.(string)
 		digest, _, _ := strings.Cut(value, ":") // public hashes omit the recorded mode
-		files[rel] = either(strings.HasPrefix(value, "link to "), value, digest)
+		sums[rel] = either(strings.HasPrefix(value, "link to "), value, digest)
 	}
-	return M{"step": step.Name, "class": step.Class, "folder": p("artifacts", step.Key), "sha256": files}
+	return M{"step": step.Name, "class": step.Class, "folder": p("artifacts", step.Key), "sha256": sums}
 }
 
 // Check all declared paths and the complete stored file digest map before allowing reuse.

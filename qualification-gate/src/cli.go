@@ -451,7 +451,7 @@ func cmdStored(args []string) int {
 		}
 	}
 	for _, ws := range cfg.Workspaces {
-		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
+		if id != "" && id != ws.ID {
 			continue
 		}
 		kept, missing := []M{}, []string{}
@@ -500,8 +500,8 @@ func cmdStored(args []string) int {
 			out["tests_status"] = legacy
 		}
 	}
-	if len(a.val["workspace"]) != 0 && len(spaces) == 0 {
-		eprint(fmt.Sprintf("gate stored: unknown workspace %q at %s", a.val["workspace"][0], sha))
+	if id != "" && len(spaces) == 0 {
+		eprint(fmt.Sprintf("gate stored: unknown workspace %q at %s", id, sha))
 		return exitUsage
 	}
 	out["workspaces"] = spaces
