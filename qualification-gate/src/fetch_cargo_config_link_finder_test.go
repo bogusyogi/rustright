@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -58,7 +60,7 @@ func TestFetchNeedsCommittedBytesForCargoConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := os.Symlink(target, linkPath); err != nil {
-				if runtime.GOOS == "windows" {
+				if linkPrivilegeUnavailable(runtime.GOOS, err) {
 					t.Skipf("host does not permit symbolic links: %v", err)
 				}
 				t.Fatal(err)
@@ -92,5 +94,26 @@ func TestFetchNeedsCommittedBytesForCargoConfig(t *testing.T) {
 				t.Fatalf("the same config committed as regular bytes must fetch once: exit=%d calls=%q reply=%v", code, readText(calls), reply)
 			}
 		})
+	}
+}
+
+// A missing native privilege blocks this fixture, not an unexpected link error.
+func linkPrivilegeUnavailable(platform string, err error) bool {
+	const privilegeNotHeld = syscall.Errno(1314) // ERROR_PRIVILEGE_NOT_HELD
+	return platform == "windows" && errors.Is(err, privilegeNotHeld)
+}
+
+func TestCargoConfigLinkSkipRequiresAnExplicitPrivilegeError(t *testing.T) {
+	privilege := &os.LinkError{Op: "symlink", Err: syscall.Errno(1314)}
+	if !linkPrivilegeUnavailable("windows", privilege) {
+		t.Error("actual Windows symlink privilege denial must be reported as uncovered")
+	}
+	for _, err := range []error{os.ErrNotExist, os.ErrPermission, os.ErrExist} {
+		if linkPrivilegeUnavailable("windows", &os.LinkError{Op: "symlink", Err: err}) {
+			t.Errorf("an unrelated symlink failure would hide the test: %v", err)
+		}
+	}
+	if linkPrivilegeUnavailable("linux", privilege) {
+		t.Error("Windows-only skip does not apply on Linux")
 	}
 }
