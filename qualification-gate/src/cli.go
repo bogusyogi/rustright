@@ -442,8 +442,8 @@ func cmdStored(args []string) int {
 		code = exitFailed // its build is its lints, and leaves no build.json
 	}
 	spaces, required, legacy := M{}, map[string]string{}, "pass"
-	verdict := map[string]string{} // an outputless test can still be attested by the exact, linked Stage 3 record
-	if str(build, "commit") == sha && str(build, "tree") == tree && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
+	verdict, authored := map[string]string{}, str(build, "commit") // an outputless test can still be attested by the exact linked Stage 3 record
+	if authored == sha && str(build, "tree") == tree && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
 		for _, row := range objs(tests["outcomes"]) {
 			if str(row, "status") == "pass" {
 				verdict[str(row, "workspace")+"\x00"+str(row, "name")] = str(row, "key")
@@ -492,7 +492,7 @@ func cmdStored(args []string) int {
 	}
 	if to != "check" {
 		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			out["tests_status"] = linkedTestsStatus(tests, tree, buildDigest, required)
+			out["tests_status"] = either(authored != "" && authored == str(tests, "commit") && (to != "package" || authored == sha), linkedTestsStatus(tests, tree, buildDigest, required), "missing")
 			code = either(out["tests_status"] != "pass", exitUsage, code)
 		} else if _, err := os.Lstat(resultFile(rkey, tree, "test")); !os.IsNotExist(err) {
 			out["tests_status"], code = "missing", exitUsage // an existing or uncheckable receipt is not legacy absence
