@@ -16,7 +16,7 @@ func TestStoredPackageRejectsUnknownAdmittingPreflightSchema(t *testing.T) {
 	j.plan(planOf([]map[string]any{check("counted", j.note("checked"))}, space("app", map[string]any{
 		"build":   []any{makes(stepCmd("made", "bin", "built"), "bin")},
 		"tests":   []string{j.note("tested")},
-		"package": []any{makes(j.note("packed") + " && " + stepCmd("made", "archive", "packed"), "archive")},
+		"package": []any{makes(j.note("packed")+" && "+stepCmd("made", "archive", "packed"), "archive")},
 	})))
 	j.commit("selected fixture")
 	built := j.ask(0, "build", "--workspace", "app", "--to", "package")
