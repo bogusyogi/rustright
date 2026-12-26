@@ -192,15 +192,44 @@ func encodeJSON(v any) []byte {
 // writeJSON writes a whole file or none of it.
 func writeJSON(path string, v any) error { return writeBytes(path, encodeJSON(v)) }
 
+// syncFileB makes the bytes of a file reach the disk before the file takes the name it is read by; a test replaces it (P042, 26 December 2026).
+var syncFileB = func(f *os.File) error { return f.Sync() }
+
+// syncDirB makes a rename in a folder reach the disk. Windows cannot open a folder to sync it.
+func syncDirB(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
 func writeBytes(path string, raw []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.tmp.%d.%s", path, os.Getpid(), randomHex(3))
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
 		return err
 	}
-	err := settled(func() error { return replaceFile(tmp, path) })
+	_, err = f.Write(raw)
+	if err == nil {
+		err = syncFileB(f) // before the rename: after a power loss the name cannot lead to a half-written file (P042)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = settled(func() error { return replaceFile(tmp, path) })
+	}
+	if err == nil {
+		err = syncDirB(filepath.Dir(path))
+	}
 	if err != nil {
 		_ = os.Remove(tmp)
 	}
