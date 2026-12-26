@@ -39,11 +39,13 @@ func TestPackageWaitingForCompileLaneCannotPassWithoutRunning(t *testing.T) {
 			_ = blocker.held(hold)
 			defer letGo(t, hold) // release the fixture child before parent-process cleanup on failure
 			first := blocker.start(blocker.repo, "build", "--workspace", "blocker")
-			j.awaits("blocker-compiling")
+			first.reaches("the holder enters its compile", func() bool {
+				return strings.Contains(j.noted(), "blocker-compiling")
+			})
 
 			pkg := j.start(j.repo, "build", "--workspace", "app", "--to", "package")
 			queue := j.sharedDir("compile-lane.lock.queue")
-			until(t, "only the cold package waits in the live lane", func() bool {
+			pkg.reaches("only the cold package waits in the live lane", func() bool {
 				entries, _ := os.ReadDir(queue)
 				return len(entries) != 0
 			})
