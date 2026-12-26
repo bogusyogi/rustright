@@ -151,15 +151,15 @@ func (c cargoTest) prefix() string {
 
 func (c cargoTest) key() string { return c.prefix() + strings.Join(c.scope(), " ") }
 
-// Defaults cannot prove complete explicit library or binary coverage; finite subsets cannot prove defaults.
+// Defaults cannot prove complete explicit selection; an implicit benchmark needs matching producer scope because Cargo does not export bench membership.
 func coversTestScope(built, want []string) bool {
 	if len(built) == 0 {
 		built = []string{"test/"}
 	}
-	return slices.Contains(built, "all/") || len(want) != 0 && !slices.ContainsFunc(want, func(target string) bool {
+	return !slices.Contains(want, "bench/") && (slices.Contains(built, "all/") || len(want) != 0 && !slices.ContainsFunc(want, func(target string) bool {
 		kind, _, _ := strings.Cut(target, "/")
 		return !slices.Contains(built, target) && !slices.Contains(built, kind+"/")
-	})
+	}))
 }
 
 func (c cargoTest) wanted(e testExe) bool {
@@ -353,7 +353,7 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 			}
 		}
 		if best == "" {
-			appendLine(logPath, "$ "+cmd+"\ngate: a test step compiles no Rust: compilation is refused because the build did not keep a compatible test target scope")
+			appendLine(logPath, "$ "+cmd+"\ngate: "+either(slices.Contains(c.scope(), "bench/"), "implicit --benches requires an exact Stage 2 --benches --no-run proof; keep the same package, profile, features and target", "a test step compiles no Rust: compilation is refused because the build did not keep a compatible test target scope"))
 			return 101, 0, false, true
 		}
 	}
