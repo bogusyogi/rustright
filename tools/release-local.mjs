@@ -115,7 +115,18 @@ if (dellStore.status !== 0) {
 const packagedWindows = storedOutputs(JSON.parse(macStore.stdout), "package").get("windows-x86_64/gate.exe");
 const dellWindows = storedOutputs(JSON.parse(dellStore.stdout), "build").get("gate.exe");
 if (!packagedWindows || !dellWindows || packagedWindows.digest !== dellWindows.digest) {
-  fail(`the Windows gate.exe packaged on the Mac (${packagedWindows?.digest ?? "none"}) is not the one the Dell built for ${sha} (${dellWindows?.digest ?? "none"}): nothing is signed or published`);
+  // Go writes its build settings into the program, so a difference is usually a setting that one side does not share (27 December 2026):
+  // the lines of `go version -m` (the build settings, not the path) that differ are named.
+  let differs = "";
+  if (packagedWindows && dellWindows) {
+    const info = (text) => text.split("\n").filter((line) => line.startsWith("\t"));
+    const mac = info(run("go", ["version", "-m", path.join(packagedWindows.folder, "windows-x86_64", "gate.exe")], { allowFail: true }).stdout);
+    const dell = info(ssh(`go version -m '${path.win32.join(dellWindows.folder, "gate.exe")}'`));
+    const only = (a, b) => a.filter((line) => !b.includes(line));
+    const lines = [...only(mac, dell).map((line) => `Mac only:${line}`), ...only(dell, mac).map((line) => `Dell only:${line}`)];
+    differs = lines.length > 0 ? `; go version -m differs: ${lines.join(" | ")}` : "; go version -m shows the same settings, so the bytes differ for another reason";
+  }
+  fail(`the Windows gate.exe packaged on the Mac (${packagedWindows?.digest ?? "none"}) is not the one the Dell built for ${sha} (${dellWindows?.digest ?? "none"})${differs}. Make the two command lines of .gate.toml set the same flags (see RELEASING.md); nothing is signed or published`);
 }
 // GitHub's green full qualification of this commit is the receipt; no file of this tool's own (26 December 2026).
 run("python3", [path.join(root, ".github/scripts/require_qualification.py"), sha, "--repo", config.directRelease.repository]);

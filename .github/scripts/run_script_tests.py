@@ -23,6 +23,8 @@ def main(argv):
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     print(f"{pattern}: {result.testsRun} tests, {len(result.skipped)} skipped, {len(result.failures) + len(result.errors)} failed")
     red = []
+    if result.testsRun == 0:  # a renamed folder or a wrong pattern: zero tests is a failure, as qualify.py's verdict says (27 December 2026)
+        red.append(f"no test matched {pattern!r} in {folder}: zero tests is a failure")
     for test, reason in result.skipped:
         allowed = [name for name in SKIP_ALLOWED if test.id().endswith(name)]
         if not allowed:
