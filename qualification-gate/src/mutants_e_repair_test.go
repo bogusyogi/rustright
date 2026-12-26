@@ -72,8 +72,8 @@ func runList(id int64, title, status string) string {
 	return fmt.Sprintf(`{"workflow_runs":[{"id":%d,"head_sha":%q,"display_title":%q,"status":%q}]}`, id, mutantsSHA, title, status)
 }
 
-// stderrOf is what the function prints to standard error.
-func stderrOf(t *testing.T, run func()) string {
+// stderrOfE is what the function prints to standard error.
+func stderrOfE(t *testing.T, run func()) string {
 	t.Helper()
 	read, write, err := os.Pipe()
 	if err != nil {
@@ -166,7 +166,7 @@ func TestMutantsCIStartBindsALiveRunAsAttemptOne(t *testing.T) {
 func TestMutantsCIStartSaysWhenItPostsANewRequest(t *testing.T) {
 	var start ciStart
 	var problem string
-	text := stderrOf(t, func() {
+	text := stderrOfE(t, func() {
 		start, problem, _ = ciStarts(t, "not json", `{"workflow_runs":[]}`, `{"workflow_run_id": 7}`, 0)
 	})
 	if problem != "" || start.WorkflowRunID != 7 || !strings.Contains(text, "GitHub shows no live run of this commit") {
