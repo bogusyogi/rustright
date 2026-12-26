@@ -70,10 +70,9 @@ func untracked(cwd string) map[string]bool {
 }
 
 // Reusing setup requires passed input keys and all declared outputs still intact.
-func setupIntact(repo, sha string, steps []Step, cwd, marksDir, ownerID string, ctx Context) bool {
-	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
+func setupIntact(steps []Step, keys []string, cwd, marksDir string) bool {
 	for n, step := range steps {
-		if err != nil || !markValid(readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))), keys[n], cwd, step.Outputs) {
+		if !markValid(readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))), keys[n], cwd, step.Outputs) {
 			return false
 		}
 	}

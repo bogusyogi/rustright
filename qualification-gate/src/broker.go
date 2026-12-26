@@ -531,7 +531,7 @@ func execute(job M, jobDir string, pause func()) M {
 				leaveLane()
 			} else if other = moved(); other != nil {
 				return
-			} else if (linted || time.Since(asked) > time.Second) && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), cfg.workspaceContext(ws)) {
+			} else if (linted || time.Since(asked) > time.Second) && !setupIntact(ws.Setup, built[0].Extra.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner())) {
 				prepare() // what it made was changed while this run waited, or by the part linted after it
 			}
 		}
