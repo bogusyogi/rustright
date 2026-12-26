@@ -172,14 +172,24 @@ func TestJourneyCI(t *testing.T) {
 	})
 
 	j.step("a fault of GitHub's is not held against the commit", func(t *testing.T) {
-		off := flag("gh-dispatch-fails")
-		if doc := j.ask(2, "remote"); doc["status"] != "refused" {
-			t.Errorf("a failed dispatch: %v", doc)
+		for _, fault := range []string{"gh-dispatch-fails", "gh-no-run-id"} {
+			off := flag(fault)
+			before, seen := dispatches(), strings.Count(calls(), "/actions/runs/")
+			doc := j.ask(2, "remote")
+			off()
+			id, _ := at(doc, "ci", "request_id").(string)
+			why, _ := at(doc, "ci", "error").(string)
+			last := ""
+			for _, call := range strings.Split(calls(), "\n") {
+				if strings.Contains(call, "/dispatches") {
+					last = call
+				}
+			}
+			if doc["status"] != "refused" || id == "" || !strings.Contains(why, "verify request "+id+" before retrying") ||
+				!strings.Contains(last, "inputs[request_id]="+id+" ") || dispatches() != before+1 || strings.Count(calls(), "/actions/runs/") != seen {
+				t.Errorf("ambiguous %s lost its one dispatch identity or pretended known completion: %v; call=%q", fault, doc, last)
+			}
 		}
-		off()
-		off = flag("gh-no-run-id")
-		j.ask(2, "remote")
-		off()
 		id := detached(t, j.envBox, "remote")
 		j.say(0, "wait", id, "--timeout", "2400")
 	})

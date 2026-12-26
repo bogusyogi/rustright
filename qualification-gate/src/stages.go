@@ -130,7 +130,7 @@ func (r *stageRun) runPreflight() error {
 	logDir := p("logs", "checks", r.rkey, r.sha[:12])
 	// What this commit was already asked for, and passed, stays asked: its checks are stored. A set that failed is not carried over, or a
 	// fault in one workspace would refuse every workspace asked for after it on the same commit (OD-31).
-	if before := readJSON(resultFile(r.rkey, r.tree, "preflight")); str(before, "tree") == r.tree && str(before, "status") == "pass" {
+	if before := readJSON(resultFile(r.rkey, r.tree, "preflight")); str(before, "schema") == "rustright.preflight/1" && str(before, "tree") == r.tree && str(before, "status") == "pass" {
 		for _, id := range strs(before["named"]) {
 			if !slices.Contains(r.named, id) && r.cfg.workspace(id) != nil {
 				r.named, r.cfg.carried = append(r.named, id), append(r.cfg.carried, id)
@@ -1003,20 +1003,20 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string) (int, M) {
 	} else if stopping.Load() {
 		return stop("the gate was told to stop before dispatch; no hosted run was started")
 	}
-	id := newID()
+	sent["request_id"] = newID()
 	answer, code, answered := ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
 		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
-		"-f", "inputs[request_id]="+id, "-f", "inputs[expected_sha]="+r.sha, "-f", "inputs[expected_tree]="+r.tree)
+		"-f", "inputs[request_id]="+str(sent, "request_id"), "-f", "inputs[expected_sha]="+r.sha, "-f", "inputs[expected_tree]="+r.tree)
 	var started struct {
 		ID int64 `json:"workflow_run_id"`
 	}
 	switch {
 	case !answered:
-		return stop("the CI dispatch %s, and whether GitHub started a run is unknown: ask again", either(stopping.Load(), "was interrupted", "timed out"))
+		return stop("the CI dispatch %s, and whether GitHub started a run is unknown: verify request %s before retrying", either(stopping.Load(), "was interrupted", "timed out"), sent["request_id"])
 	case code != 0:
-		return stop("gh ended with an error, and whether GitHub started a run is unknown: ask again\n%s", answer)
+		return stop("gh ended with an error, and whether GitHub started a run is unknown: verify request %s before retrying\n%s", sent["request_id"], answer)
 	case json.Unmarshal([]byte(answer), &started) != nil || started.ID <= 0:
-		return stop("GitHub's dispatch answer names no workflow run, so there is none to watch")
+		return stop("GitHub's dispatch answer names no workflow run; it may still have started: verify request %s before retrying", sent["request_id"])
 	}
 	url := fmt.Sprintf("https://github.com/%s/actions/runs/%d", slug, started.ID)
 	deadline := time.Now().Add(6 * time.Hour)
@@ -1038,7 +1038,7 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string) (int, M) {
 			case f[0] == "completed" && len(f) < 3:
 				return stop("the completed run at %s reports no conclusion", url)
 			case f[0] == "completed":
-				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": id, "workflow": wf,
+				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": sent["request_id"], "workflow": wf,
 					"workflow_run_id": started.ID, "workflow_run_attempt": 1, "url": url, "status": "completed", "conclusion": f[2]}
 				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
 					return stop("could not write the receipt: %v", err)
