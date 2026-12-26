@@ -114,7 +114,9 @@ func TestCIStopFencesNewDispatchAndKeepsAnAcceptedRun(t *testing.T) {
 					t.Errorf("observed stop still dispatched: exit=%d posts=%d reply=%v\n%s", code, posts, got, calls)
 				}
 			case "stopped with accepted ID":
-				if id, _ := num(got, "workflow_run_id"); code == exitOK || posts != 1 || watches != 0 || id != 117 || !strings.Contains(str(got, "error"), "run goes on") {
+				if id, _ := num(got, "workflow_run_id"); code == exitOK || posts != 1 || watches != 0 || id != 117 ||
+					str(got, "url") != "https://github.com/"+stopBoundarySlug+"/actions/runs/117" ||
+					!strings.Contains(str(got, "error"), "stopped watching run 117 before a completion was recorded") {
 					t.Errorf("accepted run must be named without more polling or claiming it was cancelled: exit=%d posts=%d watches=%d reply=%v\n%s", code, posts, watches, got, calls)
 				}
 			}
