@@ -544,12 +544,13 @@ func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]stri
 	for _, row := range rows {
 		key := str(row, "workspace") + "\x00" + str(row, "name")
 		want, needed := required[key]
+		got := str(row, "status")
+		n, _ := strconv.Atoi(strings.TrimPrefix(str(row, "name"), "test:"))
+		if str(row, "workspace") == "" || n < 1 || stepName("test", n-1) != str(row, "name") || needed && (seen[key] || got == "pass" && (want == "" || str(row, "key") != want)) {
+			return "missing"
+		}
 		if !needed {
 			continue
-		}
-		got := str(row, "status")
-		if seen[key] || got == "pass" && (want == "" || str(row, "key") != want) {
-			return "missing"
 		}
 		seen[key] = true
 		if got != "pass" && status == "pass" {
