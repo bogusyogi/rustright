@@ -147,6 +147,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	defer tree.close()
 	tests := env["GATE_LANE"] == "test" && env["GATE_KIND"] != "go" // Go's tests may start builds, and a compile is never lowered. The others: they run beside another build's compile, and leave it the processor ("they don't fight for resources", Adrian, 23 December 2026)
 	if endOnStop && stopping.Load() {
+		fmt.Fprintln(out, "stopped: the gate was told to stop before launch")
 		return stepCancelExit, since(), false
 	}
 	if !time.Now().Before(deadline) {

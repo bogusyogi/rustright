@@ -62,9 +62,6 @@ func TestDeclaredLanguageScopesDoNotInheritUnrelatedRust(t *testing.T) {
 
 // S13: Stage 1 asks no compiler anything; Stage 2's key holds rustc -vV and cargo -V (and Go's `go version`).
 func TestStageTwoKeysHoldTheCompilersStageOneAsksNone(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in compilers are shell scripts")
-	}
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
@@ -72,10 +69,9 @@ func TestStageTwoKeysHoldTheCompilersStageOneAsksNone(t *testing.T) {
 	sha := r.commit()
 	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "asked")
 	for tool, say := range map[string]string{"rustc": "rustc 1.99.0", "cargo": "cargo 1.99.0"} {
-		script := "#!/bin/sh\necho " + tool + " >> " + log + "\necho '" + say + "'\n"
-		if err := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		sh := "echo " + tool + " >> \"" + log + "\"\necho '" + say + "'\n"
+		cmd := ">>\"" + log + "\" echo " + tool + "\r\necho " + say + "\r\n"
+		writeFakeCompiler(t, bin, tool, sh, cmd)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cfg := &Config{repo: r.dir, sha: sha, Checks: []Check{{ID: "c", Dir: "."}}, Workspaces: []Workspace{{ID: "rust", Dir: ".", Kind: "cargo"}}}

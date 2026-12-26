@@ -124,9 +124,6 @@ func TestAContextThatCannotBeMadeFailsTheRequest(t *testing.T) {
 // download it, at once, and one failed. No step downloads a toolchain now (RUSTUP_AUTO_INSTALL=0), and the gate
 // asks rustup once, under one lock, with installing allowed, for each pinned file on the machine.
 func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in rustc here is a shell script")
-	}
 	t.Setenv("GATE_HOME", t.TempDir())
 	t.Setenv("RUSTUP_HOME", t.TempDir())
 	ensureHome()
@@ -138,10 +135,10 @@ func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
 		t.Fatalf("a step list that names the setting lost it: %q", got)
 	}
 	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	script := "#!/bin/sh\necho \"auto=${RUSTUP_AUTO_INSTALL:-allowed}\" >> " + calls + "\nsleep 0.3\necho rustc 1.100.1\n"
-	if err := os.WriteFile(filepath.Join(bin, "rustc"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	sh := "echo \"auto=${RUSTUP_AUTO_INSTALL:-allowed}\" >> \"" + calls + "\"\nsleep 0.3\necho rustc 1.100.1\n"
+	cmd := "if defined RUSTUP_AUTO_INSTALL (>>\"" + calls + "\" echo auto=%RUSTUP_AUTO_INSTALL%) else (>>\"" + calls + "\" echo auto=allowed)\r\n" +
+		"for /L %%i in (1,1,10000) do @rem\r\necho rustc 1.100.1\r\n"
+	writeFakeCompiler(t, bin, "rustc", sh, cmd)
 	where := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env := []string{"PATH=" + os.Getenv("PATH"), "RUSTUP_AUTO_INSTALL=0", "RUSTUP_HOME=" + os.Getenv("RUSTUP_HOME")}
@@ -155,12 +152,20 @@ func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
 	if err := installPinned(where, env, now()+30); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(calls); string(got) != "auto=allowed\n" {
+	if got, _ := os.ReadFile(calls); strings.ReplaceAll(string(got), "\r\n", "\n") != "auto=allowed\n" {
 		t.Fatalf("rustup was asked to install %q", got)
 	}
 	const failure = "rustup-fixture: permission denied while renaming the downloaded component"
-	script = "#!/bin/sh\nprintf '%s\\n' '" + strings.Repeat("earlier download progress ", 2048) + failure + "' >&2\nexit 17\n"
-	if err := os.WriteFile(filepath.Join(bin, "rustc"), []byte(script), 0o755); err != nil {
+	sh = "printf '%s\\n' '" + strings.Repeat("earlier download progress ", 2048) + failure + "' >&2\nexit 17\n"
+	cmd = "for /L %%i in (1,1,2048) do @echo earlier download progress 1>&2\r\n" +
+		"echo " + failure + " 1>&2\r\nexit /b 17\r\n"
+	file := filepath.Join(bin, "rustc")
+	body := "#!/bin/sh\n" + sh
+	if runtime.GOOS == "windows" {
+		file = filepath.Join(bin, "rustc.exe.gate-test-tool.cmd")
+		body = "@echo off\r\n" + cmd
+	}
+	if err := os.WriteFile(file, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	failed := t.TempDir()

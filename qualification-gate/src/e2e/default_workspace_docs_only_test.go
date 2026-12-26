@@ -25,5 +25,12 @@ func TestVirtualWorkspaceSelectsDefaultDoctestOnlyMember(t *testing.T) {
 		j.write("selected/src/lib.rs", "//! ```\n//! panic!(\"default member ran\");\n//! ```\n")
 		j.commit("failing default member")
 		contains(t, "default doctest failure", j.say(1, "build", "--workspace", "app"), "the doctests failed", "default member ran")
+		const named = command + " -p jrn_doc_other"
+		j.plan(planOf(nil, space("app", map[string]any{
+			"kind": "cargo", "reads": []string{"Cargo.toml", "Cargo.lock", "selected", "other"},
+			"b": []string{named + " --no-run"}, "tests": []string{named},
+		})))
+		j.commit("select the other doctest-only package by name")
+		contains(t, "named doctest failure", j.say(1, "build", "--workspace", "app"), "the doctests failed", "nondefault member ran")
 	})
 }

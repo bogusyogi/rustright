@@ -83,14 +83,22 @@ func (c cargoTest) singlePackageNamed(cwd string) bool {
 }
 
 // cargo test --no-run can emit no artifact for an entire doctest-only member.
-// Ask Cargo which members a default workspace invocation actually selects.
-func defaultWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64) ([]string, bool, error) {
+// Resolve workspace members with Cargo. Run only enabled packages from that selection.
+func selectedWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64) ([]string, bool, error) {
 	manifest := filepath.Join(cwd, "Cargo.toml")
+	all, wanted, omitted := false, map[string]bool{}, map[string]bool{}
 	args := []string{"cargo", "metadata", "--no-deps", "--locked", "--offline", "--format-version", "1"}
 	for i := 0; i < len(c.sel); i++ {
 		switch c.sel[i] {
-		case "--package", "--workspace", "--all", "--exclude":
-			return nil, false, nil
+		case "--workspace", "--all":
+			all = true
+		case "--package", "--exclude":
+			if c.sel[i] == "--package" {
+				wanted[c.sel[i+1]] = true
+			} else {
+				omitted[c.sel[i+1]] = true
+			}
+			i++
 		case "--config", "--manifest-path":
 			if c.sel[i] == "--manifest-path" {
 				manifest = c.sel[i+1]
@@ -106,7 +114,7 @@ func defaultWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64)
 	if err != nil {
 		return nil, false, err
 	}
-	if doc["workspace"] == nil {
+	if doc["workspace"] == nil && (!all && len(wanted) == 0 || doc["package"] == nil) {
 		lib, _ := doc["lib"].(map[string]any)
 		if lib["test"] == false && lib["doctest"] != false {
 			return []string{""}, true, nil
@@ -117,6 +125,7 @@ func defaultWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64)
 	cmd.Dir, cmd.Env = cwd, env.overlay(true, c.vars...).list()
 	code, out, ok := capture(cmd, time.Duration(left()*float64(time.Second)))
 	var meta struct {
+		Members  []string `json:"workspace_members"`
 		Defaults []string `json:"workspace_default_members"`
 		Packages []struct {
 			ID, Name string
@@ -126,14 +135,30 @@ func defaultWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64)
 	if !ok || code != 0 || json.Unmarshal([]byte(out), &meta) != nil || len(meta.Defaults) == 0 {
 		return nil, false, fmt.Errorf("could not establish default workspace doctests")
 	}
+	ids := meta.Defaults
+	explicit := len(wanted) != 0
+	if all || explicit {
+		ids = meta.Members
+	}
+	if len(ids) == 0 {
+		return nil, false, fmt.Errorf("unresolved workspace selection")
+	}
 	var names []string
-	for _, id := range meta.Defaults {
+	for _, id := range ids {
 		found := false
 		for _, pkg := range meta.Packages {
 			if pkg.ID != id {
 				continue
 			}
 			found = true
+			if omitted[pkg.Name] {
+				delete(omitted, pkg.Name)
+				continue
+			}
+			if !all && explicit && !wanted[pkg.Name] {
+				continue
+			}
+			delete(wanted, pkg.Name)
 			for _, target := range pkg.Targets {
 				if target.Doctest {
 					if pkg.Name == "" || strings.Trim(pkg.Name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != "" {
@@ -147,6 +172,9 @@ func defaultWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64)
 		if !found {
 			return nil, false, fmt.Errorf("unresolved default workspace member")
 		}
+	}
+	if len(wanted) != 0 || len(omitted) != 0 {
+		return nil, false, fmt.Errorf("unresolved workspace package selector")
 	}
 	return names, true, nil
 }

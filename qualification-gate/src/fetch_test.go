@@ -64,15 +64,26 @@ func captureFetchJSON(t *testing.T, args ...string) (int, M) {
 
 func writeFakeTool(t *testing.T, dir, name, shBody, cmdBody string) string {
 	t.Helper()
+	return writeFakeNativeTool(t, dir, name, shBody, cmdBody, false)
+}
+
+// writeFakeCompiler opts these compiler fixtures into the native launcher on Windows.
+func writeFakeCompiler(t *testing.T, dir, name, shBody, cmdBody string) string {
+	t.Helper()
+	return writeFakeNativeTool(t, dir, name, shBody, cmdBody, true)
+}
+
+func writeFakeNativeTool(t *testing.T, dir, name, shBody, cmdBody string, native bool) string {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		full := filepath.Join(dir, name+".cmd")
 		if err := os.WriteFile(full, []byte("@echo off\r\n"+cmdBody), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if name != "cargo" && name != "go" {
+		if !native && name != "cargo" && name != "go" {
 			return full
 		}
-		// Gate selects native executables only for Cargo & Go. Use the test
+		// Gate selects native executables for these tools. Use the test
 		// executable as a native launcher for this fixture's script.
 		launcher := filepath.Join(dir, name+".exe")
 		self, err := os.Executable()

@@ -244,8 +244,8 @@ func pnpmLocalIncludes(text string) ([]string, error) {
 	seen := map[string]bool{}
 	inInclude, found, indent, listIndent, pendingList, listItems := false, false, 0, 0, false, 0
 	invalid := func() ([]string, error) { return nil, fmt.Errorf("unsupported pnpm include mapping") }
-	baseDepth := -1
-	for _, line := range strings.Split(text, "\n") {
+	baseDepth, started := -1, false
+	for _, line := range strings.Split(strings.TrimPrefix(text, "\uFEFF"), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
@@ -253,6 +253,16 @@ func pnpmLocalIncludes(text string) ([]string, error) {
 		}
 		if strings.Contains(line[:len(line)-len(strings.TrimLeft(line, " \t"))], "\t") {
 			return invalid()
+		}
+		if strings.HasPrefix(trimmed, "%") {
+			return invalid()
+		}
+		if trimmed == "---" || strings.HasPrefix(trimmed, "--- ") {
+			if started || baseDepth >= 0 || trimmed != "---" && !strings.HasPrefix(strings.TrimSpace(trimmed[3:]), "#") {
+				return invalid()
+			}
+			started = true
+			continue
 		}
 		depth := len(line) - len(strings.TrimLeft(line, " "))
 		if baseDepth < 0 {

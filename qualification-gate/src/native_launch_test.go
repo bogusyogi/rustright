@@ -139,3 +139,41 @@ func TestCompilerProofUsesInlineSearchPath(t *testing.T) {
 		t.Fatal("inline compiler replacement reused old proof")
 	}
 }
+
+func TestDoctestOnlyMembersCannotReuseEarlierEmptyVerdict(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	repo := newRepo(t)
+	repo.write("Cargo.toml", "[workspace]\nmembers = [\"selected\"]\n")
+	repo.write("selected/Cargo.toml", "[package]\nname = \"selected\"\nversion = \"0.1.0\"\n[lib]\ntest = false\ndoctest = true\n")
+	sha := repo.commit()
+	const consumer = "cargo test --release"
+	const producer = consumer + " --no-run"
+	ws := &Workspace{ID: "docs", Dir: ".", Reads: []string{"Cargo.toml", "selected"}, Build: []Step{{Cmd: producer}}, Tests: []Step{{Cmd: consumer}}}
+	plan := func() []planStep {
+		p, err := workspacePlan(repo.dir, sha, &Config{}, ws, "build", false)
+		if err != nil || len(p) != 2 {
+			t.Fatalf("plan=%v err=%v", p, err)
+		}
+		return p
+	}
+	p := plan()
+	previous := keyedCmd(producer, false)
+	extra := p[1].Extra
+	extra.Builds = digestOf([]string{previous})
+	oldBuild := cacheKey("build", ws.ID, previous, p[0].Inputs, p[0].Extra)
+	oldTest := cacheKey("test", ws.ID, keyedCmd(consumer, false), p[1].Inputs, extra)
+	cachePut(oldBuild, "build", ws.ID, sha, "empty-set", 1, "")
+	cachePut(oldTest, "test", ws.ID, sha, "zero-ran", 1, "")
+	if !cacheGet(oldBuild) || !cacheGet(oldTest) {
+		t.Fatal("prior verdict was not seeded")
+	}
+	if got := plan(); got[0].Hit || got[1].Hit {
+		t.Fatal("unverified default doctests admitted from earlier cache")
+	}
+	for _, step := range p {
+		cachePut(step.Key, step.Class, ws.ID, sha, "current", 1, "")
+	}
+	if got := plan(); !got[0].Hit || !got[1].Hit {
+		t.Fatal("current proof was not reusable")
+	}
+}

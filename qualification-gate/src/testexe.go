@@ -369,7 +369,7 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 	}
 	var selectedDocs []string
 	if len(c.kinds) == 0 {
-		names, known, err := defaultWorkspaceDocs(c, cwd, env, left)
+		names, known, err := selectedWorkspaceDocs(c, cwd, env, left)
 		if err != nil {
 			return err.Error()
 		}
@@ -426,6 +426,19 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 		return ""
 	}
 	flags := slices.Clone(c.sel)
+	if len(selectedDocs) > 0 && selectedDocs[0] != "" {
+		excludedDocs = nil
+		flags = flags[:0]
+		for i := 0; i < len(c.sel); i++ {
+			switch c.sel[i] {
+			case "--workspace", "--all":
+			case "--package", "--exclude":
+				i++
+			default:
+				flags = append(flags, c.sel[i])
+			}
+		}
+	}
 	for i, flag := range flags {
 		if flag == "--package" {
 			flags[i] = "-p"

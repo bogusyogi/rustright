@@ -233,6 +233,11 @@ func workspaceKeyedCmd(cmd string, onePass bool, env []string, cwd string) strin
 	if !ok || !c.noRun {
 		return key
 	}
+	// Old default producers could have retained zero programs without checking
+	// doctest-only members. Their matching downstream verdicts must also miss.
+	if len(c.kinds) == 0 && !c.doc && c.format != "\x00" {
+		key += "\x00workspace-doctest-selection-v2"
+	}
 	explicit := slices.ContainsFunc(env, func(name string) bool { return strings.EqualFold(name, "RUSTC") })
 	for i := 0; i+1 < len(c.vars); i += 2 {
 		explicit = explicit || strings.EqualFold(c.vars[i], "RUSTC")
