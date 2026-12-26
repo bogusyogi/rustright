@@ -27,12 +27,19 @@ func fakeGH(t *testing.T, runs string, runsCode int, answer string, answerCode i
 	if err := os.WriteFile(answerFile, []byte(answer), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// A URL holds "&", after which cmd would run the rest as a command of its own: a plain exit ends cmd before that, and no word is echoed. A dispatch is `api -X POST ...` and a list is
-	// `api -H ...`, so the second word tells them apart on both systems; the answer and the run list are typed from their files.
+	// Like gh, a call with -i prints the status line and headers first, each line ended CRLF, then an empty line (26 December 2026). A dispatch
+	// is `api -i -X POST ...` and a list is `api -H ...`: -X tells them apart, wherever it stands. A URL holds "&", after which cmd would run
+	// the rest as a command of its own, so no word of the call is echoed; the answer and the run list are typed from their files.
 	writeFakeTool(t, dir, "gh",
-		fmt.Sprintf("case \"$2\" in -X) echo dispatches >> \"%s\"; cat \"%s\"; exit %d;; esac\necho runs >> \"%s\"\ncat \"%s\"\nexit %d\n",
+		fmt.Sprintf("hdr=0; disp=0; for a in \"$@\"; do case \"$a\" in -i) hdr=1;; -X) disp=1;; esac; done\n"+
+			"if [ $hdr = 1 ]; then printf 'HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n'; fi\n"+
+			"if [ $disp = 1 ]; then echo dispatches >> \"%s\"; cat \"%s\"; exit %d; fi\n"+
+			"echo runs >> \"%s\"\ncat \"%s\"\nexit %d\n",
 			calls, answerFile, answerCode, calls, runsFile, runsCode),
-		fmt.Sprintf("@echo off\r\nif \"%%~2\"==\"-X\" goto dispatch\r\necho runs>>\"%s\"\r\ntype \"%s\"\r\nexit %d\r\n"+
+		fmt.Sprintf("@echo off\r\nset HDR=0\r\nset DISP=0\r\nif \"%%~2\"==\"-i\" set HDR=1\r\nif \"%%~3\"==\"-i\" set HDR=1\r\n"+
+			"if \"%%~2\"==\"-X\" set DISP=1\r\nif \"%%~3\"==\"-X\" set DISP=1\r\n"+
+			"if \"%%HDR%%\"==\"1\" (echo HTTP/2.0 200 OK& echo Content-Type: application/json& echo.)\r\n"+
+			"if \"%%DISP%%\"==\"1\" goto dispatch\r\necho runs>>\"%s\"\r\ntype \"%s\"\r\nexit %d\r\n"+
 			":dispatch\r\necho dispatches>>\"%s\"\r\ntype \"%s\"\r\nexit %d\r\n",
 			calls, runsFile, runsCode, calls, answerFile, answerCode))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))

@@ -113,3 +113,16 @@ func TestMutants16DA4xxAnswerIsARefusal(t *testing.T) {
 		t.Errorf("a 5xx answer is called a refusal")
 	}
 }
+
+// The dispatch answer is read with its head whether the lines end CRLF, as gh prints them, or LF: the body is the run's JSON either way.
+func TestMutants16DDispatchAnswerIsReadWithItsHeadCRLFOrLF(t *testing.T) {
+	const body = `{"workflow_run_id": 7}`
+	for _, answer := range []string{
+		"HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + body,
+		"HTTP/2.0 200 OK\nContent-Type: application/json\n\n" + body,
+	} {
+		if got := dispatchBody(answer); got != body {
+			t.Errorf("the body of %q is %q, want %q", answer, got, body)
+		}
+	}
+}
