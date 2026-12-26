@@ -506,6 +506,21 @@ func slowTool(t *testing.T, name string) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
+	if fixture := os.Getenv("FINDER_INDEX_MEMO_FIXTURE"); fixture != "" && len(os.Args) > 4 && os.Args[1] == "-C" {
+		switch {
+		case os.Args[3] == "rev-parse" && os.Args[4] == "--absolute-git-dir":
+			fmt.Println(fixture)
+		case os.Args[3] == "rev-parse":
+			fmt.Println("fixture-tree")
+		case os.Args[3] == "ls-files":
+			fmt.Print(either(readText(filepath.Join(fixture, "index")) == "B", "h", "H") + " fixture.input\x00")
+		case slices.Contains(os.Args[3:], "status"):
+			fmt.Print("# branch.oid fixture-commit\x00")
+		default:
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
 	if trace := os.Getenv("FINDER_PNPM_CWD_TRACE"); trace != "" && len(os.Args) == 2 && os.Args[1] == "fetch" {
 		cwd, err := os.Getwd()
 		if err != nil {
