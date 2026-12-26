@@ -2,7 +2,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Schema 3 binds each check to all its inputs. Change the schema only when pass semantics change.
@@ -75,14 +79,31 @@ func cachePut(k, kind, ident, commit, job string, seconds float64, cmd string, i
 // their sums when it passed (26 December 2026: a stale engine or dist beside a new commit kept its pass). A pass without the field runs once more.
 const readsKeyA = "reads"
 
-// profileDepFilesA is the dep-info files (.d) directly in the workspace's target, under <profile>/ and <triple>/<profile>/ (no deeper). Cargo
-// puts one beside each finished program or library, and it names the sources of every path dependency and what build scripts name with
-// rerun-if-changed. Layout read from a workspace's target folder on the Mac (Adrian's machine, 26 December 2026): no deps/ folder is used here.
+// profileDepFilesA is the dep-info files (.d) directly in the workspace's target: <profile>/x.d, <profile>/examples/x.d (examples are finished
+// programs that a test step builds too: cargo test compiles them, so a pass covers what they read), and the same under <triple>/<profile>/
+// when the folder's name is a target triple (two dashes or more: x86_64-apple-darwin, aarch64-pc-windows-msvc). Nothing deeper is read: no
+// deps/, build/ or incremental/ folder, whose files are other units' dep-info. Cargo puts one .d beside each finished program or library, and it
+// names the sources of every path dependency and what build scripts name with rerun-if-changed. Layout read from a workspace's target folder on
+// the Mac (Adrian's machine, 26 December 2026): no deps/ folder is used here.
 func profileDepFilesA(target string) []string {
 	var files []string
-	for _, pattern := range []string{"*/*.d", "*/*/*.d"} {
+	add := func(pattern string) {
 		found, _ := filepath.Glob(filepath.Join(target, pattern))
 		files = append(files, found...)
+	}
+	add("*/*.d")
+	add("*/examples/*.d")
+	for _, pattern := range []string{"*/*/*.d", "*/*/examples/*.d"} {
+		found, _ := filepath.Glob(filepath.Join(target, pattern))
+		for _, file := range found {
+			rel, err := filepath.Rel(target, file)
+			if err != nil {
+				continue
+			}
+			if triple := strings.Split(filepath.ToSlash(rel), "/")[0]; strings.Count(triple, "-") >= 2 {
+				files = append(files, file)
+			}
+		}
 	}
 	sort.Strings(files)
 	return files
@@ -94,7 +115,20 @@ var namesRustA = regexp.MustCompile(`\b(?:cargo|rustc|tauri)\b`)
 // listsReadsA is whether a step's stored pass keeps the files its units read: every step of a workspace that is not Go or node, and any step that
 // names Rust (26 December 2026). Other steps keep their passes as before, and no list is asked of them.
 func listsReadsA(ws *Workspace, cmd string) bool {
-	return ws.Kind != "go" && ws.Kind != "node" || namesRustA.MatchString(cmd)
+	if namesRustA.MatchString(cmd) {
+		return true
+	}
+	// A script of a cargo workspace may compile Rust, so it is asked; a known web tool is not (26 December 2026).
+	return ws.Kind != "go" && ws.Kind != "node" && !webToolA.MatchString(cmd)
+}
+
+// webToolA names the known web and Go tools: a step that runs one of them compiles no Rust.
+var webToolA = regexp.MustCompile(`\b(?:pnpm|npm|npx|yarn|bun|node|vite|tsc|eslint|prettier|go)\b`)
+
+// keepsListA is whether a stored pass keeps its list: a step asked for one keeps it, and one whose units named no dep-info keeps no list when
+// it names Rust (a program was due and is missing, so the pass runs once more); a script keeps an empty list, so its pass stands.
+func keepsListA(ws *Workspace, cmd, units string) bool {
+	return listsReadsA(ws, cmd) && (units != "none" || !namesRustA.MatchString(cmd))
 }
 
 // settleReadsA decides, before a part is compiled, which stored steps must run after all: one that reads files a step of this job has
@@ -148,37 +182,50 @@ func depInfoA(text string) []string {
 // the file's path, size and mtime, so a file that changed is read again. Sums are never remembered: readsOfA takes them fresh.
 var depMemoA sync.Map
 
-// depNamesA is the repository-relative files one dep-info file names that the commit does not hold (memoised, see depMemoA). A file that
-// is not there names nothing.
-func depNamesA(repo, sha, file string) ([]string, error) {
+// depMemoValA is what one dep-info file gave: the program it stands beside, and the repository files it names that the commit does not hold.
+type depMemoValA struct {
+	program string
+	names   []string
+}
+
+// depNamesA is the program one dep-info file stands beside (the target before ": "), and the repository-relative files it names that the
+// commit does not hold (memoised, see depMemoA). A file that is not there names nothing.
+func depNamesA(repo, sha, file string) (string, []string, error) {
 	info, err := os.Stat(file)
 	if err != nil {
-		return nil, nil
+		if os.IsNotExist(err) {
+			return "", nil, nil
+		}
+		return "", nil, err // an error is an error, not a file that is not there (26 December 2026)
 	}
 	key := strings.Join([]string{repo, sha, file, strconv.FormatInt(info.Size(), 10), strconv.FormatInt(info.ModTime().UnixNano(), 10)}, "\x00")
 	if known, ok := depMemoA.Load(key); ok {
-		return known.([]string), nil
+		v := known.(depMemoValA)
+		return v.program, v.names, nil
 	}
 	raw, err := os.ReadFile(file)
 	if err != nil {
-		return nil, nil
+		if os.IsNotExist(err) {
+			return "", nil, nil
+		}
+		return "", nil, err
 	}
+	before, _, _ := strings.Cut(string(raw), ": ")
+	program := strings.TrimSpace(before)
 	var paths []string
 	for _, dep := range depInfoA(string(raw)) {
 		if !filepath.IsAbs(dep) {
 			continue
 		}
-		rel, err := filepath.Rel(repo, filepath.Clean(dep))
-		if err != nil || rel == "." || rel == ".." || rel == ".git" || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
-			continue
+		if rel, ok := repoRelA(repo, dep); ok {
+			paths = append(paths, rel)
 		}
-		paths = append(paths, filepath.ToSlash(rel))
 	}
 	var out []string
 	if len(paths) > 0 {
 		ids, err := objectIDs(repo, sha, paths)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
 		for _, pair := range ids {
 			if pair[1] == "absent" {
@@ -186,8 +233,8 @@ func depNamesA(repo, sha, file string) ([]string, error) {
 			}
 		}
 	}
-	depMemoA.Store(key, out)
-	return out, nil
+	depMemoA.Store(key, depMemoValA{program: program, names: out})
+	return program, out, nil
 }
 
 // readsOfA is what a cargo step read inside its repository that its commit does not hold, with the sums it read them at: the names in the
@@ -203,7 +250,7 @@ func readsOfA(repo, sha, target string) ([]M, string, error) {
 	seen := map[string]bool{}
 	var names []string
 	for _, file := range files {
-		got, err := depNamesA(repo, sha, file)
+		_, got, err := depNamesA(repo, sha, file)
 		if err != nil {
 			return nil, "listed", err
 		}
@@ -215,10 +262,12 @@ func readsOfA(repo, sha, target string) ([]M, string, error) {
 		}
 	}
 	reads := []M{}
-	for _, rel := range names {
-		if digest := fileDigest(filepath.Join(repo, filepath.FromSlash(rel))); digest != "" {
-			reads = append(reads, M{"path": rel, "sha256": digest})
+	for _, rel := range names { // a file that is missing is listed with an empty sum, so its appearing later is a change (26 December 2026)
+		sum, err := digestA(filepath.Join(repo, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, "listed", err
 		}
+		reads = append(reads, M{"path": rel, "sha256": sum})
 	}
 	sort.Slice(reads, func(i, j int) bool { return str(reads[i], "path") < str(reads[j], "path") })
 	return reads, "listed", nil
@@ -250,6 +299,113 @@ func readsStandA(repo, k string) bool {
 	return false
 }
 
+// repoRelA is the slash-separated path of dep inside the repository, and false for a path outside it or in its git folder.
+func repoRelA(repo, dep string) (string, bool) {
+	rel, err := filepath.Rel(repo, filepath.Clean(dep))
+	if err != nil || rel == "." || rel == ".." || rel == ".git" || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// changedDuringA is the repository files a step changed while it ran, which its pass cannot stand on (26 December 2026). A file counts when
+// (a) the commit does not hold it (the names depNamesA remembers), (b) it is later than the start of the step, and (c) it is later than the
+// program its dep-info stands beside. (a) and (b) leave out another crate's old programs, its sources and its files, and everything changed
+// before the step: Cargo has compared those itself. (c) leaves out what the step made before it linked the program (a step's output before
+// the compile). A program that is not there counts as never built, so a changed file then counts (no pass is kept). Equal times are not later
+// (coarse file systems). Only the names and the programs' times are read: the dep-info files are read once per process (depMemoA).
+func changedDuringA(repo, sha, target string, start time.Time) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, file := range profileDepFilesA(target) {
+		program, names, err := depNamesA(repo, sha, file)
+		if err != nil {
+			return nil, err
+		}
+		var built time.Time // the program's time, read once a name is later than the start
+		looked := false
+		for _, rel := range names {
+			if seen[rel] {
+				continue
+			}
+			info, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel)))
+			if err != nil && !os.IsNotExist(err) {
+				return nil, err
+			}
+			if err != nil || !info.ModTime().After(start) {
+				continue
+			}
+			if !looked {
+				looked = true
+				if p, err := os.Stat(program); err == nil {
+					built = p.ModTime()
+				}
+			}
+			if info.ModTime().After(built) {
+				seen[rel] = true
+				out = append(out, rel)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// stepStartA writes the start marker of a step into its target and returns the time the file system gave it: the clock the files of this
+// step carry, not the wall clock. A zero time when the marker cannot be written, so every listed file counts as changed and no pass is kept.
+func stepStartA(target string) time.Time {
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return time.Time{}
+	}
+	path := filepath.Join(target, ".gate-step-start")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		return time.Time{}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
+// sumMemoA remembers, for this process, the sum of each file by its path, size and modification time (26 December 2026).
+var sumMemoA sync.Map
+
+// digestA is the sha256 of a file as it is now: "" when the file is not there, and an error when it is there and cannot be read. One file is
+// hashed once for each path, size and time it has, however many checks ask in the process. A rewrite with the same size and time is not seen
+// by this memory, as the dep-info memo does not see one either; coarse file systems can give that.
+func digestA(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("%s is a folder, not a file", path)
+	}
+	key := strings.Join([]string{path, strconv.FormatInt(info.Size(), 10), strconv.FormatInt(info.ModTime().UnixNano(), 10)}, "\x00")
+	if known, ok := sumMemoA.Load(key); ok {
+		return known.(string), nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	sumMemoA.Store(key, sum)
+	return sum, nil
+}
+
 // readsDiffA is the files a stored pass's list names that differ from their sums, or are missing. listed is false for a pass without a list.
 func readsDiffA(repo, k string) (changed []string, listed bool) {
 	list, listed := readJSON(cachePath(k))[readsKeyA]
@@ -257,7 +413,9 @@ func readsDiffA(repo, k string) (changed []string, listed bool) {
 		return nil, false
 	}
 	for _, item := range objs(list) {
-		if rel := str(item, "path"); fileDigest(filepath.Join(repo, filepath.FromSlash(rel))) != str(item, "sha256") {
+		rel := str(item, "path")
+		sum, err := digestA(filepath.Join(repo, filepath.FromSlash(rel)))
+		if err != nil || sum != str(item, "sha256") { // a file that cannot be read is named as changed: no pass stands on it (26 December 2026)
 			changed = append(changed, rel)
 		}
 	}
