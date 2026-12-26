@@ -134,10 +134,11 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	tests := []any{}
 	if name != "" { // a virtual workspace's folder is no crate: only the steps .gate.toml names run there
 		sel := " -p " + name + feat
-		compile := either(len(app) > 0, nil, wrap("cargo build"+sel+" --locked --release")) // the app build compiles the crate itself
+		tested := harness || over.onePass || f.hasTests(crate, own)
+		// The app build compiles the crate itself, and a tested plain library's test build compiles it once: no plain build beside it (P020, 26 December 2026).
+		compile := either(len(app) > 0 || hasLib && tested && !harness && libOnlyC(f, crate, own), nil, wrap("cargo build"+sel+" --locked --release"))
 		noRunCmd := "cargo test" + sel + " --locked --release --no-run" + either(harness, "", " "+targets)
 		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(append(compile, app...), journeys...)
-		tested := harness || over.onePass || f.hasTests(crate, own)
 		if over.onePass {
 			b = wrap(noRunCmd)
 		} else if !tested { // the build step compiles it, and there is nothing else to compile
@@ -156,6 +157,27 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		ws.Setup = nil
 	}
 	return fmtReads, collapse(lock), name, nil
+}
+
+// libOnlyC is whether a crate is a plain library: a program, an example or a cdylib or staticlib is linked by a plain build only, so that build stays (P020, 26 December 2026).
+func libOnlyC(f *finder, crate, own string) bool {
+	if strings.Contains(own, "[[bin]]") || strings.Contains(own, "[[example]]") || strings.Contains(own, "dylib") || strings.Contains(own, "staticlib") {
+		return false
+	}
+	for _, dir := range []string{"src/bin", "examples"} {
+		prefix := path.Join(crate, dir) + "/"
+		for name := range f.files {
+			if strings.HasPrefix(name, prefix) {
+				return false
+			}
+		}
+		for name := range f.dirs {
+			if strings.HasPrefix(name, prefix) {
+				return false
+			}
+		}
+	}
+	return !f.committed(path.Join(crate, "src/main.rs"))
 }
 
 // RightKit owns packaging and the release journeys build (R5): they are derived from right-release.config and journeys.toml.
