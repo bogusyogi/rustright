@@ -57,6 +57,17 @@ def checkout(root, commit):
     return git(root, "rev-parse", "HEAD^{tree}")
 
 
+def release_settings(path):
+    """Refuse malformed settings or a different release before any signing."""
+    raw = path.read_bytes()
+    settings = json.loads(raw)
+    require(isinstance(settings, dict) and settings.get("product") == "rustright"
+            and settings.get("repository") == "bogusyogi/rustright"
+            and settings.get("targets") == {t: "bin/gate.exe" if t.startswith("windows") else "bin/gate"
+                                             for t in TARGETS}, "unexpected Gate release settings")
+    return sha(raw)
+
+
 def verify_gate(gate, expected):
     gate = Path(gate)
     require(HEX64.fullmatch(expected) and gate.is_absolute() and gate.is_file()

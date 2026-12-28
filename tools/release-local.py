@@ -14,7 +14,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_evidence import (HEX40, TARGETS, binary_target, checkout, digest, gate_env, git,
-                              require, stored, verify_gate)
+                              release_settings, require, stored, verify_gate)
 
 ROOT = Path("/Volumes/D/claude/rustright")
 RIGHTKIT = ROOT.parent / "rightkit"
@@ -129,6 +129,7 @@ def main():
     gate = verify_gate(a.mac_gate, a.mac_gate_sha256)
     rr_home, rk_home = Path(a.mac_rustright_home), Path(a.mac_rightkit_home)
     checkout(ROOT, a.sha)
+    settings_sha = release_settings(ROOT / "right-direct.json")
     checkout(RIGHTKIT, a.rightkit)
     require(git(ROOT, "branch", "--show-current") == "main"
             and git(ROOT, "rev-parse", "origin/main") == a.sha, "Gate must be at origin/main")
@@ -202,8 +203,13 @@ def main():
                         "release product changed during signing")
             require(stored(gate, rr_home, ROOT, a.sha, "qualification-gate-src") == rr,
                     "full Gate qualification changed during preparation")
+            require(release_settings(ROOT / "right-direct.json") == settings_sha,
+                    "release settings changed during preparation")
             sign_manifest(rk["bin/right-direct"], out)
             names = verify_assets(out, a.sha, a.version)
+            # Keep verified public file digests after the temporary assets are removed.
+            (evidence / "asset-digests.json").write_text(
+                json.dumps({n: digest(out / n) for n in names}, indent=2, sort_keys=True) + "\n")
             if a.publish:
                 verify_gate(gate, a.mac_gate_sha256)
                 require(stored(gate, rr_home, ROOT, a.sha, "qualification-gate-src") == rr,
