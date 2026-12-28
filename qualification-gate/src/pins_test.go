@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -54,6 +55,21 @@ func statuses(doc M) map[string]string {
 	return out
 }
 
+// The clock measures integer nanoseconds. Adding the serialized seconds can
+// put a completion one floating-point step past an identical end time.
+func pinCompletionFits(discovery, elapsed, seconds float64) bool {
+	ns := func(s float64) int64 { return int64(math.Round(s * 1e9)) }
+	return ns(elapsed) > 0 && ns(discovery)+ns(elapsed) <= ns(seconds)
+}
+
+func TestPinTimingBoundary(t *testing.T) {
+	if !pinCompletionFits(0.0156271, 0.0227092, 0.0383363) ||
+		pinCompletionFits(0.0156271, 0.022709201, 0.0383363) ||
+		pinCompletionFits(0.0156271, 0, 0.0383363) {
+		t.Fatal("registry completion must be positive and within the measured interval")
+	}
+}
+
 func TestPinsOfEverySourceAreComparedWithWhatIsPublished(t *testing.T) {
 	registries(t, map[string]string{
 		"ri/gh/rightkit-shell":             `{"vers":"0.9.8","yanked":false}` + "\n" + `{"vers":"0.9.9","yanked":false}` + "\n" + `{"vers":"0.10.0-rc.1","yanked":false}` + "\n",
@@ -78,8 +94,8 @@ func TestPinsOfEverySourceAreComparedWithWhatIsPublished(t *testing.T) {
 		t.Fatalf("no timing for the three publication sources: %v, discovery %fs, total %fs", timings, discovery, seconds)
 	}
 	for _, source := range []string{"crate", "npm", "swift"} {
-		if elapsed := timings[source]; elapsed <= 0 || discovery+elapsed > seconds {
-			t.Errorf("%s completion outside the registry interval: %v", source, timings)
+		if !pinCompletionFits(discovery, timings[source], seconds) {
+			t.Errorf("%s completion outside the registry interval: %v, discovery %v, total %v", source, timings, discovery, seconds)
 		}
 	}
 	want := map[string]string{"rightkit-shell 0.9.8": "behind", "rightkit-pill 0.4.0": "withdrawn", "rightkit-early 0.2.0-rc.2": "behind", "rightkit-fork 0.1.0": "other-source",
