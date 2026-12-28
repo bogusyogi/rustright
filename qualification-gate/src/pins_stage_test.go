@@ -28,15 +28,21 @@ func TestBuildAndPreflightReportFreshPinsWithoutChangingReceipts(t *testing.T) {
 		code := command(args())
 		stagedJSON = nil
 		pins, ok := reply["pins"].(M)
-		if code != exitOK || !ok || str(pins, "status") != want {
+		if code != either(want == "current", exitOK, exitFailed) || !ok || str(pins, "status") != want || want != "current" && str(reply, "status") != "fail" {
 			t.Fatalf("exit=%d, pins=%v, want %s; reply=%v", code, pins, want, reply)
 		}
 	}
 	call(cmdPreflight, "current")
+	call(cmdBuild, "current")
 	bodies["ri/gh/rightkit-shell"] += `{"vers":"0.9.9","yanked":false}` + "\n"
-	call(cmdBuild, "warning") // uses the stored preflight
-	call(cmdBuild, "warning") // uses the stored build
-	call(cmdPreflight, "warning")
+	call(cmdBuild, "stale") // stored build and preflight must not bypass a new publication
+	call(cmdPreflight, "stale")
+	for _, route := range []string{"ci", "remote"} {
+		call(func(a *parsed) int { return runCI(a, route) }, "stale")
+	}
+	delete(bodies, "ri/gh/rightkit-shell")
+	call(cmdBuild, "not-checked")
+	call(cmdPreflight, "not-checked")
 	key, err := repoKey(r.dir)
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +91,7 @@ func failedPinCheck(t *testing.T, workspace bool) {
 	code := cmdBuild(args)
 	stagedJSON = nil
 	pins, ok := reply["pins"].(M)
-	if code != exitFailed || !ok || str(pins, "status") != "warning" {
+	if code != exitFailed || !ok || str(pins, "status") != "stale" || str(reply, "error") == "" {
 		t.Fatalf("exit=%d, pins=%v, reply=%v", code, pins, reply)
 	}
 }

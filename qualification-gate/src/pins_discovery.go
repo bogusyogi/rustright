@@ -12,9 +12,9 @@ import (
 
 // pin is one RightKit dependency a commit names.
 type pin struct {
-	lock, kind, name, version string
-	direct                    bool
-	source                    string // noncanonical or unresolvable source, or the Swift repository
+	lock, kind, name, version, revision string
+	direct                              bool
+	source                              string // noncanonical or unresolvable source, or the Swift repository
 }
 
 func rightKitCrate(name string) bool {
@@ -154,11 +154,15 @@ func cargoPins(file, text string) []pin {
 				direct[m[1]], direct[m[1]+" "+m[2]] = true, true
 			}
 		}
-		if !rightKitCrate(field["name"]) || field["source"] == "" {
+		origin, tag, tagged := rightKitGitTag(field["source"])
+		if (!tagged && !rightKitCrate(field["name"])) || field["source"] == "" {
 			continue // this package belongs to the repository itself
 		}
 		p := pin{lock: file, kind: "crate", name: field["name"], version: field["version"]}
-		if field["source"] != "registry+https://github.com/rust-lang/crates.io-index" && field["source"] != "sparse+https://index.crates.io/" {
+		if tagged {
+			p.kind, p.version, p.source = "cargo-tag", tag, origin
+			_, p.revision, _ = strings.Cut(field["source"], "#")
+		} else if field["source"] != "registry+https://github.com/rust-lang/crates.io-index" && field["source"] != "sparse+https://index.crates.io/" {
 			p.source = field["source"]
 		}
 		pins = append(pins, p)
@@ -187,13 +191,13 @@ func resolvedPins(file, text string) []pin {
 	for _, p := range doc.Pins {
 		if strings.EqualFold(p.Identity, "rightkit") {
 			source, _ := swiftSource(p.Location)
-			pins = append(pins, pin{lock: file, kind: "swift", name: "rightkit", version: p.State.Version, direct: true, source: source})
+			pins = append(pins, pin{lock: file, kind: "swift", name: "rightkit", version: p.State.Version, revision: p.State.Revision, direct: true, source: source})
 		}
 	}
 	return pins
 }
 
-var goToolPin = regexp.MustCompile(`(?m)^[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^ \t\n]+[ \t]+)*go(?:\.exe)?[ \t]+(?:run|install)[ \t]+(?:-[^ \t\n]+[ \t]+(?:[^ @\t\n]+[ \t]+)?)*(github\.com/[A-Za-z0-9_.-]+/rightkit(?:/[A-Za-z0-9_./-]+)?)@([A-Za-z0-9_.+-]+)(?:$|[ \t;&|])`)
+var goToolPin = regexp.MustCompile(`^[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^ \t\n]+[ \t]+)*go(?:\.exe)?[ \t]+(?:run|install)[ \t]+(?:-[^ \t\n]+[ \t]+(?:[^ @\t\n]+[ \t]+)?)*(github\.com/[A-Za-z0-9_.-]+/rightkit(?:/[A-Za-z0-9_./-]+)?)@([A-Za-z0-9_.+-]+)(?:$|[ \t;&|])`)
 
 func rightKitModule(name string) bool {
 	parts := strings.Split(name, "/")
@@ -213,8 +217,14 @@ func goModPins(file, text string) []pin {
 	replaces := map[string]string{}
 	section := ""
 	for line := range strings.SplitSeq(text, "\n") {
-		plain, comment, _ := strings.Cut(line, "//")
-		words := strings.Fields(plain)
+		tokens, comment, err := goModLine(line)
+		if err != nil {
+			return []pin{{lock: file, kind: "go", name: "RightKit", source: "unreadable"}}
+		}
+		words := make([]string, len(tokens))
+		for i, token := range tokens {
+			words[i] = token.value
+		}
 		if len(words) == 0 {
 			continue
 		}
@@ -289,7 +299,7 @@ func toolPins(file, text string) (pins []pin) {
 			default:
 				return
 			}
-			for _, m := range goToolPin.FindAllStringSubmatch(v, -1) {
+			for _, m := range goToolMatches(v) {
 				p := pin{lock: file, kind: "tool", name: m[1], version: m[2], direct: true}
 				if !canonicalGo(m[1]) {
 					p.source = m[1]
@@ -299,58 +309,6 @@ func toolPins(file, text string) (pins []pin) {
 		}
 	}
 	visit("", doc)
-	return pins
-}
-
-// XcodeGen can pin a package without a Package.resolved in the commit.
-// Record the declared version so that an absent lock cannot hide the pin.
-func xcodePins(file, text string) []pin {
-	var pins []pin
-	inPackages, name, url, version, mode := false, "", "", "", ""
-	flush := func() {
-		if name != "" && (strings.EqualFold(name, "rightkit") || strings.EqualFold(name, "rightkitswift") || strings.HasSuffix(strings.TrimSuffix(url, ".git"), "/rightkit")) {
-			source, _ := swiftSource(url)
-			if source == "" {
-				source = "unresolved package URL"
-			}
-			if mode != "exactVersion" {
-				source = mode + ": " + source
-			}
-			pins = append(pins, pin{lock: file, kind: "swift", name: "rightkit", version: version, direct: true, source: source})
-		}
-		name, url, version, mode = "", "", "", ""
-	}
-	for line := range strings.SplitSeq(text, "\n") {
-		trim := strings.TrimSpace(line)
-		if trim == "" || strings.HasPrefix(trim, "#") {
-			continue
-		}
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		if indent == 0 {
-			flush()
-			inPackages = trim == "packages:"
-			continue
-		}
-		if !inPackages {
-			continue
-		}
-		if indent == 2 && strings.HasSuffix(trim, ":") {
-			flush()
-			name = yamlKey(trim)
-			continue
-		}
-		key, value, ok := strings.Cut(trim, ":")
-		if !ok || indent != 4 {
-			continue
-		}
-		switch key {
-		case "url":
-			url = yamlScalar(value)
-		case "exactVersion", "from", "branch", "revision":
-			mode, version = key, yamlScalar(value)
-		}
-	}
-	flush()
 	return pins
 }
 
@@ -368,8 +326,12 @@ func lockedPins(file, text string) []pin {
 		return goModPins(file, text)
 	case ".gate.toml":
 		return toolPins(file, text)
-	case "project.yml", "project.yaml":
-		return xcodePins(file, text)
+	case "project.yml", "project.yaml", "Package.swift", "project.pbxproj":
+		return swiftDeclarations(file, text)
+	case "Cargo.toml":
+		return cargoDeclarations(file, text)
+	case "package.json", "pnpm-workspace.yaml":
+		return npmDeclarations(file, text)
 	}
 	return nil
 }

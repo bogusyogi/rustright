@@ -27,20 +27,23 @@ func cmdFetch(args []string) int { return cmdDependency(args, "fetch") }
 func cmdLock(args []string) int  { return cmdDependency(args, "lock") }
 
 func cmdDependency(args []string, lane string) int {
-	takes, flags, option := []string{"workspace", "timeout"}, []string{"json"}, "[--offline]"
+	takes, flags, option := []string{"workspace", "timeout"}, []string{"json"}, "[--offline | --rightkit [--dry-run]]"
 	if lane == "fetch" {
 		takes, option = append(takes, "commit"), "[--commit SHA]"
 	} else {
-		flags = append(flags, "offline")
+		flags = append(flags, "offline", "rightkit", "dry-run")
 	}
 	a, err := parseArgs(args, takes, flags)
-	if err != nil || len(a.pos) > 1 {
+	if err != nil || len(a.pos) > 1 || a.flag["dry-run"] && !a.flag["rightkit"] {
 		eprint("usage: gate " + lane + " [path] [--workspace ID]... " + option + " [--json] [--timeout S]")
 		return exitUsage
 	}
 	timeoutS, ok := parseTimeoutFlag(a.one("timeout", ""), lane)
 	if !ok {
 		return exitUsage
+	}
+	if a.flag["rightkit"] {
+		return lockRightKit(a, timeoutS)
 	}
 	reply, code := execDependency(pathArg(a.pos), a.one("commit", ""), lane, a.val["workspace"], a.flag["offline"], timeoutS)
 	a.show(reply, func(reply M) {

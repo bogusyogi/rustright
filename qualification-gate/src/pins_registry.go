@@ -6,17 +6,20 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 )
 
 // published records only what the public source actually returned. Go's
-// latest endpoint and Git's HEAD do not enumerate all historical versions.
+// latest endpoint does not enumerate all historical versions.
 type published struct {
 	offered   []string
 	withdrawn map[string]bool
 	latest    string
+	revisions map[string]string
+	resolved  string // version the proxy assigned a tool revision
 	complete  bool
 	why       string
 }
@@ -26,7 +29,6 @@ var (
 	publicNPM    = regexp.MustCompile("^@rightkit/[a-z0-9][a-z0-9._-]*$")
 	goProxy      = "https://proxy.golang.org/"
 	publicModule = regexp.MustCompile(`^github\.com/bogusyogi/rightkit(?:/[a-z0-9][a-z0-9._/-]*)?$`)
-	gitHead      = regexp.MustCompile("([0-9a-f]{40}) HEAD\x00")
 	fullRevision = regexp.MustCompile(`^[0-9a-f]{12,40}$`)
 )
 
@@ -45,9 +47,11 @@ func rightKitSwiftURL(source string) (string, bool) {
 	return strings.TrimPrefix(p, "/"), true
 }
 
-// Tagged Go tools use their module's published versions. Only a commit
-// pin should be compared with the Git repository's default branch.
+// Tagged Go tools use their module's published versions. A revision first needs resolution at that same proxy.
 func (one pin) registryKind() string {
+	if one.kind == "cargo-tag" {
+		return "swift"
+	}
 	if one.kind == "tool" && strings.HasPrefix(one.version, "v") && wholeVer.MatchString(one.version[1:]) {
 		return "go"
 	}
@@ -84,30 +88,13 @@ func askRegistry(ctx context.Context, one pin) (says published) {
 		if !canonicalGo(one.name) || !fullRevision.MatchString(one.version) {
 			return fail("not a public RightKit revision")
 		}
-		address, accept = swiftHost+"bogusyogi/rightkit.git/info/refs?service=git-upload-pack", "*/*"
+		address, accept = goProxy+one.name+"/@latest", "application/json"
 	default:
 		return fail("unknown package source")
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
-	if err != nil {
-		return fail("invalid registry request")
-	}
-	req.Header.Set("Accept", accept)
-	req.Header.Set("User-Agent", "gate")
-	client := *http.DefaultClient
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	answer, err := client.Do(req)
-	if err != nil {
-		return fail("registry did not answer")
-	}
-	defer answer.Body.Close()
-	if answer.StatusCode != http.StatusOK {
-		return fail("registry did not return a successful response")
-	}
-	const limit = 32 << 20
-	raw, err := io.ReadAll(io.LimitReader(answer.Body, limit+1))
-	if err != nil || len(raw) > limit {
-		return fail("registry response was incomplete or too large")
+	raw, why := registryBody(ctx, address, accept)
+	if why != "" {
+		return fail(why)
 	}
 	switch one.registryKind() {
 	case "crate":
@@ -143,31 +130,60 @@ func askRegistry(ctx context.Context, one pin) (says published) {
 			return fail("npm latest tag does not name an available version")
 		}
 	case "swift":
+		says.revisions = tagCommits(raw)
 		for _, match := range swiftTag.FindAllStringSubmatch(string(raw), -1) {
 			if wholeVer.FindStringSubmatch(match[1]) != nil {
 				says.offered = append(says.offered, match[1])
 			}
 		}
 		says.complete = true
-	case "go":
+	case "go", "tool":
 		var doc struct{ Version string }
-		if json.Unmarshal(raw, &doc) != nil || wholeVer.FindStringSubmatch(strings.TrimPrefix(doc.Version, "v")) == nil {
+		if json.Unmarshal(raw, &doc) != nil || !validGoRelease(doc.Version) {
 			return fail("invalid Go proxy latest response")
 		}
-		says.latest = doc.Version
-		says.offered = []string{doc.Version}
-	case "tool":
-		m := gitHead.FindSubmatch(raw)
-		if len(m) != 2 {
-			return fail("public repository HEAD was not returned")
+		says.latest, says.offered = doc.Version, []string{doc.Version}
+		if one.registryKind() == "tool" {
+			// A pinned SHA is not a version. Resolve it at the same module proxy
+			// as @latest. An unrelated change on the repository branch cannot
+			// supersede a module release.
+			info, why := registryBody(ctx, goProxy+one.name+"/@v/"+one.version+".info", accept)
+			doc.Version = ""
+			if why != "" || json.Unmarshal(info, &doc) != nil || !validGoRelease(doc.Version) {
+				return fail("the Go module proxy could not resolve this revision")
+			}
+			says.resolved = doc.Version
 		}
-		says.latest = string(m[1])
-		says.offered = []string{says.latest}
 	}
 	if len(says.offered) == 0 {
 		return fail("registry returned no versions")
 	}
 	return says
+}
+
+func registryBody(ctx context.Context, address, accept string) ([]byte, string) {
+	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
+	if err != nil {
+		return nil, "invalid registry request"
+	}
+	req.Header.Set("Accept", accept)
+	req.Header.Set("User-Agent", "gate")
+	client := *http.DefaultClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	answer, err := client.Do(req)
+	if err != nil {
+		return nil, "registry did not answer"
+	}
+	defer answer.Body.Close()
+	if answer.StatusCode != http.StatusOK {
+		return nil, "registry did not return a successful response"
+	}
+	const limit = 32 << 20
+	raw, err := io.ReadAll(io.LimitReader(answer.Body, limit+1))
+	if err != nil || len(raw) > limit {
+		return nil, "registry response was incomplete or too large"
+	}
+	return raw, ""
 }
 
 // Compare numeric identifiers without overflowing machine integers.
@@ -227,10 +243,21 @@ func sameLine(a, b string) bool {
 	return true
 }
 
+// The npm release driver was removed from RightKit. Its final registry
+// version remains downloadable but must never qualify a new consumer.
+func (one pin) retired() bool { return one.kind == "npm" && one.name == "@rightkit/release" }
+
 func judgePin(one pin, says published) M {
 	row := M{"lock": one.lock, "kind": one.kind, "name": one.name, "locked": one.version, "direct": one.direct}
+	// Non-registry specifiers may contain userinfo or a private query string.
+	if strings.ContainsAny(one.version, "@?#\r\n") || strings.Contains(one.version, "://") {
+		row["locked"] = "[unsupported source]"
+	}
 	switch {
-	case one.source != "" && one.kind != "swift":
+	case one.retired():
+		row["status"], row["reason"] = "retired", "remove @rightkit/release and use RightKit’s Go release tools"
+		return row
+	case one.source != "" && one.registryKind() != "swift":
 		row["status"], row["reason"] = "other-source", "source is outside the public RightKit registry"
 		return row
 	case one.version == "":
@@ -240,18 +267,32 @@ func judgePin(one pin, says published) M {
 		row["status"], row["reason"] = "not-checked", says.why
 		return row
 	}
+	if one.kind == "cargo-tag" && strings.HasPrefix(one.version, "trw-") {
+		commits := says.revisions
+		says = published{revisions: map[string]string{}, complete: true}
+		for tag, rev := range commits {
+			if n, ok := strings.CutPrefix(tag, "trw-"); ok && wholeVer.MatchString(n) {
+				says.offered = append(says.offered, n)
+				says.revisions[n] = rev
+			}
+		}
+		one.version = gitTagNumber(one.version)
+		defer func() {
+			if latest := str(row, "latest"); latest != "" {
+				row["latest"] = "trw-" + latest
+			}
+		}()
+	}
+	if one.registryKind() == "swift" {
+		one.version = strings.TrimPrefix(one.version, "v")
+	}
 	if one.registryKind() == "tool" {
-		if len(says.latest) != 40 || !fullRevision.MatchString(one.version) {
-			row["status"], row["reason"] = "not-checked", "invalid revision"
+		if !validGoRelease(says.resolved) || !validGoRelease(says.latest) {
+			row["status"], row["reason"] = "not-checked", "invalid module resolution"
 			return row
 		}
-		row["latest"], row["basis"] = says.latest, "public default branch HEAD"
-		if strings.HasPrefix(says.latest, one.version) {
-			row["status"] = "current"
-		} else {
-			row["status"], row["reason"] = "different", "revision differs from public default branch HEAD"
-		}
-		return row
+		row["resolved"], row["basis"] = says.resolved, "Go proxy latest"
+		one.version = says.resolved
 	}
 	if wholeVer.FindStringSubmatch(strings.TrimPrefix(one.version, "v")) == nil {
 		row["status"], row["reason"] = "not-checked", "invalid locked version"
@@ -274,15 +315,25 @@ func judgePin(one pin, says published) M {
 		return row
 	}
 	row["latest"] = latest
+	if revision := says.revisions[latest]; revision != "" {
+		row["latest_revision"] = revision
+	}
 	switch {
 	case says.withdrawn[one.version]:
 		row["status"], row["reason"] = "withdrawn", "version was yanked or deprecated"
+	case one.registryKind() == "swift" && verOrder(one.version, latest) < 0 && len(says.revisions[latest]) == 40:
+		// A superseded tag may no longer be listed. Upgrade only to a release
+		// backed by a verified Git object, never accept the old reference.
+		row["status"], row["different_series"] = "behind", !sameLine(one.version, latest)
 	case says.complete && !slices.Contains(says.offered, one.version):
 		row["status"], row["reason"] = "not-checked", "locked version is absent from the registry response"
 	case verOrder(one.version, latest) < 0:
 		row["status"], row["different_series"] = "behind", !sameLine(one.version, latest)
 	case verOrder(one.version, latest) > 0:
 		row["status"], row["reason"] = "different", "locked version is ahead of the selected public release"
+	case (path.Base(one.lock) == "Package.resolved" || one.kind == "cargo-tag" && path.Base(one.lock) == "Cargo.lock") &&
+		(len(one.revision) != 40 || one.revision != says.revisions[latest]):
+		row["status"], row["reason"] = "not-checked", "locked revision does not match the published tag"
 	default:
 		row["status"] = "current"
 	}

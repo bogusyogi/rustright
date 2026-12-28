@@ -32,6 +32,7 @@ func resultDigest(rkey, tree, name string) string {
 
 // stageRun is what Stage 1 settles about a commit.
 type stageRun struct {
+	updated          []string        // manifests and locks advanced before this snapshot
 	nodePackages     *nodePackageSet // manifest identities for this run's source tree
 	preflightReceipt string          // exact admitted bytes, kept with the build instead of the mutable latest slot
 
@@ -45,7 +46,7 @@ type stageRun struct {
 	hostFault                                      bool     // every failed check failed for want of a program on this machine
 	began, waited                                  float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
 	tries                                          int      // those times
-	pins                                           func() M // the RightKit versions against the newest published, asked for beside the checks; nil when said
+	pins                                           M        // fresh RightKit evidence for this request only
 	inLineBefore                                   int64    // of the time in the compile line, what waited counts already
 }
 
@@ -190,7 +191,6 @@ func cmdPreflight(a *parsed) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	run.pins = startPins(run.repo, run.sha)
 	if _, err := run.selected(a.val["workspace"], len(run.cfg.Workspaces) == 1); err != nil { // named as a build names them; one alone names itself
 		return refused(a, err)
 	}
@@ -203,6 +203,9 @@ func cmdPreflight(a *parsed) int {
 // preflightInTurn runs the checks. They compile nothing and only read the checkout, so a preflight waits for
 // no build and for no preflight but one of the same commit, whose passes it then finds stored.
 func (r *stageRun) preflightInTurn(must bool) (bool, error) {
+	if !r.admitPins() {
+		return false, nil
+	}
 	if !must && r.preflightPassed() {
 		return true, nil
 	}
@@ -252,23 +255,16 @@ func (r *stageRun) lockRepo(path, what string) (func(), error) {
 	return lock.release, nil
 }
 
-// takePins waits for this run's fresh registry answers once. Call after
-// releasing build locks. The answers never enter a stored stage receipt.
-func (r *stageRun) takePins() M {
-	if r.pins == nil {
-		return nil
-	}
-	pins := r.pins()
-	r.pins = nil
-	return pins
-}
-
 func (r *stageRun) reportPreflight(a *parsed) int {
 	reply := maps.Clone(r.preflight) // the stored preflight never holds the pins: they are looked up again on every run
-	if pins := r.takePins(); pins != nil {
+	if pins := r.pins; pins != nil {
 		reply["pins"] = pins
 	}
 	a.show(reply, func(M) {
+		if why := str(reply, "error"); why != "" {
+			eprint(why)
+			return
+		}
 		printRun(M{"commit": r.sha, "repo": r.repo, "steps_from": r.source, "class_a": r.classA, "status": either(r.preflight["status"] == "pass", "", "fail")})
 		if r.lintsAlone() {
 			eprint("the web lints and type checks are no part of preflight: gate build runs them")
@@ -296,23 +292,37 @@ func cmdBuild(a *parsed) int {
 			return refused(a, refusal{why})
 		}
 	}
-	run.pins = startPins(run.repo, run.sha)
+	if liveBuild(a) {
+		probe := *run
+		selected, e := probe.selected(a.val["workspace"], false)
+		if e != nil {
+			return refused(a, e)
+		}
+		if len(selected) > 0 || probe.lintsAlone() {
+			var code int
+			if run, code = run.preparePins(a, 300); code != exitOK {
+				return code
+			}
+		}
+	}
 	code, doc, run, preflight := run.buildRequest(a)
 	if preflight {
 		return run.reportPreflight(a)
 	}
-	pins := run.takePins()
+	pins := run.pins
 	if doc != nil {
 		if pins != nil {
 			doc["pins"] = pins
+		}
+		if len(run.updated) > 0 {
+			doc["updated"] = run.updated
 		}
 		a.show(doc, nil)
 	}
 	return code
 }
 
-// buildRequest releases all claims and build locks before the caller waits
-// for registry answers or prints the final result.
+// buildRequest releases all claims and build locks before reporting the result.
 func (run *stageRun) buildRequest(a *parsed) (int, M, *stageRun, bool) {
 	to := a.one("to", "build")
 	defer holdFolder("build", run.repo, run.sha).leave()
@@ -377,7 +387,6 @@ func (run *stageRun) buildRequest(a *parsed) (int, M, *stageRun, bool) {
 			return refused(a, err), nil, run, false
 		}
 		next.began, next.waited, next.tries = run.began, run.waited, run.tries+1
-		next.pins = startPins(next.repo, next.sha)
 		run, held.rec["commit"] = next, next.sha
 	}
 	return code, doc, run, false
@@ -1026,6 +1035,9 @@ func runCI(a *parsed, route string) int {
 	}
 	if why := needsCommit(run.repo, run.sha, "CI"); why != "" {
 		return refused(a, refusal{why})
+	}
+	if !run.admitPins() {
+		return run.reportPreflight(a)
 	}
 	if why := run.ciStartable(); why != "" {
 		return refused(a, refusal{why})

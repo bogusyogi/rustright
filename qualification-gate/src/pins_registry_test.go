@@ -49,8 +49,8 @@ func TestRegistryVersionEvidenceDoesNotInventWithdrawalOrCompatibility(t *testin
 		{pin{kind: "crate", version: "0.9.8"}, published{offered: []string{"0.9.8", "0.9.9"}, withdrawn: map[string]bool{"0.9.8": true}, complete: true}, "withdrawn"},
 		{pin{kind: "go", version: "v1.2.3"}, published{offered: []string{"v1.2.4"}, latest: "v1.2.4"}, "behind"},
 		{pin{kind: "npm", version: "0.5.0"}, published{offered: []string{"0.4.0", "0.5.0"}, latest: "0.4.0", complete: true}, "different"},
-		{pin{kind: "tool", version: "abcdef123456"}, published{latest: "abcdef1234567890123456789012345678901234"}, "current"},
-		{pin{kind: "tool", version: "abcdef123456"}, published{latest: "123456abcdef7890123456789012345678901234"}, "different"},
+		{pin{kind: "tool", version: "abcdef123456"}, published{latest: "v0.6.1", resolved: "v0.6.1"}, "current"},
+		{pin{kind: "tool", version: "abcdef123456"}, published{latest: "v0.6.1", resolved: "v0.6.2"}, "different"},
 	} {
 		row := judgePin(tc.p, tc.s)
 		if str(row, "status") != tc.want || row["latest_compatible"] != nil {
@@ -91,9 +91,10 @@ func TestRegistryRejectsIncompleteResponses(t *testing.T) {
 func TestPublicGoAndToolResponses(t *testing.T) {
 	sha := "abcdef1234567890123456789012345678901234"
 	registries(t, map[string]string{
-		"github.com/bogusyogi/rightkit/qa/go/@latest":       `{"Version":"v0.0.0-20261227061932-a41a08420852"}`,
-		"github.com/bogusyogi/rightkit/right-stage/@latest": `{"Version":"v0.6.1"}`,
-		"bogusyogi/rightkit.git/info/refs":                  "001e# service=git-upload-pack\n0000" + sha + " HEAD\x00symref=HEAD:refs/heads/main\n",
+		"github.com/bogusyogi/rightkit/qa/go/@latest":                        `{"Version":"v0.0.0-20261227061932-a41a08420852"}`,
+		"github.com/bogusyogi/rightkit/right-stage/@latest":                  `{"Version":"v0.6.1"}`,
+		"github.com/bogusyogi/rightkit/right-stage/@v/" + sha[:12] + ".info": `{"Version":"v0.6.1"}`,
+		"github.com/bogusyogi/rightkit/right-stage/@v/012345abcdef.info":     `{"Version":"v0.6.0"}`,
 	})
 	old := goProxy
 	goProxy = swiftHost
@@ -104,7 +105,7 @@ func TestPublicGoAndToolResponses(t *testing.T) {
 	}{
 		{pin{kind: "go", name: "github.com/bogusyogi/rightkit/qa/go", version: "v0.0.0-20261227061932-a41a08420852"}, "current"},
 		{pin{kind: "tool", name: "github.com/bogusyogi/rightkit/right-stage", version: sha[:12]}, "current"},
-		{pin{kind: "tool", name: "github.com/bogusyogi/rightkit/right-stage", version: "012345abcdef"}, "different"},
+		{pin{kind: "tool", name: "github.com/bogusyogi/rightkit/right-stage", version: "012345abcdef"}, "behind"},
 		{pin{kind: "tool", name: "github.com/bogusyogi/rightkit/right-stage", version: "v0.6.0"}, "behind"},
 		{pin{kind: "tool", name: "github.com/bogusyogi/rightkit/right-stage", version: "v0.6.1"}, "current"},
 	} {
@@ -112,5 +113,13 @@ func TestPublicGoAndToolResponses(t *testing.T) {
 		if got.why != "" || str(judgePin(tc.p, got), "status") != tc.want {
 			t.Errorf("%s: %+v", tc.p.kind, got)
 		}
+	}
+}
+
+func TestPinRejectedSourcesDoNotEchoRemoteLocations(t *testing.T) {
+	s := "https://example.invalid/untrusted.tgz?value=private"
+	row := judgePin(pin{lock: "package.json", kind: "npm", name: "@rightkit/sdk", version: s, source: "unsupported npm declaration"}, published{})
+	if row["status"] != "other-source" || strings.Contains(str(row, "locked"), "example.invalid") {
+		t.Fatal("unsupported source leaked into the registry report")
 	}
 }

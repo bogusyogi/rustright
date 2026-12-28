@@ -73,12 +73,12 @@ func TestPinsOfEverySourceAreComparedWithWhatIsPublished(t *testing.T) {
 	doc := checkPins(r.dir, r.commit())
 	want := map[string]string{"rightkit-shell 0.9.8": "behind", "rightkit-pill 0.4.0": "withdrawn", "rightkit-early 0.2.0-rc.2": "behind", "rightkit-fork 0.1.0": "other-source",
 		"@rightkit/theme 0.4.0": "current", "@rightkit/theme 0.3.7": "behind", "@rightkit/tauri 0.4.9": "withdrawn", "@rightkit/local file:../local": "other-source", "rightkit 0.13.2": "behind"}
-	if got := statuses(doc); !reflect.DeepEqual(got, want) || str(doc, "status") != "warning" {
+	if got := statuses(doc); !reflect.DeepEqual(got, want) || str(doc, "status") != "stale" {
 		t.Fatalf("got %v %v\nwant %v", doc["status"], got, want)
 	}
 	text := strings.Join(pinLines(doc), "\n")
 	for _, line := range []string{
-		"WARNING: 8 of 9 RightKit pins need review",
+		"Blocked: 8 of 9 RightKit pins need updates",
 		"app/Cargo.lock: rightkit-shell 0.9.8, newest is 0.9.9\n", // asked for by the app, and no pre-release offered to a release
 		"rightkit-pill 0.4.0 was WITHDRAWN, newest is 0.4.1 (another package asks for it)",
 		"rightkit-early 0.2.0-rc.2, newest is 0.2.0-rc.10 (another",                  // ten is after two
@@ -141,7 +141,8 @@ func TestAStoredPreflightAsksForThePinsAgain(t *testing.T) {
 	r.write("Cargo.lock", cargoLock(appWants, crate("rightkit-shell", "0.9.8")))
 	run := &stageRun{repo: r.dir, sha: r.commit(), rkey: "pins", tree: "tree", preflight: M{"status": "pass"}, cfg: &Config{}}
 	says := func() M {
-		run.pins = startPins(run.repo, run.sha)
+		run.pins = nil
+		admitted := run.admitPins()
 		file := filepath.Join(t.TempDir(), "out.json")
 		out, err := os.Create(file)
 		if err != nil {
@@ -153,8 +154,8 @@ func TestAStoredPreflightAsksForThePinsAgain(t *testing.T) {
 		os.Stdout = before
 		out.Close()
 		pins, _ := readJSON(file)["pins"].(M)
-		if code != exitOK || run.preflight["pins"] != nil {
-			t.Fatalf("an old pin must warn, stop nothing and stay out of the stored record: exit %d, %v", code, run.preflight)
+		if code != either(admitted, exitOK, exitFailed) || run.preflight["pins"] != nil {
+			t.Fatalf("an old pin must block admission and stay out of the stored record: exit %d, %v", code, run.preflight)
 		}
 		return pins
 	}
@@ -162,12 +163,12 @@ func TestAStoredPreflightAsksForThePinsAgain(t *testing.T) {
 		t.Fatalf("first: %v", doc)
 	}
 	bodies["ri/gh/rightkit-shell"] += `{"vers":"0.9.9","yanked":false}` + "\n"
-	if doc := says(); str(doc, "status") != "warning" {
+	if doc := says(); str(doc, "status") != "stale" {
 		t.Fatalf("a version published since was not seen: %v", doc)
 	}
 }
 
-func TestPinWarningReachesStderrWhileBuildIsBusy(t *testing.T) {
+func TestPinFailureReachesStderrBeforeProducingAnything(t *testing.T) {
 	bodies := map[string]string{"ri/gh/rightkit-shell": "{\"vers\":\"0.9.8\",\"yanked\":false}\n{\"vers\":\"0.9.9\",\"yanked\":false}\n"}
 	registries(t, bodies)
 	r := newRepo(t)
@@ -180,14 +181,17 @@ func TestPinWarningReachesStderrWhileBuildIsBusy(t *testing.T) {
 	before := os.Stderr
 	os.Stderr = f
 	defer func() { os.Stderr = before; f.Close() }()
-	run := &stageRun{pins: startPins(r.dir, r.commit())}
+	run := &stageRun{repo: r.dir, sha: r.commit()}
+	if run.admitPins() {
+		t.Fatal("stale pin admitted")
+	}
 	warned := func() int { raw, _ := os.ReadFile(file); return strings.Count(string(raw), "rightkit-shell") }
 	for end := time.Now().Add(3 * time.Second); warned() == 0 && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	early := warned()
-	pins := run.takePins()
-	if early != 1 || warned() != 1 || str(pins, "status") != "warning" {
+	pins := run.pins
+	if early != 1 || warned() != 1 || str(pins, "status") != "stale" {
 		t.Fatalf("warnings before final reply=%d, total=%d, pins=%v", early, warned(), pins)
 	}
 }
