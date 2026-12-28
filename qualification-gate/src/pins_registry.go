@@ -45,11 +45,20 @@ func rightKitSwiftURL(source string) (string, bool) {
 	return strings.TrimPrefix(p, "/"), true
 }
 
+// Tagged Go tools use their module's published versions. Only a commit
+// pin should be compared with the Git repository's default branch.
+func (one pin) registryKind() string {
+	if one.kind == "tool" && strings.HasPrefix(one.version, "v") && wholeVer.MatchString(one.version[1:]) {
+		return "go"
+	}
+	return one.kind
+}
+
 func askRegistry(ctx context.Context, one pin) (says published) {
 	says.withdrawn = map[string]bool{}
 	fail := func(why string) published { return published{why: why} }
 	var address, accept string
-	switch one.kind {
+	switch one.registryKind() {
 	case "crate":
 		if !publicCrate.MatchString(one.name) {
 			return fail("invalid crate name")
@@ -67,12 +76,12 @@ func askRegistry(ctx context.Context, one pin) (says published) {
 		}
 		address, accept = swiftHost+repo+".git/info/refs?service=git-upload-pack", "*/*"
 	case "go":
-		if !publicModule.MatchString(one.name) || strings.Contains(one.name, "..") {
+		if !canonicalGo(one.name) {
 			return fail("not a public RightKit module")
 		}
 		address, accept = goProxy+one.name+"/@latest", "application/json"
 	case "tool":
-		if !publicModule.MatchString(one.name) || strings.Contains(one.name, "..") || !fullRevision.MatchString(one.version) {
+		if !canonicalGo(one.name) || !fullRevision.MatchString(one.version) {
 			return fail("not a public RightKit revision")
 		}
 		address, accept = swiftHost+"bogusyogi/rightkit.git/info/refs?service=git-upload-pack", "*/*"
@@ -100,7 +109,7 @@ func askRegistry(ctx context.Context, one pin) (says published) {
 	if err != nil || len(raw) > limit {
 		return fail("registry response was incomplete or too large")
 	}
-	switch one.kind {
+	switch one.registryKind() {
 	case "crate":
 		for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 			var entry struct {
@@ -231,7 +240,7 @@ func judgePin(one pin, says published) M {
 		row["status"], row["reason"] = "not-checked", says.why
 		return row
 	}
-	if one.kind == "tool" {
+	if one.registryKind() == "tool" {
 		if len(says.latest) != 40 || !fullRevision.MatchString(one.version) {
 			row["status"], row["reason"] = "not-checked", "invalid revision"
 			return row

@@ -260,9 +260,6 @@ func (r *stageRun) takePins() M {
 	}
 	pins := r.pins()
 	r.pins = nil
-	for _, line := range pinLines(pins) {
-		eprint(line)
-	}
 	return pins
 }
 

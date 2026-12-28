@@ -28,12 +28,19 @@ var (
 func startPins(repo, sha string) func() M {
 	done := make(chan M, 1)
 	go func() {
+		// Show completed warnings immediately, even when a build is still running.
+		// The final JSON reply consumes the same result after releasing its locks.
+		var result M
 		defer func() {
 			if recover() != nil {
-				done <- M{"status": "not-checked", "reason": "pin discovery did not complete", "pins": []M{}}
+				result = M{"status": "not-checked", "reason": "pin discovery did not complete", "pins": []M{}}
 			}
+			if lines := pinLines(result); len(lines) != 0 {
+				eprint(strings.Join(lines, "\n"))
+			}
+			done <- result
 		}()
-		done <- checkPins(repo, sha)
+		result = checkPins(repo, sha)
 	}()
 	return sync.OnceValue(func() M { return <-done })
 }
@@ -73,7 +80,7 @@ func checkPins(repo, sha string) M {
 		if one.kind == "tool" && one.source == "" && fullRevision.MatchString(one.version) {
 			return "tool"
 		}
-		return one.kind + "\x00" + one.name + "\x00" + one.source
+		return one.registryKind() + "\x00" + one.name + "\x00" + one.source
 	}
 	answers := map[string]*published{}
 	pending := make(chan pin, len(pins))

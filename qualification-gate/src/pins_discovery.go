@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"gate/internal/discover"
 )
 
 // pin is one RightKit dependency a commit names.
@@ -191,7 +193,7 @@ func resolvedPins(file, text string) []pin {
 	return pins
 }
 
-var goToolPin = regexp.MustCompile(`(?:^|[\s"'=;&|])(?:go\s+(?:run|install)\s+)(github\.com/[A-Za-z0-9_.-]+/rightkit(?:/[A-Za-z0-9_./-]+)?)@([A-Za-z0-9_.+-]+)`)
+var goToolPin = regexp.MustCompile(`(?m)^[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^ \t\n]+[ \t]+)*go(?:\.exe)?[ \t]+(?:run|install)[ \t]+(?:-[^ \t\n]+[ \t]+(?:[^ @\t\n]+[ \t]+)?)*(github\.com/[A-Za-z0-9_.-]+/rightkit(?:/[A-Za-z0-9_./-]+)?)@([A-Za-z0-9_.+-]+)(?:$|[ \t;&|])`)
 
 func rightKitModule(name string) bool {
 	parts := strings.Split(name, "/")
@@ -199,7 +201,7 @@ func rightKitModule(name string) bool {
 }
 
 func canonicalGo(name string) bool {
-	return name == "github.com/bogusyogi/rightkit" || strings.HasPrefix(name, "github.com/bogusyogi/rightkit/")
+	return publicModule.MatchString(name) && !strings.Contains(name, "..") && !strings.Contains(name, "//") && !strings.HasSuffix(name, "/")
 }
 
 func goModPins(file, text string) []pin {
@@ -263,15 +265,40 @@ func goModPins(file, text string) []pin {
 	return pins
 }
 
-func toolPins(file, text string) []pin {
-	var pins []pin
-	for _, m := range goToolPin.FindAllStringSubmatch(text, -1) {
-		p := pin{lock: file, kind: "tool", name: m[1], version: m[2], direct: true}
-		if !canonicalGo(m[1]) {
-			p.source = m[1]
-		}
-		pins = append(pins, p)
+func toolPins(file, text string) (pins []pin) {
+	doc, err := discover.ParseTOML(text)
+	if err != nil {
+		return []pin{{lock: file, kind: "tool", name: "RightKit", source: "unreadable"}}
 	}
+	// Commands may be step strings, inline tables or multiline package scripts.
+	// TOML comments, read lists and other metadata are not executable steps.
+	var visit func(string, any)
+	visit = func(key string, value any) {
+		switch v := value.(type) {
+		case map[string]any:
+			for k, x := range v {
+				visit(k, x)
+			}
+		case []any:
+			for _, x := range v {
+				visit(key, x)
+			}
+		case string:
+			switch key {
+			case "cmd", "setup", "b", "build", "tests", "package":
+			default:
+				return
+			}
+			for _, m := range goToolPin.FindAllStringSubmatch(v, -1) {
+				p := pin{lock: file, kind: "tool", name: m[1], version: m[2], direct: true}
+				if !canonicalGo(m[1]) {
+					p.source = m[1]
+				}
+				pins = append(pins, p)
+			}
+		}
+	}
+	visit("", doc)
 	return pins
 }
 

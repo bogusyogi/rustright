@@ -91,7 +91,11 @@ replace github.com/bogusyogi/rightkit/qa/go => ../rightkit/qa/go
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v, want %#v", got, want)
 	}
-	tools := `cmd = "go run github.com/bogusyogi/rightkit/right-xcframework@01c9cb000e2770f49f3fa35e6606766b6076bf5e --check"
+	tools := `[[check]]
+id = "swift"
+cmd = "go run github.com/bogusyogi/rightkit/right-xcframework@01c9cb000e2770f49f3fa35e6606766b6076bf5e --check"
+[[check]]
+id = "stage"
 cmd = "go run github.com/bogusyogi/rightkit/right-stage@v0.6.0"
 `
 	got = lockedPins(".gate.toml", tools)
@@ -129,5 +133,31 @@ targets:
 	want = []pin{{lock: "ios/project.yml", kind: "swift", name: "rightkit", version: "0.13.2", direct: true, source: "https://github.com/Orthic-Labs/rightkit"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v, want %#v", got, want)
+	}
+}
+
+func TestToolPinsReadActiveStepsWithBuildFlags(t *testing.T) {
+	const tool = "github.com/bogusyogi/rightkit/right-stage"
+	for _, verb := range []string{"run -trimpath", "install -mod=readonly", "run -tags desktop -trimpath"} {
+		cmd := "go " + verb + " " + tool + "@v0.6.0"
+		text := "# cmd = \"go run " + tool + "@v0.4.0\"\n[workspace.app]\n" +
+			"package = [{ cmd = \"\"\"\n# go run " + tool + "@v0.2.0\n" + cmd + " -- macos\n\"\"\" }]\n" +
+			"build = [\"echo go run " + tool + "@v0.1.0\"]\n"
+		got := lockedPins(".gate.toml", text)
+		want := []pin{{lock: ".gate.toml", kind: "tool", name: tool, version: "v0.6.0", direct: true}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("command %q: got %#v, want %#v", cmd, got, want)
+		}
+	}
+}
+
+func TestPinCommandsInSetupAndTests(t *testing.T) {
+	const tool = "github.com/bogusyogi/rightkit/right-stage"
+	for _, key := range []string{"setup", "b", "build", "tests", "package"} {
+		text := "[workspace.app]\n" + key + " = [\"go run " + tool + "@v0.7.1\"]\n"
+		got := lockedPins(".gate.toml", text)
+		if len(got) != 1 || got[0].version != "v0.7.1" {
+			t.Errorf("%s: %#v", key, got)
+		}
 	}
 }

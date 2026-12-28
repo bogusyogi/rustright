@@ -15,7 +15,7 @@ func TestBuildAndPreflightReportFreshPinsWithoutChangingReceipts(t *testing.T) {
 	reposRoot = "any"
 	t.Cleanup(func() { reposRoot, stagedJSON = oldRoot, oldReply })
 	r := newRepo(t)
-	r.write(".gate.toml", "[workspace.app]\ndir = \".\"\nkind = \"node\"\nbuild = [\"echo built\"]\ntests = [\"echo tested\"]\n")
+	r.write(".gate.toml", "[workspace.app]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\"Cargo.lock\"]\nbuild = [\"echo built\"]\ntests = [\"echo tested\"]\n")
 	r.write("Cargo.lock", cargoLock(appWants, crate("rightkit-shell", "0.9.8")))
 	sha := r.commit()
 	args := func() *parsed {
@@ -59,7 +59,7 @@ func TestFailedPreflightStillReportsFreshPins(t *testing.T) {
 
 func failedPinCheck(t *testing.T, workspace bool) {
 	t.Helper()
-	bodies := map[string]string{"ri/gh/rightkit-shell": `{"vers":"0.9.9","yanked":false}` + "\n"}
+	bodies := map[string]string{"ri/gh/rightkit-shell": `{"vers":"0.9.8","yanked":false}` + "\n" + `{"vers":"0.9.9","yanked":false}` + "\n"}
 	registries(t, bodies)
 	t.Setenv("GATE_HOME", filepath.Join(t.TempDir(), "gate"))
 	oldRoot, oldReply := reposRoot, stagedJSON
@@ -68,7 +68,7 @@ func failedPinCheck(t *testing.T, workspace bool) {
 	r := newRepo(t)
 	check := "[[check]]\nid = \"fails\"\ncmd = \"exit 19\"\n"
 	if workspace {
-		check += "[workspace.app]\ndir = \".\"\nkind = \"node\"\nbuild = [\"echo built\"]\n"
+		check += "[workspace.app]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\"Cargo.lock\"]\nbuild = [\"echo built\"]\n"
 	} else {
 		r.write("package.json", `{"name":"site","private":true,"scripts":{"lint":"echo checked"}}`)
 		r.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\nimporters:\n  .: {}\n")
@@ -78,7 +78,11 @@ func failedPinCheck(t *testing.T, workspace bool) {
 	sha := r.commit()
 	var reply M
 	stagedJSON = &reply
-	code := cmdBuild(&parsed{pos: []string{r.dir}, val: map[string][]string{"commit": {sha}}, flag: map[string]bool{"json": true}})
+	args := &parsed{pos: []string{r.dir}, val: map[string][]string{"commit": {sha}}, flag: map[string]bool{"json": true}}
+	if workspace {
+		args.val["workspace"] = []string{"app"}
+	}
+	code := cmdBuild(args)
 	stagedJSON = nil
 	pins, ok := reply["pins"].(M)
 	if code != exitFailed || !ok || str(pins, "status") != "warning" {

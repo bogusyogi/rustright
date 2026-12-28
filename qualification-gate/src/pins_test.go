@@ -166,3 +166,28 @@ func TestAStoredPreflightAsksForThePinsAgain(t *testing.T) {
 		t.Fatalf("a version published since was not seen: %v", doc)
 	}
 }
+
+func TestPinWarningReachesStderrWhileBuildIsBusy(t *testing.T) {
+	bodies := map[string]string{"ri/gh/rightkit-shell": "{\"vers\":\"0.9.8\",\"yanked\":false}\n{\"vers\":\"0.9.9\",\"yanked\":false}\n"}
+	registries(t, bodies)
+	r := newRepo(t)
+	r.write("Cargo.lock", cargoLock(appWants, crate("rightkit-shell", "0.9.8")))
+	file := filepath.Join(t.TempDir(), "warnings")
+	f, err := os.Create(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = before; f.Close() }()
+	run := &stageRun{pins: startPins(r.dir, r.commit())}
+	warned := func() int { raw, _ := os.ReadFile(file); return strings.Count(string(raw), "rightkit-shell") }
+	for end := time.Now().Add(3 * time.Second); warned() == 0 && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	early := warned()
+	pins := run.takePins()
+	if early != 1 || warned() != 1 || str(pins, "status") != "warning" {
+		t.Fatalf("warnings before final reply=%d, total=%d, pins=%v", early, warned(), pins)
+	}
+}
