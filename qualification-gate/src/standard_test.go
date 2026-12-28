@@ -265,6 +265,13 @@ func TestStandardRepositoryRules(t *testing.T) {
 			r.write("qualification-gate/src/main.go", "package main\n")
 			r.add(".gate.toml", "package = [{ cmd = \"pnpm --dir ../.. run gate-package-win\", systems = [\"windows\"] }]\n")
 		}},
+		{"RightKit, which its ownership catalog names, signing and declaring a package step", "[]", func(r *testRepo) {
+			r.write("right-release.config.mjs", "export default {}\n")
+			r.write("package.json", `{"devDependencies":{"@rightkit/release":"0.6.120"}}`+"\n")
+			r.write("crates/rightkit-ownership/catalog/ownership-catalog.json", "{}\n")
+			r.write("scripts/sign.ps1", "signtool sign /fd SHA256 app.exe\n")
+			r.add(".gate.toml", "package = [{ cmd = \"pnpm pack\", systems = [\"windows\"] }]\n")
+		}},
 		{"an app .gate.toml that builds release journeys", "[R5]", func(r *testRepo) {
 			r.add(".gate.toml", "extra_build = [\n  { systems = [\"macos\"], cmd = \"node ../node_modules/@rightkit/release/cli/right-release.mjs journeys-build --id J-017\", outputs = [\"journeys/J-017\"] },\n]\n")
 		}},

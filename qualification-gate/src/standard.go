@@ -410,7 +410,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		// Legion's three pre-0.6.104 signing scripts are grandfathered only until its direct-release migration (BUILD-PACKAGING-STANDARD §5).
 		legionLegacySign := files["cmd/legion/main.go"] && (rel == ".github/workflows/go.yml" || rel == "scripts/ci/sign_macos.sh" || rel == "scripts/ci/sign_windows.ps1")
 		swiftRightLegacySign := files["packages/SwiftRightBridge/guard/rightkit-pin.json"] && (rel == ".github/workflows/release-candidate.yml" || rel == "scripts/release/finalize.mjs" || strings.HasPrefix(rel, "qualification/") || strings.HasPrefix(rel, "factory/"))
-		if script && !legionLegacySign && !swiftRightLegacySign && (path.Ext(rel) != ".json" || strings.HasPrefix(base, "tauri")) && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
+		if script && !legionLegacySign && !swiftRightLegacySign && (path.Ext(rel) != ".json" || strings.HasPrefix(base, "tauri")) && path.Ext(rel) != ".rs" && !stdReleaseHome(files) {
 			if stdCode(body, stdBespoke) {
 				say("R4", "%s runs %s itself: signing, notarization and installers go through @rightkit/release", rel, stdBespoke.FindString(body))
 			}
@@ -427,7 +427,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	for name := range files {
 		ready = ready || slices.Contains([]string{"right-release.config.json", "right-release.config.mjs"}, path.Base(name)) && discover.RightKitReady(read, path.Dir(name))
 	}
-	if owned := ownedStep(conf); owned != "" && ready && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
+	if owned := ownedStep(conf); owned != "" && ready && !stdReleaseHome(files) {
 		say("R5", ".gate.toml names %q: the gate derives the unsigned app build from right-release.config and the journeys build from journeys.toml; an app declares no package step; delete it", owned)
 	}
 	// R1 (rustright#35): a local package left in a lock file after its manifest was removed. The commit's packages are its manifests outside fixture folders and every crate
@@ -449,6 +449,12 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		}
 	}
 	return broken, nil
+}
+
+// stdReleaseHome is whether this is RightKit or the gate: the homes of release code, which R4 and R5 are not for. RightKit deleted packages/release on
+// 28 December 2026; its ownership catalog is the file that names it now, and the old one stays for commits made before.
+func stdReleaseHome(files map[string]bool) bool {
+	return files["qualification-gate/src/main.go"] || files["crates/rightkit-ownership/catalog/ownership-catalog.json"] || files["packages/release/release.mjs"]
 }
 
 var stdLockName = regexp.MustCompile(`(?m)^name = "([^"]+)"`)
