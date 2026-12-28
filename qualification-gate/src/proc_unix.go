@@ -100,11 +100,36 @@ func (t *procTree) endAll(c *exec.Cmd, finished bool) {
 
 func (t *procTree) close() {}
 
-// giveWay lowers the priority of a step that has started, and of all it starts: ten steps below this process.
+// Lower priority in the child, before even a short test can run. Carry its
+// environment past the signed launcher's loader without exposing it in argv.
+const priorityChild = "gate:test-priority"
+
 func giveWay(c *exec.Cmd) {
-	if was, err := syscall.Getpriority(syscall.PRIO_PROCESS, 0); err == nil {
-		_ = syscall.Setpriority(syscall.PRIO_PGRP, c.Process.Pid, either(runtime.GOOS == "linux", 20-was, was)+10)
+	c.Args = append([]string{priorityChild, c.Path}, c.Args...)
+	c.Path, c.Err = os.Executable()
+	for i := range c.Env {
+		c.Env[i] = priorityChild + ":" + c.Env[i]
 	}
+}
+
+func init() {
+	if len(os.Args) < 3 || os.Args[0] != priorityChild {
+		return
+	}
+	runtime.LockOSThread() // Linux nice values are per thread. Exec on this same thread.
+	was, err := syscall.Getpriority(syscall.PRIO_PROCESS, 0)
+	if err == nil {
+		err = syscall.Setpriority(syscall.PRIO_PROCESS, 0, either(runtime.GOOS == "linux", min(19, 20-was+10), min(20, was+10)))
+	}
+	if err == nil {
+		env := os.Environ()
+		for i := range env {
+			env[i] = strings.TrimPrefix(env[i], priorityChild+":")
+		}
+		err = syscall.Exec(os.Args[1], os.Args[2:], env)
+	}
+	_, _ = os.Stderr.WriteString("gate: could not start lower-priority test: " + err.Error() + "\n")
+	os.Exit(127)
 }
 
 func ownsTrees() bool { return true }
@@ -157,7 +182,7 @@ func killRun(pid int) {
 	endGroup(pid)
 }
 
-func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
+func spawnDetached(argv []string, env []string) (<-chan error, error) {
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Env = env
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

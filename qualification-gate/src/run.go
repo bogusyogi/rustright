@@ -130,7 +130,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	defer out.Close()
 	fmt.Fprintf(out, "$ %s\n", cmd)
 	if direct && len(args) == 0 {
-		if args = words(cmd); args == nil { // never a shell for a command that is to run without one
+		if args = words(cmd); len(args) == 0 {
 			fmt.Fprintln(out, "not plain words: this command is run without a shell, and is not run at all")
 			return 127, since(), false
 		}
@@ -140,12 +140,13 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		c = exec.Command(args[0], args[1:]...)
 		quiet(c)
 	}
-	c.Dir = cwd
-	c.Env = env.list()
+	c.Dir, c.Env = cwd, env.list()
 	c.Stdout, c.Stderr = out, out
 	tree := ownTree(c)
 	defer tree.close()
-	tests := env["GATE_LANE"] == "test" && env["GATE_KIND"] != "go" // Go's tests may start builds, and a compile is never lowered. The others: they run beside another build's compile, and leave it the processor ("they don't fight for resources", Adrian, 23 December 2026)
+	if env["GATE_LANE"] == "test" && env["GATE_KIND"] != "go" && c.Err == nil {
+		giveWay(c) // Go tests can start compiles. A compile is never lowered.
+	}
 	if endOnStop && stopping.Load() {
 		fmt.Fprintln(out, "stopped: the gate was told to stop before launch")
 		return stepCancelExit, since(), false
@@ -157,49 +158,21 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		fmt.Fprintf(out, "could not start: %v\n", err)
 		return 127, since(), false
 	}
-	if tests {
-		giveWay(c)
-	}
 	if stepsFile != "" {
 		appendLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid, deadline)))
 	}
-	done, _ := detachedDone(c, nil)
-	finished, cancelled := true, false
-	limit := time.After(time.Until(deadline))
-	asked := time.NewTicker(300 * time.Millisecond)
-	defer asked.Stop()
-	said, next := time.NewTimer(10*time.Second), 10*time.Second // then at 20, 40 and so on: a long run and a stuck one both looked like nothing
-	defer said.Stop()
-	for waiting := true; waiting; {
-		select {
-		case <-done:
-			finished, waiting = time.Now().Before(deadline), false
-		case <-limit:
-			finished, waiting = false, false
-		case <-said.C:
-			eprint(fmt.Sprintf("still running after %.0f s: %s", since(), logPath))
-			said.Reset(next)
-			next *= 2
-		case <-asked.C:
-			if endOnStop && stopping.Load() {
-				finished, waiting, cancelled = false, false, true
-				fmt.Fprintf(out, "\nstopped: the gate was told to stop\n")
-			}
-		}
-	}
-	if !finished && !cancelled {
+	done, _, finished, cancelled := waitStep(c, deadline, started, logPath)
+	if cancelled {
+		fmt.Fprintln(out, "\nstopped: the gate was told to stop")
+	} else if !finished {
 		fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap: its own limit, or what was left of the request's work time. Time in line is not counted.\n", int(timeoutS))
 	}
-	// End any remaining children on completion, cancellation or timeout.
 	tree.endAll(c, finished)
 	if !finished {
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-		}
+		waitForExit(done)
 		return either(cancelled, stepCancelExit, 124), since(), !cancelled
 	}
-	code := either(c.ProcessState != nil, c.ProcessState.ExitCode(), 0)
+	code := c.ProcessState.ExitCode()
 	if code < 0 {
 		code = 1
 		fmt.Fprintf(out, "\ngate: the program did not end by itself: %v\n", c.ProcessState) // killed: its own output says nothing of that
@@ -213,21 +186,53 @@ func toolMissing(code int, tail string) bool {
 }
 
 // Wait for an already-started detached run independently of its launcher.
-func detachedDone(c *exec.Cmd, err error) (<-chan struct{}, error) {
+func detachedDone(c *exec.Cmd, err error) (<-chan error, error) {
 	if err != nil {
 		return nil, err
 	}
-	gone := make(chan struct{})
-	go func() { _ = c.Wait(); close(gone) }()
+	gone := make(chan error, 1)
+	go func() { gone <- c.Wait(); close(gone) }()
 	return gone, nil
+}
+
+// A late exit stays observable to cleanup after the caller ends its process tree.
+func waitStep(c *exec.Cmd, deadline, started time.Time, log string) (<-chan error, error, bool, bool) {
+	done, _ := detachedDone(c, nil)
+	limit := time.After(time.Until(deadline))
+	poll := time.NewTicker(either(log == "", 100*time.Millisecond, 300*time.Millisecond))
+	defer poll.Stop()
+	say, next := time.After(10*time.Second), 10*time.Second
+	for {
+		select {
+		case err := <-done:
+			return done, err, log == "" || time.Now().Before(deadline), false
+		case <-limit:
+			return done, nil, false, false
+		case <-poll.C:
+			if endOnStop && stopping.Load() {
+				return done, nil, false, true
+			}
+		case <-say:
+			if log != "" {
+				eprint(fmt.Sprintf("still running after %.0f s: %s", time.Since(started).Seconds(), log))
+				say, next = time.After(next), next*2
+			}
+		}
+	}
+}
+
+func waitForExit(done <-chan error) {
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+	}
 }
 
 // Bound a short tool query. The last result indicates whether it ran to completion.
 func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
-	deadline := time.Now().Add(timeout)
 	var out strings.Builder
 	c.Stdout = &out
-	code, ok := runQuery(c, deadline)
+	code, ok := runQuery(c, time.Now().Add(timeout))
 	if !ok {
 		return 0, "", false
 	}
@@ -240,46 +245,16 @@ func runQuery(c *exec.Cmd, deadline time.Time) (int, bool) {
 	c.WaitDelay = 3 * time.Second
 	tree := ownTree(c)
 	defer tree.close()
-	if endOnStop && stopping.Load() || !time.Now().Before(deadline) {
+	if endOnStop && stopping.Load() || !time.Now().Before(deadline) || tree.start(c) != nil {
 		return 0, false
 	}
-	if err := tree.start(c); err != nil {
-		return 0, false
-	}
-	done := make(chan error, 1)
-	go func() { done <- c.Wait() }()
-	timer, poll := time.NewTimer(time.Until(deadline)), time.NewTicker(100*time.Millisecond)
-	defer timer.Stop()
-	defer poll.Stop()
-	var waitErr error
-	finished := false
-wait:
-	for {
-		select {
-		case waitErr = <-done:
-			finished = true
-			break wait
-		case <-timer.C:
-			break wait
-		case <-poll.C:
-			if endOnStop && stopping.Load() {
-				break wait
-			}
-		}
-	}
+	done, waitErr, finished, _ := waitStep(c, deadline, time.Time{}, "")
 	tree.endAll(c, finished)
 	if !finished {
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-		}
+		waitForExit(done)
 		return 0, false
 	}
-	if !time.Now().Before(deadline) {
-		return 0, false
-	}
-	// An exit status is a completed command. A pipe wait failure leaves output incomplete.
-	if _, exited := waitErr.(*exec.ExitError); waitErr != nil && !exited {
+	if _, exited := waitErr.(*exec.ExitError); !time.Now().Before(deadline) || waitErr != nil && !exited {
 		return 0, false
 	}
 	return c.ProcessState.ExitCode(), true

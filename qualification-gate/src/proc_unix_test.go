@@ -7,12 +7,71 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
+
+// Read priority as the very first operation in the test program. A parent
+// changing the group after Start can lose this race on a busy Mac.
+func TestPriorityAtProcessStart(t *testing.T) {
+	n, err := syscall.Getpriority(syscall.PRIO_PROCESS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" {
+		n = 20 - n
+	}
+	floor := 19
+	if runtime.GOOS == "darwin" {
+		floor = 20
+	}
+	if os.Getenv("GATE_TEST_NICE_FLOOR") == "yes" && n != floor {
+		t.Fatalf("expected saturated priority %d, got %d", floor, n)
+	}
+	const payload = "spaces & $HOME 'quoted' = 結果"
+	if want := os.Getenv("EXPECT_TEST_NICE"); want != "" {
+		if strconv.Itoa(n) != want || os.Args[len(os.Args)-1] != payload ||
+			os.Getenv("DYLD_FALLBACK_LIBRARY_PATH") != os.Getenv("EXPECTED_LIB_DIR") ||
+			os.Getenv("gate:test-priority:TEST") != payload || os.Getenv("gate:test-priority:gate:test-priority:TEST") != "" {
+			t.Fatalf("unexpected priority (%d, want %s), argument or environment", n, want)
+		}
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "darwin" && n != floor {
+		child := exec.Command("/usr/bin/nice", "-n", "40", exe, "-test.run=^"+t.Name()+"$")
+		child.Env = append(os.Environ(), "GATE_TEST_NICE_FLOOR=yes")
+		if b, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("at minimum scheduling priority: %v, %s", err, b)
+		}
+	}
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		kind, lane string
+		want       int
+	}{
+		{"cargo", "test", min(floor, n+10)}, {"node", "test", min(floor, n+10)},
+		{"go", "test", n}, {"cargo", "build", n},
+	} {
+		lib := filepath.Join(dir, "library path")
+		env := stepEnv(nil).with("GATE_LANE", tc.lane, "GATE_KIND", tc.kind,
+			"EXPECT_TEST_NICE", strconv.Itoa(tc.want), "DYLD_FALLBACK_LIBRARY_PATH", lib,
+			"EXPECTED_LIB_DIR", lib, "gate:test-priority:TEST", payload)
+		log := filepath.Join(dir, tc.kind+"-"+tc.lane+".log")
+		code, _, late := runLogged("priority test", true, dir, env, log, 20,
+			exe, "-test.run=^"+t.Name()+"$", "--", payload)
+		if code != 0 || late {
+			t.Fatalf("%s %s exit=%d timeout=%v\n%s", tc.kind, tc.lane, code, late, readText(log))
+		}
+	}
+}
 
 // The Dell review, 1.6: what the gate starts inherits a raised limit on open files, not the one the gate found
 // (macOS gives 256). Go raises its own and hands the old one on unless the program sets it itself.
