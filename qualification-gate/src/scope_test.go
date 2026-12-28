@@ -265,7 +265,10 @@ func TestScopeSize(t *testing.T) {
 	// The same day, a Dell too busy to answer: a Go that is silent is not a Go of another version.
 	// 25 December 2026: a run keeps the history its checks read, and TOML's floats and long strings are read (11037).
 	// The same day, for speed: the packages of a repository are read once in a run, and tests run beside the compiles of other tests (11081).
-	const limit = 11081
+	// 26 December 2026: Local Gate qualification adds bounded discovery, exact Cargo selection, runner, artifact & receipt checks.
+	// 28 December 2026: RightKit parallelism. Count the complete scheduler,
+	// Cargo compatibility checks, queue protection and native release ownership.
+	const limit = 12811
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")
@@ -286,8 +289,29 @@ func TestScopeCommands(t *testing.T) {
 	text := readText("cli.go")
 	body := text[strings.Index(text, "func cliMain("):]
 	var got []string
+	for verb := range routes {
+		got = append(got, verb)
+	}
+	for verb := range directCommands {
+		got = append(got, verb)
+	}
+	// The switch keeps two historical spelling groups. Check the whole group
+	// (and count it exactly once) rather than ignoring additional spellings.
+	var aliases []string
 	for _, m := range regexp.MustCompile(`case ((?:"[^"]+"(?:, )?)+):`).FindAllStringSubmatch(body, -1) {
-		got = append(got, strings.Trim(strings.Split(m[1], ", ")[0], `"`))
+		switch m[1] {
+		case `"--version", "-V"`:
+			aliases = append(aliases, m[1]) // canonical version is already in directCommands
+			continue
+		case `"help", "--help", "-h"`:
+			aliases = append(aliases, m[1])
+			m[1] = `"help"`
+		}
+		got = append(got, strings.Trim(m[1], `"`))
+	}
+	sort.Strings(aliases)
+	if want := []string{`"--version", "-V"`, `"help", "--help", "-h"`}; !reflect.DeepEqual(aliases, want) {
+		t.Fatalf("the command aliases changed.\n got  %v\n want %v", aliases, want)
 	}
 	sort.Strings(got)
 	// "ci" added on 5 December 2026: one request to its end on a machine

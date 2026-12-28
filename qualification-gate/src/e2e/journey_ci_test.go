@@ -21,9 +21,11 @@ func TestJourneyCI(t *testing.T) {
 	note := func(name string) string { return stepCmd("step", j.ledger, name, "src.txt", "0") }
 	j.writeConfig(map[string]any{"checks": []map[string]any{check("ok", note("preflight"))},
 		"workspaces": []map[string]any{space("ws", map[string]any{"reads": []string{"src.txt", "flag.txt"}, "b": []string{note("b")}, "build": []string{note("build")},
-			"tests": []string{stepCmd("check", j.ledger, "test", "flag.txt")}})},
+			"tests":   []string{stepCmd("check", j.ledger, "test", "flag.txt")},
+			"package": []any{makes(note("package")+" && "+stepCmd("made", "archive", "packed"), "archive")}})},
 		"ci": map[string]any{"workflow": "ci.yml"}})
-	custom := startableWorkflow + "  product-action:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo keep-this-product-step\n"
+	custom := strings.Replace(startableWorkflow, "inputs.request_id }}", "inputs.request_id || github.event_name }}", 1) + "  product-action:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo keep-this-product-step\n"
+	custom = strings.Replace(custom, "expected_sha:\n", "expected_sha:\n        type: string\n", 1)
 	j.write(".github/workflows/ci.yml", custom)
 	sha := j.commit("a project with CI")
 	workflow := filepath.Join(j.repo, ".github", "workflows", "ci.yml")
@@ -68,10 +70,14 @@ func TestJourneyCI(t *testing.T) {
 		}{
 			{"no dispatch trigger", "on:\n  push:\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n", [][]string{remote, ci}, []string{"ci.yml"}},
 			{"two missing inputs", "run-name: ci ${{ inputs.request_id }}\non:\n  workflow_dispatch:\n    inputs:\n      request_id:\n        required: true\njobs: {}\n", [][]string{ci}, []string{"expected_sha", "expected_tree"}},
+			{"a run-name that renders a boolean instead of the request ID", strings.Replace(startableWorkflow, "inputs.request_id }}", "inputs.request_id == 'fixed' }}", 1), [][]string{remote, ci}, []string{"run-name"}},
 			{"a push trigger", strings.Replace(startableWorkflow, "on:\n", "on:\n  push:\n    branches: [main]\n", 1), [][]string{remote}, []string{""}},
+			{"a Boolean input for a commit SHA", strings.Replace(startableWorkflow, "expected_sha:\n", "expected_sha:\n        type: boolean\n", 1), [][]string{remote, ci}, []string{"expected_sha"}},
 			{"a pull request trigger", strings.Replace(startableWorkflow, "on:\n", "on:\n  pull_request:\n", 1), [][]string{remote}, []string{""}},
 			{"no job limit", strings.Replace(startableWorkflow, "    timeout-minutes: 5\n", "", 1), [][]string{remote}, []string{""}},
 			{"a job limit over an hour", strings.Replace(startableWorkflow, "timeout-minutes: 5", "timeout-minutes: 90", 1), [][]string{remote}, []string{""}},
+			{"a job timeout expression evaluating above an hour", strings.Replace(startableWorkflow, "timeout-minutes: 5", "timeout-minutes: ${{ 90 }}", 1), [][]string{remote, ci}, []string{"timeout"}},
+			{"no timeout below a YAML jobs key with separator whitespace", strings.Replace(strings.Replace(startableWorkflow, "jobs:\n", "jobs :\n", 1), "    timeout-minutes: 5\n", "", 1), [][]string{remote, ci}, []string{""}},
 		} {
 			j.write(".github/workflows/ci.yml", bad.text)
 			j.git("commit", "-q", "-am", bad.what)
@@ -93,9 +99,17 @@ func TestJourneyCI(t *testing.T) {
 				t.Errorf("a %s run: exit %d, want %d: %v", conclusion, code, want, doc)
 			}
 		}
+		preflightPath := filepath.Join(stageDir(t, j.envBox, sha), "preflight.json")
+		admitted := fileSHA(t, preflightPath)
 		says("in_progress " + sha)
 		going := j.start(j.repo, remote...)
 		until(t, "the run is watched", func() bool { return strings.Count(calls(), "/actions/runs/") >= 5 })
+		// Same commit, genuine standalone preflight readback: cache provenance
+		// differs even though checks do not execute again.
+		j.ask(0, "preflight", "--workspace", "ws")
+		if current := fileSHA(t, preflightPath); current == admitted {
+			t.Fatal("fixture did not replace the admitted preflight while the run was pending")
+		}
 		says("completed " + sha + " success")
 		going.passes("a run that completed while it was watched")
 		record := readResult(t, stageDir(t, j.envBox, sha), "ci-"+sha)
@@ -103,6 +117,9 @@ func TestJourneyCI(t *testing.T) {
 			record["workflow"] != "ci.yml" || record["workflow_run_id"] != float64(27100000001) || record["url"] != "https://github.com/example/app/actions/runs/27100000001" ||
 			record["run_id"] == "" || record["tree"] != j.git("rev-parse", sha+"^{tree}") {
 			t.Errorf("the receipt: %v", record)
+		}
+		if record["preflight_digest"] != admitted || record["build_digest"] != nil || record["test_digest"] != nil {
+			t.Errorf("remote receipt must bind only its local preflight: %v", record)
 		}
 		if j.noted() != "preflight" || dispatches() != before+4 {
 			t.Errorf("four requests ran %q and dispatched %d times", j.noted(), dispatches()-before)
@@ -156,16 +173,43 @@ func TestJourneyCI(t *testing.T) {
 	})
 
 	j.step("a fault of GitHub's is not held against the commit", func(t *testing.T) {
-		off := flag("gh-dispatch-fails")
-		if doc := j.ask(2, "remote"); doc["status"] != "refused" {
-			t.Errorf("a failed dispatch: %v", doc)
+		dir := stageDir(t, j.envBox, sha)
+		path := filepath.Join(dir, "ci-"+sha+".json")
+		earlierBytes := fileSHA(t, path)
+		earlierID, _ := readResult(t, dir, "ci-"+sha)["run_id"].(string)
+		if len(earlierBytes) != 64 || earlierID == "" {
+			t.Fatal("fixture requires an earlier observed hosted attempt")
 		}
-		off()
-		off = flag("gh-no-run-id")
-		j.ask(2, "remote")
-		off()
+		lastDispatch := func() (last string) {
+			for _, call := range strings.Split(calls(), "\n") {
+				if strings.Contains(call, "/dispatches") {
+					last = call
+				}
+			}
+			return last
+		}
+		for _, fault := range []string{"gh-dispatch-fails", "gh-no-run-id"} {
+			off := flag(fault)
+			before, seen := dispatches(), strings.Count(calls(), "/actions/runs/")
+			doc := j.ask(2, "remote")
+			off()
+			id, _ := at(doc, "ci", "request_id").(string)
+			why, _ := at(doc, "ci", "error").(string)
+			last := lastDispatch()
+			if doc["status"] != "refused" || id == "" || !strings.Contains(why, "verify request "+id+" before retrying") ||
+				!strings.Contains(last, "inputs[request_id]="+id+" ") || dispatches() != before+1 || strings.Count(calls(), "/actions/runs/") != seen || fileSHA(t, path) != earlierBytes {
+				t.Errorf("ambiguous %s lost its one dispatch identity or pretended known completion: %v; call=%q", fault, doc, last)
+			}
+		}
+		before := dispatches()
 		id := detached(t, j.envBox, "remote")
 		j.say(0, "wait", id, "--timeout", "2400")
+		success := readResult(t, dir, "ci-"+sha)
+		request, _ := success["run_id"].(string)
+		if request == "" || request == earlierID || !strings.Contains(lastDispatch(), "inputs[request_id]="+request+" ") ||
+			success["workflow_run_attempt"] != float64(1) || success["conclusion"] != "success" || dispatches() != before+1 {
+			t.Errorf("following acknowledged dispatch was not linked to its own successful attempt: %v", success)
+		}
 	})
 
 	j.step("ci checks, builds and tests here and then goes to GitHub", func(t *testing.T) {
@@ -179,13 +223,52 @@ func TestJourneyCI(t *testing.T) {
 				t.Errorf("%s did not run: %s", name, j.noted())
 			}
 		}
+		read := strings.Count(calls(), "/actions/runs/")
+		says("in_progress " + sha)
+		going := j.start(j.repo, ci...)
+		until(t, "CI watches after its local pair was persisted", func() bool { return strings.Count(calls(), "/actions/runs/") > read })
+		dir := stageDir(t, j.envBox, sha)
+		admitted := map[string]string{}
+		for _, stage := range []string{"preflight", "build", "test"} {
+			admitted[stage] = fileSHA(t, filepath.Join(dir, stage+".json"))
+		}
+		// The hosted observation no longer holds local workspace/receipt
+		// leases. An ordinary real fixture build writes a new local pair.
+		j.ask(0, "build", "--workspace", "ws")
+		// That build can legitimately reuse the exact preflight bytes. Change
+		// only whitespace in the disposable latest slot so Stage 1 retention
+		// is exercised independently of newly authored Build/Test receipts.
+		latest := filepath.Join(dir, "preflight.json")
+		if err := os.WriteFile(latest, append([]byte(readText(t, latest)), '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, stage := range []string{"preflight", "build", "test"} {
+			if fileSHA(t, filepath.Join(dir, stage+".json")) == admitted[stage] {
+				t.Fatalf("fixture did not replace the admitted %s receipt", stage)
+			}
+		}
 		says("completed " + sha + " success")
-		if doc := j.ask(0, "ci", "--workspace", "ws"); doc["status"] != "pass" || at(doc, "ci", "conclusion") != "success" || dispatches() != before+2 {
+		going.passes("the originally dispatched attempt completed")
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(going.out()), &doc); err != nil {
+			t.Fatalf("CI JSON: %v: %q", err, going.out())
+		}
+		if doc["status"] != "pass" || at(doc, "ci", "conclusion") != "success" || dispatches() != before+2 {
 			t.Errorf("gate ci: %v, %d dispatches", doc, dispatches()-before)
+		}
+		if strings.Contains(j.noted(), "package") {
+			t.Errorf("CI ran a declared package step outside its local build/test contract: %s", j.noted())
 		}
 		for _, name := range []string{"preflight", "build", "test", "ci-" + sha} {
 			if readResult(t, stageDir(t, j.envBox, sha), name)["commit"] != sha {
 				t.Errorf("%s.json is not this commit's", name)
+			}
+		}
+		receipt := readResult(t, dir, "ci-"+sha)
+		for _, stage := range []string{"preflight", "build", "test"} {
+			key, want := stage+"_digest", admitted[stage]
+			if receipt[key] != want || doc[key] != want {
+				t.Errorf("CI receipt does not bind the admitted %s bytes: stored %v, presented %v, want %s", stage, receipt[key], doc[key], want)
 			}
 		}
 		says("completed " + sha + " failure")
@@ -202,7 +285,8 @@ func TestJourneyCI(t *testing.T) {
 	j.step("a commit that fails here is not sent", func(t *testing.T) {
 		before := dispatches()
 		j.write("flag.txt", "BAD\n")
-		j.commit("a failing test")
+		failing := j.commit("a failing test")
+		j.git("update-ref", "refs/remotes/origin/main", failing) // the local test must be reached after branch admission
 		if doc := j.ask(1, "ci", "--workspace", "ws"); doc["status"] != "fail" || doc["ci"] != nil || dispatches() != before {
 			t.Errorf("gate ci with a failing test: %v, %d dispatches", doc, dispatches()-before)
 		}
@@ -239,6 +323,11 @@ func TestJourneyRemoteRunsSideBySide(t *testing.T) {
 	trees := 0
 	ask := func(sha string) *run {
 		trees++
+		branch := "branch-" + sha
+		j.git("update-ref", "refs/remotes/origin/"+branch, sha)
+		if err := os.WriteFile(filepath.Join(gh, "gh-"+branch+"-head"), []byte(sha+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		dir := filepath.Join(j.tmp, fmt.Sprintf("tree-%d", trees))
 		j.git("worktree", "add", "-q", "--detach", dir, sha)
 		return j.start(dir, "remote", "--json")
@@ -414,6 +503,6 @@ func TestJourneyAWatchedRunOutlastsALimit(t *testing.T) {
 		if code := going.ends(); code == 0 || time.Since(began) > 30*time.Second {
 			t.Errorf("a cancelled wait: exit %d after %s", code, time.Since(began))
 		}
-		contains(t, "what a person is told", going.out(), "stopped watching run 27100000001", "the run goes on at https://github.com/example/app/actions/runs/27100000001")
+		contains(t, "what a person is told", going.out(), "stopped watching run 27100000001", "the run is at https://github.com/example/app/actions/runs/27100000001")
 	})
 }

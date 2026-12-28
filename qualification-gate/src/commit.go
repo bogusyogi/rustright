@@ -3,7 +3,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -11,28 +10,25 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Variables that would point git at some other repository. The gate's own git calls never inherit them.
 var gitOwn = map[string]bool{"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_INDEX_FILE": true,
 	"GIT_OBJECT_DIRECTORY": true, "GIT_COMMON_DIR": true, "GIT_NAMESPACE": true,
-	"GIT_PREFIX": true}
+	"GIT_PREFIX": true, "GIT_NO_REPLACE_OBJECTS": true, "GIT_REPLACE_REF_BASE": true}
 
 func gitEnv(extra map[string]string) []string {
-	var env []string
-	for _, kv := range os.Environ() {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		if !gitOwn[strings.ToUpper(name)] {
-			env = append(env, kv)
-		}
-	}
+		return gitOwn[strings.ToUpper(name)]
+	})
 	for k, v := range extra {
 		env = append(env, k+"="+v)
 	}
-	return env
+	return append(env, "GIT_NO_REPLACE_OBJECTS=1")
 }
 
 // fixedAnswers holds, for this process, what git answered to questions whose answer cannot change: where a repository keeps its git files, and what a commit named by its
@@ -40,24 +36,50 @@ func gitEnv(extra map[string]string) []string {
 var fixedAnswers sync.Map
 
 func fixed(env map[string]string, stdin string, args []string) bool {
-	named := func(text string) bool {
-		_, err := hex.DecodeString(text[:min(len(text), 40)])
-		return len(text) >= 40 && err == nil
-	}
-	switch {
-	case len(env) > 0 || len(args) < 2:
+	if len(env) > 0 || len(args) < 2 || stdin != "" {
 		return false
-	case args[0] == "rev-parse" && (args[1] == "--git-common-dir" || args[1] == "--absolute-git-dir"):
-		return true
-	case args[0] == "cat-file" && args[1] == "--batch-check":
-		return stdin != "" && !slices.ContainsFunc(splitLines(stdin), func(q string) bool { return !named(q) })
 	}
-	return (args[0] == "ls-tree" || args[0] == "show" || args[0] == "rev-parse") && slices.ContainsFunc(args[1:], named)
+	if args[0] == "ls-tree" {
+		if sep := slices.Index(args, "--"); sep >= 2 {
+			args = args[:sep]
+		}
+	}
+	last := args[len(args)-1]
+	switch args[0] {
+	case "rev-parse":
+		if len(args) == 2 && (last == "--git-common-dir" || last == "--absolute-git-dir") {
+			return true
+		}
+		if strings.HasSuffix(last, "^{tree}") {
+			last = strings.TrimSuffix(last, "^{tree}")
+		} else {
+			last = strings.TrimSuffix(last, "^{commit}")
+		}
+	case "show":
+		last, _, _ = strings.Cut(last, ":")
+	case "ls-tree":
+	default:
+		return false
+	}
+	for _, flag := range args[1 : len(args)-1] {
+		if !slices.Contains([]string{"-r", "-t", "-z", "--verify", "--quiet", "--full-tree", "--name-only"}, flag) {
+			return false
+		}
+	}
+	_, err := hex.DecodeString(last)
+	return (len(last) == 40 || len(last) == 64) && err == nil
 }
 
 func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {
+	return gitRunUntil(repo, env, stdin, 0, args...)
+}
+
+func gitRunUntil(repo string, env map[string]string, stdin string, deadline float64, args ...string) (string, error) {
+	if deadline != 0 && now() >= deadline {
+		return "", fmt.Errorf("Git deadline reached")
+	}
 	key := repo + "\x00" + strings.Join(args, "\x00") + "\x00" + stdin
-	if known, ok := fixedAnswers.Load(key); ok {
+	if known, ok := fixedAnswers.Load(key); len(env) == 0 && ok {
 		return known.(string), nil
 	}
 	c := exec.Command(gitProgram(), append([]string{"-C", repo}, args...)...)
@@ -67,10 +89,23 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 	}
 	var out, errOut bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errOut
-	if quiet(c); !slices.Contains(args, "status") && !slices.Contains(args, "add") { // these may run a filter of the repository's, which would open a window
-		noConsole(c)
+	quiet(c)
+	var err error
+	if deadline != 0 {
+		code, text, finished := capture(c, time.Duration((deadline-now())*float64(time.Second)))
+		if !finished {
+			return "", fmt.Errorf("Git did not finish %s", args[0])
+		}
+		out.WriteString(text)
+		if code != 0 {
+			err = &exec.ExitError{ProcessState: c.ProcessState}
+		}
+	} else {
+		if !slices.Contains(args, "status") && !slices.Contains(args, "add") { // these may run a filter of the repository's, which would open a window
+			noConsole(c)
+		}
+		err = c.Run()
 	}
-	err := c.Run()
 	if err != nil {
 		if _, ok := err.(*exec.ExitError); !ok {
 			return "", fmt.Errorf("git could not be started: %v", err)
@@ -84,7 +119,26 @@ func gitRun(repo string, env map[string]string, stdin string, args ...string) (s
 		}
 		return "", fmt.Errorf("%s", msg)
 	}
+	// A full id for one object format can be a moving ref in another.
+	if len(env) == 0 && len(args) > 1 && args[0] == "rev-parse" && (args[1] == "HEAD" || strings.HasSuffix(args[len(args)-1], "^{commit}") || strings.HasSuffix(args[len(args)-1], "^{tree}")) {
+		id := strings.TrimSpace(out.String())
+		if _, err := hex.DecodeString(id); err == nil && (len(id) == 40 || len(id) == 64) {
+			fixedAnswers.Store(repo+"\x00object-width", len(id))
+		}
+	}
 	if fixed(env, stdin, args) {
+		if args[1] != "--git-common-dir" && args[1] != "--absolute-git-dir" {
+			width, _ := fixedAnswers.Load(repo + "\x00object-width")
+			end := len(args)
+			if sep := slices.Index(args, "--"); sep >= 2 {
+				end = sep
+			}
+			id, _, _ := strings.Cut(args[end-1], ":")
+			id, _, _ = strings.Cut(id, "^")
+			if width != len(id) {
+				return out.String(), nil
+			}
+		}
 		fixedAnswers.Store(key, out.String())
 	}
 	return out.String(), nil
@@ -107,9 +161,9 @@ func gitLine(repo string, args ...string) (string, error) {
 }
 
 // toplevel also asks where the repository keeps its git files: every run wants to know, and one process answers all three.
-func toplevel(path string) (string, error) {
-	out, err := gitLine(path, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir")
-	said := splitLines(out)
+func toplevel(path string, deadline float64) (string, error) {
+	out, err := gitRunUntil(path, nil, "", deadline, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir")
+	said := splitLines(strings.TrimSpace(out))
 	if err != nil || len(said) != 3 {
 		return "", either(err != nil, err, fmt.Errorf("git answered %q for its folders", out))
 	}
@@ -125,8 +179,9 @@ func toplevel(path string) (string, error) {
 	return top, err
 }
 
-func headOf(repo string) (string, error) {
-	sha, err := gitLine(repo, "rev-parse", "HEAD")
+func headOf(repo string, deadline float64) (string, error) {
+	sha, err := gitRunUntil(repo, nil, "", deadline, "rev-parse", "HEAD")
+	sha = strings.TrimSpace(sha)
 	if err == nil {
 		fixedAnswers.Store(repo+"\x00cat-file\x00-t\x00"+sha+"\x00", "commit")
 	}
@@ -135,33 +190,42 @@ func headOf(repo string) (string, error) {
 
 // diskID names the files a run works on, as they are on disk: HEAD when the folder is as HEAD has it, and else the id git gives those files.
 // Adrian, 22 December 2026: "go back to just building ... on the ... disk"; a commit "means nothing. It lives only in git". Nothing has to be committed.
-func diskID(repo string) (string, error) {
-	head, err := headOf(repo)
+func diskID(repo string, deadline float64) (string, error) {
+	head, err := headOf(repo, deadline)
 	if err != nil { // no commit yet
-		return diskTree(repo)
+		return diskTree(repo, deadline)
 	}
-	tree, err := treeOf(repo, head)
+	tree, err := gitRunUntil(repo, nil, "", deadline, "rev-parse", head+"^{tree}")
 	if err != nil {
 		return "", err
 	}
-	files, err := folderDiffers(repo, tree)
+	files, err := folderDiffers(repo, strings.TrimSpace(tree), deadline)
 	if err != nil || len(files) == 0 {
 		return head, err
 	}
-	return diskTree(repo)
+	return diskTree(repo, deadline)
 }
 
 // filesAsked is the id of what a request is about: the revision it names, or the files on disk.
-func filesAsked(repo, rev string) (string, error) {
-	if rev != "" {
-		return resolveRev(repo, rev)
+func filesAsked(repo, rev string, deadline float64) (string, error) {
+	if rev == "" {
+		return diskID(repo, deadline)
 	}
-	return diskID(repo)
+	sha, err := gitRunUntil(repo, nil, "", deadline, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	if err == nil {
+		fixedAnswers.Store(repo+"\x00cat-file\x00-t\x00"+strings.TrimSpace(sha)+"\x00", "commit")
+	} else if raw, hexErr := hex.DecodeString(rev); hexErr == nil && len(raw) >= 20 {
+		sha, err = gitRunUntil(repo, nil, "", deadline, "rev-parse", "--verify", "--quiet", rev+"^{tree}")
+	}
+	return strings.TrimSpace(sha), err
 }
 
 // diskTree is git's id for the files on disk, less the ignored ones. git reads them through an index of the gate's own: the caller's is not touched.
-func diskTree(repo string) (string, error) {
-	own, err := gitLine(repo, "rev-parse", "--absolute-git-dir")
+func diskTree(repo string, deadline float64) (string, error) {
+	run := func(env map[string]string, stdin string, args ...string) (string, error) {
+		return gitRunUntil(repo, env, stdin, deadline, args...)
+	}
+	own, err := run(nil, "", "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return "", err
 	}
@@ -171,7 +235,7 @@ func diskTree(repo string) (string, error) {
 	}
 	defer os.RemoveAll(dir)
 	index := filepath.Join(dir, "index")
-	theirs := filepath.Join(filepath.FromSlash(own), "index")
+	theirs := filepath.Join(filepath.FromSlash(strings.TrimSpace(own)), "index")
 	if made, err := os.Stat(theirs); err == nil { // with it git reads again only what changed
 		known, err := os.ReadFile(theirs)
 		if err == nil {
@@ -185,22 +249,22 @@ func diskTree(repo string) (string, error) {
 		}
 	}
 	env := map[string]string{"GIT_INDEX_FILE": index}
-	listed, err := gitRun(repo, env, "", "ls-files", "-v", "-z")
+	listed, err := run(env, "", "ls-files", "-v", "-z")
 	if err != nil {
 		return "", err
 	}
 	if hidden := hiddenIn(listed); len(hidden) > 0 { // git was told not to look at these; a build does
 		names := strings.Join(hidden, "\x00") + "\x00"
 		for _, flag := range []string{"--no-assume-unchanged", "--no-skip-worktree"} {
-			if _, err := gitRun(repo, env, names, "update-index", flag, "-z", "--stdin"); err != nil {
+			if _, err := run(env, names, "update-index", flag, "-z", "--stdin"); err != nil {
 				return "", err
 			}
 		}
 	}
-	if _, err := gitRun(repo, env, "", append([]string{"-c", "advice.addEmbeddedRepo=false", "-c", "core.safecrlf=false", "add", "--all", "--", "."}, notCounted...)...); err != nil {
+	if _, err := run(env, "", append([]string{"-c", "advice.addEmbeddedRepo=false", "-c", "core.safecrlf=false", "add", "--all", "--", "."}, notCounted...)...); err != nil {
 		return "", fmt.Errorf("could not read the files on disk: %w", err)
 	}
-	tree, err := gitRun(repo, env, "", "write-tree")
+	tree, err := run(env, "", "write-tree")
 	return strings.TrimSpace(tree), err
 }
 
@@ -217,15 +281,6 @@ func hiddenIn(listing string) (files []string) {
 // notCounted is what no step reads and no run answers for: the gate's own staged inputs and Legion's notes.
 var notCounted = []string{":(exclude,glob)**/.gate-inputs/**", ":(exclude,glob)**/.legion/**"}
 
-// resolveRev is the commit a caller names, or the files of one that diskID named to a run in the background.
-func resolveRev(repo, rev string) (string, error) {
-	sha, err := gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
-	if raw, hexErr := hex.DecodeString(rev); err != nil && hexErr == nil && len(raw) >= 20 {
-		return gitLine(repo, "rev-parse", "--verify", "--quiet", rev+"^{tree}")
-	}
-	return sha, err
-}
-
 func commonDir(repo string) (string, error) {
 	common, err := gitLine(repo, "rev-parse", "--git-common-dir")
 	if err != nil {
@@ -241,8 +296,8 @@ func commonDir(repo string) (string, error) {
 func treeOf(repo, sha string) (string, error) { return gitLine(repo, "rev-parse", sha+"^{tree}") }
 
 // Report tracked and unignored local changes without including them in the run.
-func dirty(repo string) ([]string, error) {
-	out, err := git(repo, "status", "--porcelain")
+func dirty(repo string, deadline float64) ([]string, error) {
+	out, err := gitRunUntil(repo, nil, "", deadline, "--no-optional-locks", "status", "--porcelain")
 	return strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }), err
 }
 
@@ -256,8 +311,7 @@ func repoKey(repo string) (string, error) {
 	if len(path) > 1 && path[1] == ':' {
 		path = strings.ToLower(path[:1]) + path[1:]
 	}
-	sum := sha256.Sum256([]byte(path))
-	return hex.EncodeToString(sum[:])[:16], nil
+	return sha256Hex([]byte(path))[:16], nil
 }
 
 func cleanPath(path string) string {
@@ -269,14 +323,11 @@ func cleanPath(path string) string {
 }
 
 func cleanOrDot(path string) string {
-	if c := cleanPath(path); c != "" && c != "." {
-		return c
-	}
-	return "."
+	c := cleanPath(path)
+	return either(c == "", ".", c)
 }
 
-// objectIDs is git's id for each path at that commit: a blob id for a file, a tree id for a folder. A path that does not exist gets "absent", so adding the file later
-// changes the answer.
+// objectIDs returns the immutable cache identity for each path, or "absent".
 func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
@@ -284,7 +335,7 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	entries, err := commitEntries(repo, sha)
 	if err != nil {
 		return nil, err
-	} else if _, err := lsFiles(repo, sha, paths); err != nil {
+	} else if _, err := indexedFiles(entries, paths, false); err != nil {
 		return nil, err
 	}
 	result := make([][2]string, len(paths))
@@ -302,29 +353,30 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	return result, nil
 }
 
-// commitEntries is everything at that commit, folders included, by path: (type, id, mode). One git call for the commit.
-func commitEntries(repo, sha string) (map[string][3]string, error) {
-	text, err := git(repo, "ls-tree", "-r", "-t", "-z", sha)
+func commitEntries(repo, sha string, budget ...float64) (map[string][3]string, error) {
+	text, err := gitRunUntil(repo, nil, "", deadlineOf(budget), "ls-tree", "-r", "-t", "-z", sha)
 	if err != nil {
 		return nil, err
 	}
-	entries := map[string][3]string{}
-	for _, item := range strings.Split(text, "\x00") {
-		if meta, path, ok := strings.Cut(item, "\t"); ok {
-			if parts := strings.Fields(meta); len(parts) == 3 {
-				entries[path] = [3]string{parts[1], parts[2], parts[0]}
-			}
+	entries := map[string][3]string{} // path: (type, id, mode), including folders
+	for item := range strings.SplitSeq(text, "\x00") {
+		meta, path, ok := strings.Cut(item, "\t")
+		if parts := strings.Fields(meta); ok && len(parts) == 3 {
+			entries[path] = [3]string{parts[1], parts[2], parts[0]}
 		}
 	}
 	return entries, nil
 }
 
-// lsFiles is every file under those paths at that commit, as (path, blob id). A submodule under them is an error.
 func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 	entries, err := commitEntries(repo, sha)
 	if err != nil {
 		return nil, err
 	}
+	return indexedFiles(entries, paths, true)
+}
+
+func indexedFiles(entries map[string][3]string, paths []string, collect bool) ([][2]string, error) {
 	var names []string
 	for _, path := range paths {
 		names = append(names, cleanOrDot(path))
@@ -334,7 +386,7 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 	}
 	var out [][2]string
 	for path, entry := range entries {
-		if !under(path) {
+		if !collect && entry[0] != "commit" || !under(path) {
 			continue
 		} else if entry[0] == "commit" {
 			return nil, fmt.Errorf("%s is a submodule: the gate reads only the commit's own files", path)
@@ -342,7 +394,7 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 			out = append(out, [2]string{path, entry[2] + ":" + entry[1]})
 		}
 	}
-	sort.Slice(out, func(a, b int) bool { return out[a][0] < out[b][0] })
+	slices.SortFunc(out, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
 	return out, nil
 }
 

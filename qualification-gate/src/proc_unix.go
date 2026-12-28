@@ -41,18 +41,6 @@ func procStat(pid int) (string, []string) {
 	return "", nil
 }
 
-// Bind process numbers to their start times. An unknown start is zero.
-func started(pid int) int64 {
-	if _, fields := procStat(pid); len(fields) > 19 {
-		n, _ := strconv.ParseInt(fields[19], 10, 64)
-		return n
-	}
-	if t, perr := time.Parse("Mon Jan _2 15:04:05 2006", leaderStart(pid)); perr == nil {
-		return t.Unix()
-	}
-	return 0
-}
-
 // An alternate shell may create its own session. On cancellation, observe current descendants before the live step leader loses its children. Read only numeric
 // identities and system start times, never command strings.
 func detached(root int) map[int]string {
@@ -123,8 +111,12 @@ func ownsTrees() bool { return true }
 
 // Retain the display time but bind Linux ownership to start ticks since boot.
 // Even a missing process listing or a clock change must not alter that identity.
-func leaderStart(pid int) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func leaderStart(pid int, limits ...time.Time) string {
+	budget := 3 * time.Second
+	if len(limits) > 0 {
+		budget = min(budget, time.Until(limits[0]))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "ps", "-o", "lstart=", either(runtime.GOOS == "linux", "-q", "-p"), strconv.Itoa(pid))
 	cmd.Env, cmd.WaitDelay = append(os.Environ(), "LC_ALL=C"), time.Second // one spelling of the time, whoever asks
@@ -169,21 +161,10 @@ func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Env = env
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := c.Start(); err != nil {
-		return nil, err
-	}
-	gone := make(chan struct{})
-	go func() { _ = c.Wait(); close(gone) }()
-	return gone, nil
+	return detachedDone(c, c.Start())
 }
 
-// Kernel file locks are released on process exit.
-type OsLock struct {
-	path string
-	last bool // it goes behind everyone who waits, whenever its run came
-	f    *os.File
-	lockFault
-}
+type lockHandle = *os.File
 
 func (l *OsLock) acquire() bool {
 	_ = os.MkdirAll(filepath.Dir(l.path), 0o755)
@@ -202,14 +183,19 @@ func (l *OsLock) acquire() bool {
 		return false
 	}
 	l.note(nil)
-	l.f = f
+	l.handle = f
 	return true
 }
 
-func (l *OsLock) release() {
-	if l.f != nil {
-		l.f.Close()
-		l.f = nil
+func closeLock(h lockHandle) { _ = h.Close() }
+
+// Keep the lock through cleanup; SameFile detects prior substitution, not concurrent external rename.
+func (l *OsLock) discardTicket() {
+	defer l.release()
+	opened, a := l.handle.Stat()
+	named, b := os.Lstat(l.path)
+	if a == nil && b == nil && os.SameFile(opened, named) {
+		_ = os.Remove(l.path)
 	}
 }
 

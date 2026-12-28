@@ -2,7 +2,7 @@
 
 **Date:** 17 December 2026  
 **Status:** Live in Production across macOS (`darwin-arm64` / `darwin-amd64`), Windows (`windows-amd64`), Linux (`linux-amd64` / `linux-arm64`), and GitHub Releases ([`v0.6.3`](https://github.com/bogusyogi/rustright/releases/tag/v0.6.3))  
-**Related:** [README.md](../README.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [right-release.config.mjs](../right-release.config.mjs)
+**Related:** [README.md](../README.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [right-direct.json](../right-direct.json)
 
 ---
 

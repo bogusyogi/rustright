@@ -5,12 +5,12 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -68,7 +68,57 @@ func ownedStep(node any) string {
 }
 
 // standardRulesID is in the row's cache key: raise it when a rule changes what passes.
-const standardRulesID = "gate-standard/5"
+const standardRulesID = "gate-standard/7"
+
+// Only the shared generator may name the platform signing tools. Presence
+// of the release modules does not make every other script a release tool.
+func nativeRightKit(files map[string]bool, read func(string) string) bool {
+	const owner = "crates/rightkit-ownership/Cargo.toml"
+	if !files[owner] {
+		return false
+	}
+	for _, tool := range []string{"right-stage", "right-publish"} {
+		mod := tool + "/go.mod"
+		if !files[mod] {
+			return false
+		}
+		line, _, _ := strings.Cut(strings.TrimSpace(read(mod)), "\n")
+		if strings.TrimSpace(line) != "module github.com/bogusyogi/rightkit/"+tool {
+			return false
+		}
+	}
+	doc, err := discover.ParseTOML(read(owner))
+	pkg, _ := doc["package"].(map[string]any)
+	return err == nil && pkg["name"] == "rightkit-ownership"
+}
+
+func rightKitPackage(read func(string) string, id string) bool {
+	var manifest struct{ Name string }
+	return path.Base(id) == id && id != "." && id != ".." && !strings.Contains(id, `\`) &&
+		json.Unmarshal([]byte(read("packages/"+id+"/package.json")), &manifest) == nil && manifest.Name == "@rightkit/"+id
+}
+
+// These library archives are not app installers. Filter only a manifest's
+// own pnpm pack steps, leaving all other app and package rules in force.
+func allowLibraryArchives(conf map[string]any, read func(string) string) {
+	workspaces, _ := conf["workspace"].(map[string]any)
+	for id, value := range workspaces {
+		w, _ := value.(map[string]any)
+		steps, _ := w["package"].([]any)
+		if len(steps) == 0 || w["kind"] != "node" || w["dir"] != "packages/"+id || !rightKitPackage(read, id) {
+			continue
+		}
+		out := "rightkit-" + id + ".tgz"
+		if !slices.ContainsFunc(steps, func(step any) bool {
+			item, _ := step.(map[string]any)
+			outputs, _ := item["outputs"].([]any)
+			cmd, _ := item["cmd"].(string)
+			return len(outputs) != 1 || outputs[0] != out || (cmd != `pnpm pack --out "$GATE_TARGET_DIR/`+out+`"` && cmd != `pnpm pack --out "%GATE_TARGET_DIR%\`+out+`"`)
+		}) {
+			delete(w, "package")
+		}
+	}
+}
 
 // stdReviewedScript is the one build script allowed to run git: RightKit's crates/rightkit-context-runtime/build.rs, by its reviewed bytes.
 const stdReviewedScript = "b6818d60ab51c8fa3b96bd7edaaa0a3b0c4a59a04062cdb61a959f6de3494d71"
@@ -80,22 +130,9 @@ const (
 
 // isFixturePath reports paths inside testdata/fixture/vendor folders that the gate never builds (as discover.go).
 func isFixturePath(rel string) bool {
-	for _, part := range strings.Split(path.Clean(rel), "/") {
-		switch part {
-		case "testdata", "fixtures", "probes", "third_party", "vendor", "dogfood":
-			return true
-		}
-	}
-	return false
-}
-
-func stdSorted(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for k := range set {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
+	return slices.ContainsFunc(strings.Split(path.Clean(rel), "/"), func(part string) bool {
+		return slices.Contains([]string{"testdata", "fixtures", "probes", "third_party", "vendor", "dogfood"}, part)
+	})
 }
 
 // stdPlain is a TOML text with each line spelled one way: 'a' as "a", one space each side of the first =, and no comment behind it.
@@ -137,11 +174,6 @@ func stdPlain(text string) string {
 // stdProfiles is the lines of every [profile.*] table of a Cargo.toml, by the table's name.
 func stdProfiles(text string) map[string][]string {
 	found, name, bare := map[string][]string{}, "", false
-	table := func(n string) {
-		if _, again := found[n]; !again {
-			found[n] = []string{}
-		}
-	}
 	for _, line := range strings.Split(stdPlain(text), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
@@ -149,7 +181,9 @@ func stdProfiles(text string) map[string][]string {
 			if m := stdProfile.FindStringSubmatch(line); m != nil {
 				if bare = m[1] == ""; !bare { // a bare [profile] holds its profiles as dotted keys
 					name = strings.ReplaceAll(m[1], " ", "")
-					table(name)
+					if found[name] == nil {
+						found[name] = []string{}
+					}
 				}
 			}
 		} else if line != "" && !strings.HasPrefix(line, "#") {
@@ -157,7 +191,6 @@ func stdProfiles(text string) map[string][]string {
 				key, value, _ := strings.Cut(line, "=")
 				if sub, rest, dotted := strings.Cut(strings.TrimSpace(key), "."); dotted {
 					sub = strings.Trim(strings.TrimSpace(sub), `"'`)
-					table(sub)
 					found[sub] = append(found[sub], strings.Join(strings.Fields(strings.TrimSpace(rest)+" = "+strings.TrimSpace(value)), " "))
 				}
 			} else if name != "" {
@@ -178,8 +211,7 @@ func stdCode(text string, re *regexp.Regexp) bool {
 				code = code[2:]
 			}
 			_, rest, closed := strings.Cut(code, "*/")
-			inBlock = !closed
-			code = strings.TrimSpace(rest)
+			code, inBlock = strings.TrimSpace(rest), !closed
 			if !closed {
 				break
 			}
@@ -227,16 +259,11 @@ func standardRules(repo string, files map[string]bool, read func(string) string)
 	if files[retiredConfig] {
 		return nil, fmt.Errorf("%s", retiredMessage)
 	}
-	name := ""
 	plan, source, found, err := discover.Discover(files, read)
 	if err != nil {
 		return nil, err
 	}
-	text := plan
-	if name = source; !found {
-		text = "{}"
-	}
-	return standardRulesOnPlan(repo, files, read, name, text)
+	return standardRulesOnPlan(repo, files, read, source, either(found, plan, "{}"))
 }
 
 // standardRulesOnPlan holds the files to the standard, given the step list (JSON) they resolve to.
@@ -253,7 +280,9 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			broken = append(broken, line)
 		}
 	}
-	all := stdSorted(files)
+	all := slices.Sorted(maps.Keys(files))
+	releaseTools := files["qualification-gate/src/main.go"] || files["packages/release/release.mjs"]
+	native := nativeRightKit(files, read)
 	committed := func(p string) bool {
 		p = strings.Trim(path.Clean(p), "/")
 		return files[p] || slices.ContainsFunc(all, func(f string) bool { return strings.HasPrefix(f, p+"/") })
@@ -286,7 +315,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			if why := cargoProblem(cmd, either(n < len(ws.Tests), "test", "build")); why != "" { // P6: every Cargo command of every step
 				say("P6", "workspace %s: %q %s", ws.ID, cmd, why)
 			}
-			if cmd, _ := stdStep(raw); stdCompiles.MatchString(cmd) && strings.Contains(cmd, "--all-features") {
+			if stdCompiles.MatchString(cmd) && strings.Contains(cmd, "--all-features") {
 				say("P4", "workspace %s: %q compiles with --all-features; name the features it needs", ws.ID, cmd)
 			}
 		}
@@ -294,15 +323,10 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			continue
 		}
 		locked, cargo := false, false
+		prefix := either(base != "", base+"/", "")
 		for _, rel := range all {
-			inner := rel
-			if base != "" {
-				if !strings.HasPrefix(rel, base+"/") {
-					continue
-				}
-				inner = rel[len(base)+1:]
-			}
-			if strings.Count(inner, "/") > 1 {
+			inner, within := strings.CutPrefix(rel, prefix)
+			if !within || strings.Count(inner, "/") > 1 {
 				continue
 			}
 			// a Cargo root: the manifest at the workspace's folder, or, with none there, a workspace's manifest one below
@@ -318,16 +342,13 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	}
 
 	// P1, P5: one release profile in every Cargo root the workspaces compile, and no other profile.
-	for _, rel := range stdSorted(setOfKeys(manifests)) {
+	for _, rel := range slices.Sorted(maps.Keys(manifests)) {
 		tables := stdProfiles(manifests[rel])
-		for _, name := range stdSorted(setOfKeys(tables)) {
-			var own []string
-			for _, line := range tables[name] {
-				if !stdDefaults[line] && !(name == "release" && line == stdRelease) {
-					own = append(own, line)
-				}
-			}
-			sort.Strings(own)
+		for _, name := range slices.Sorted(maps.Keys(tables)) {
+			own := slices.DeleteFunc(slices.Clone(tables[name]), func(line string) bool {
+				return stdDefaults[line] || name == "release" && line == stdRelease
+			})
+			slices.Sort(own)
 			if name != "release" && !strings.HasPrefix(name, "release.package") {
 				say("P5", "%s: [profile.%s] is not allowed: release only (D7)", rel, name)
 			} else if len(own) > 0 {
@@ -406,14 +427,13 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		if script && !data && stdCode(body, stdTarget) {
 			say("R3", "%s names target/release: what a build made is found through CARGO_TARGET_DIR or the gate's outputs", rel)
 		}
-		// R4: signing, notarization and installers are @rightkit/release's; RightKit and the gate itself are their home.
+		// R4: signing, notarization and installers belong to RightKit.
 		// Legion's three pre-0.6.104 signing scripts are grandfathered only until its direct-release migration (BUILD-PACKAGING-STANDARD §5).
 		legionLegacySign := files["cmd/legion/main.go"] && (rel == ".github/workflows/go.yml" || rel == "scripts/ci/sign_macos.sh" || rel == "scripts/ci/sign_windows.ps1")
 		swiftRightLegacySign := files["packages/SwiftRightBridge/guard/rightkit-pin.json"] && (rel == ".github/workflows/release-candidate.yml" || rel == "scripts/release/finalize.mjs" || strings.HasPrefix(rel, "qualification/") || strings.HasPrefix(rel, "factory/"))
-		if script && !legionLegacySign && !swiftRightLegacySign && (path.Ext(rel) != ".json" || strings.HasPrefix(base, "tauri")) && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
-			if stdCode(body, stdBespoke) {
-				say("R4", "%s runs %s itself: signing, notarization and installers go through @rightkit/release", rel, stdBespoke.FindString(body))
-			}
+		ciGenerator := native && rel == "packages/ci/manifest.mjs" && rightKitPackage(read, "ci")
+		if script && !ciGenerator && !legionLegacySign && !swiftRightLegacySign && (path.Ext(rel) != ".json" || strings.HasPrefix(base, "tauri")) && path.Ext(rel) != ".rs" && !releaseTools && stdCode(body, stdBespoke) {
+			say("R4", "%s runs %s itself: signing, notarization and installers go through RightKit release tools", rel, stdBespoke.FindString(body))
 		}
 	}
 	if rust && !pinned {
@@ -423,11 +443,13 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		say("W1", "%s names a compiler wrapper or sccache", name)
 	}
 	conf, _ := discover.ParseTOML(read(".gate.toml"))
-	ready := false // R5 holds for an app on @rightkit/release 0.6.120 or later, which derives what it refuses
-	for name := range files {
-		ready = ready || slices.Contains([]string{"right-release.config.json", "right-release.config.mjs"}, path.Base(name)) && discover.RightKitReady(read, path.Dir(name))
+	ready := slices.ContainsFunc(all, func(name string) bool { // R5 holds for apps on @rightkit/release 0.6.120 or later
+		return slices.Contains([]string{"right-release.config.json", "right-release.config.mjs"}, path.Base(name)) && discover.RightKitReady(read, path.Dir(name))
+	})
+	if ready && native {
+		allowLibraryArchives(conf, read)
 	}
-	if owned := ownedStep(conf); owned != "" && ready && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
+	if owned := ownedStep(conf); owned != "" && ready && !releaseTools {
 		say("R5", ".gate.toml names %q: the gate derives the unsigned app build from right-release.config and the journeys build from journeys.toml; an app declares no package step; delete it", owned)
 	}
 	// R1 (rustright#35): a local package left in a lock file after its manifest was removed. The commit's packages are its manifests outside fixture folders and every crate
@@ -453,23 +475,14 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 
 var stdLockName = regexp.MustCompile(`(?m)^name = "([^"]+)"`)
 
-func setOfKeys[V any](m map[string]V) map[string]bool {
-	out := map[string]bool{}
-	for k := range m {
-		out[k] = true
-	}
-	return out
-}
-
 // stdManifest is the package a Cargo.toml in dir names, the committed manifests its paths reach, and whether a path in it leaves the commit's files.
 func stdManifest(text, dir string, files map[string]bool) (name string, leaves bool, reached []string) {
 	doc, err := discover.ParseTOML(text)
 	if err != nil {
 		return "", true, nil
 	}
-	if pkg, ok := doc["package"].(map[string]any); ok {
-		name, _ = pkg["name"].(string)
-	}
+	pkg, _ := doc["package"].(map[string]any)
+	name, _ = pkg["name"].(string)
 	var walk func(v any)
 	walk = func(v any) {
 		switch t := v.(type) {
@@ -540,6 +553,14 @@ func standardCommit(repo, sha string) ([]string, error) {
 	return broken, err
 }
 
+// standardReport gives the same diagnostics for direct and preflight standard checks.
+func standardReport(broken []string) (string, int) {
+	if len(broken) != 0 {
+		return strings.Join(broken, "\n") + fmt.Sprintf("\napp standard: %d rule(s) broken\n", len(broken)), exitFailed
+	}
+	return "app standard: met\n", exitOK
+}
+
 // standardRow runs the standard as a preflight row: its lines in the row's log, exit 1 for a rule broken.
 func standardRow(repo, sha, logPath string, noCargo bool) outcome {
 	began := time.Now()
@@ -547,11 +568,9 @@ func standardRow(repo, sha, logPath string, noCargo bool) outcome {
 	if noCargo {
 		broken = slices.DeleteFunc(broken, func(line string) bool { return strings.Contains(line, "remains in Cargo.lock") })
 	}
-	text, code := "app standard: met\n", 0
+	text, code := standardReport(broken)
 	if err != nil {
-		text, code = "gate standard: "+err.Error()+"\n", 2
-	} else if len(broken) > 0 {
-		text, code = strings.Join(broken, "\n")+fmt.Sprintf("\napp standard: %d rule(s) broken\n", len(broken)), 1
+		text, code = "gate standard: "+err.Error()+"\n", exitUsage
 	}
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
 	_ = os.WriteFile(logPath, []byte(text), 0o644)
@@ -566,7 +585,7 @@ func cmdStandard(args []string) int {
 		return exitUsage
 	}
 	var broken []string
-	files, err := filesAsked(repo, "")
+	files, err := filesAsked(repo, "", 0)
 	if err == nil {
 		broken, err = standardCommit(repo, files)
 	}
@@ -574,13 +593,7 @@ func cmdStandard(args []string) int {
 		eprint("gate standard: " + err.Error())
 		return exitUsage
 	}
-	for _, line := range broken {
-		fmt.Println(line)
-	}
-	if len(broken) > 0 {
-		fmt.Printf("app standard: %d rule(s) broken\n", len(broken))
-		return exitFailed
-	}
-	fmt.Println("app standard: met")
-	return exitOK
+	text, code := standardReport(broken)
+	fmt.Print(text)
+	return code
 }

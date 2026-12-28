@@ -80,8 +80,8 @@ repository root). The crates of one Cargo workspace share its `Cargo.lock`, whic
 | `qualification-gate/ARCHITECTURE.md` | Four-stage architecture, step lists, capacity, and what the gate writes. |
 | `qualification-gate/V06-EVIDENCE.md` | Old (`0.5.0`) vs. new (`0.6.3`) comparison, four-stage contract, and verification evidence ledger. |
 | `RELEASING.md` | How a release is made: the local release is the default. |
-| `right-release.config.mjs` | Declarative `@rightkit/release` `direct-release` packaging & bootstrap contract. |
-| `.github/workflows/release.yml` | Manual (`workflow_dispatch`) CI release: cross-OS Go build, macOS and Windows signing through `@rightkit/release`, and GitHub Release publication. |
+| `right-direct.json` | RightKit Go direct-release packaging and bootstrap contract. |
+| `tools/release-local.py` | Local Gate release driver using the RightKit Go release tools. |
 
 ## Build & Test From Source
 

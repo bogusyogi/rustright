@@ -25,6 +25,7 @@ var pinned bool
 var stopping atomic.Bool
 
 func watchStopSignals() {
+	endOnStop = true
 	onStopRequest(func() { stopping.Store(true) })
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, stopSignals()...)
@@ -34,48 +35,65 @@ func watchStopSignals() {
 	}()
 }
 
-func stringsOf(v any) []string {
-	out, _ := v.([]string) // as it is before it has been through a file
-	for _, item := range listOf(v) {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
-		}
-	}
-	return out
+// routes are the verbs that share argument validation and detached execution.
+var routes = map[string]func([]string) int{
+	"preflight": stageRoute("preflight", []string{"commit", "workspace"}, []string{"dry-run", "json", "detach"}, " --workspace ID... [--dry-run]", cmdPreflight),
+	"build":     stageRoute("build", []string{"commit", "workspace", "to"}, []string{"json", "detach"}, " --workspace ID... [--to package]", cmdBuild),
+	"ci":        stageRoute("ci", []string{"commit", "workspace"}, []string{"json", "detach"}, " --workspace ID...", func(a *parsed) int { return runCI(a, "ci") }),
+	"remote":    stageRoute("remote", []string{"commit"}, []string{"json", "detach"}, "", func(a *parsed) int { return runCI(a, "remote") }),
 }
 
-// routes are the verbs that can be detached, each the function that runs it here.
-var routes = map[string]func([]string) int{"preflight": cmdPreflight, "build": cmdBuild, "ci": cmdCI, "remote": cmdRemote}
+func stageRoute(route string, values, flags []string, usage string, run func(*parsed) int) func([]string) int {
+	return func(args []string) int {
+		a, err := parseArgs(args, values, flags)
+		if to := a.one("to", "build"); err != nil || len(a.pos) > 1 || route == "build" && to != "build" && to != "package" {
+			eprint("usage: gate " + route + " [repo] [--commit SHA]" + usage + " [--detach] [--json]")
+			return exitUsage
+		}
+		if a.flag["detach"] {
+			return detachRun(route, a, args)
+		}
+		return run(a)
+	}
+}
 
 func detachFile(id string) string { return p("runs", id+".json") }
 func stepsOf(id string) string    { return p("runs", id+".steps") }
 
-// endOrphans ends the steps a run started that are still going, when the run itself is gone: each step leads a session of its own, so killing the run alone does not end
-// them. A step is ended only if it is still the process that was recorded, by its start time.
-func endOrphans(id string) {
-	for _, line := range splitLines(readText(stepsOf(id))) {
-		pid, start, _ := strings.Cut(line, " ")
-		if n, err := strconv.Atoi(pid); err == nil && start != "" && leaderStart(n) == start {
-			endGroup(n)
-			for end := time.Now().Add(2 * time.Second); leaderStart(n) == start && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			}
-		}
+// processBirth keeps legacy wall-only identities exact, but Linux ticks must not depend on their display.
+func processBirth(start string) string {
+	if ticks, tagged := strings.CutPrefix(start, "ticks:"); tagged {
+		n, _, complete := strings.Cut(ticks, "|")
+		birth, err := strconv.ParseUint(n, 10, 64)
+		return either(complete && err == nil && birth != 0, "ticks:"+n, "")
 	}
+	return start
 }
 
-// stepsLeft names the steps of a run that are still going.
-func stepsLeft(id string) string {
+// ownedSteps reports matching process identities, ending them first only after the run is gone.
+func ownedSteps(id string, stop bool) string {
 	var left []string
 	for _, line := range splitLines(readText(stepsOf(id))) {
 		pid, start, _ := strings.Cut(line, " ")
-		if n, err := strconv.Atoi(pid); err == nil && start != "" && leaderStart(n) == start {
+		n, err := strconv.Atoi(pid)
+		birth := processBirth(start)
+		if err != nil || birth == "" || processBirth(leaderStart(n)) != birth {
+			continue
+		}
+		if stop {
+			endGroup(n)
+			for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && processBirth(leaderStart(n)) == birth; time.Sleep(20 * time.Millisecond) {
+			}
+		}
+		if !stop || processBirth(leaderStart(n)) == birth {
 			left = append(left, "process "+pid)
 		}
 	}
 	return strings.Join(left, ", ")
 }
 
-func detachLock(id string) string { return p("runs", id+".lock") }
+func detachLock(id string) string   { return p("runs", id+".lock") }
+func detachCancel(id string) string { return p("runs", id+".cancel") }
 
 // runState says how an exit code ends a run.
 func runState(code int) string {
@@ -85,25 +103,17 @@ func runState(code int) string {
 // detachRun starts the route again in a session of its own and gives its run id at once. args are the command's own, --detach included.
 func detachRun(route string, a *parsed, args []string) int {
 	ensureHome()
-	repo, err := repoFromArgs(a.pos)
+	repo, sha, err := requestedCommit(a)
 	if err != nil {
-		return refused(a, refusal{fmt.Sprintf("not a git repository: %v", err)})
-	}
-	sha, err := filesAsked(repo, a.one("commit", ""))
-	if err != nil {
-		return refused(a, refusal{fmt.Sprintf("no such commit: %v", err)})
+		return refused(a, err)
 	}
 	self, err := os.Executable()
 	if err != nil {
 		return refused(a, err)
 	}
 	id := newID()
-	var child []string
-	for _, arg := range args {
-		if arg != "--detach" {
-			child = append(child, arg)
-		}
-	}
+	child := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--detach" })
+	child = either(len(child) == 0, nil, child)
 	if a.one("commit", "") == "" { // the run is of the files as they are now, not as they are when it starts
 		child = append(child, "--commit", sha)
 	}
@@ -115,66 +125,96 @@ func detachRun(route string, a *parsed, args []string) int {
 	if _, err := spawnDetached([]string{self, "_detached", id}, os.Environ()); err != nil {
 		return refused(a, fmt.Errorf("could not start the run: %v", err))
 	}
-	if a.flag["json"] {
-		printJSON(M{"run_id": id, "state": "running", "commit": sha, "route": route})
-	} else {
-		fmt.Println(id)
-	}
+	a.show(M{"run_id": id, "state": "running", "commit": sha, "route": route}, func(reply M) {
+		fmt.Println(reply["run_id"])
+	})
 	return exitOK
 }
 
 // finishRun records how a run ended, unless it already has an end on record. A run that was asked to stop ended
 // cancelled, whatever the code of the process that stopped.
-func finishRun(id, state string, code int, why string) {
+func finishRun(id, state string, code int, why string) error {
 	rec := readJSON(detachFile(id))
-	if rec == nil || rec["state"] != "running" {
-		return
+	if str(rec, "run_id") != id {
+		return fmt.Errorf("run %s has no matching receipt", id)
 	}
-	if rec["cancel_requested"] == true {
+	if rec["state"] != "running" || rec["status"] != "running" {
+		if state == "cancelled" && rec["state"] == "cancelled" && rec["status"] == "cancelled" && rec["exit_code"] == float64(exitUsage) {
+			return nil // A late cancellation leaves the terminal receipt intact.
+		}
+		return fmt.Errorf("run %s has no running receipt", id)
+	}
+	if rec["cancel_requested"] == true || isFile(detachCancel(id)) {
+		rec["cancel_requested"] = true
 		state, code, why = "cancelled", exitUsage, either(why != "", why, "cancelled by name")
-	}
-	rec["state"], rec["status"], rec["exit_code"], rec["finished_at"] = state, state, code, time.Now().UTC().Format(time.RFC3339)
-	if why != "" {
-		rec["reason"] = why
 	}
 	if held != nil && detachedID == id {
 		rec["commit"] = held.rec["commit"] // of the files it built
 	}
-	_ = writeJSON(detachFile(id), rec)
+	return recordEnd(id, rec, state, code, why)
 }
 
 // ended keeps how a run in the foreground ended, for whoever waits for it by its id: `gate wait` knew it only while it ran.
 func ended(code int) int {
-	if held != nil && held.known {
-		state := either(stopping.Load() && code != exitOK, "cancelled", runState(code))
-		recordEnd(held.rec, state, either(state == "cancelled", exitUsage, code), "")
-	}
+	code, _ = finishForeground(code)
 	return code
 }
 
-// recordEnd writes the end of a run that has no record of being detached.
-func recordEnd(run M, state string, code int, why string) {
+// A foreground pass requires its terminal receipt to be stored successfully.
+func finishForeground(code int) (int, error) {
+	if held == nil || !held.known {
+		return code, nil
+	}
+	state := either(stopping.Load() && code != exitOK, "cancelled", runState(code))
+	err := recordEnd(str(held.rec, "run_id"), held.rec, state, either(state == "cancelled", exitUsage, code), "")
+	if err != nil {
+		eprint("gate: could not record the terminal receipt: " + err.Error())
+		return either(code == exitOK, exitDown, code), err
+	}
+	return code, nil
+}
+
+// recordEnd writes a terminal receipt without changing the caller's running record.
+func recordEnd(id string, run M, state string, code int, why string) error {
 	rec := maps.Clone(run)
 	rec["state"], rec["status"], rec["exit_code"], rec["finished_at"] = state, state, code, time.Now().UTC().Format(time.RFC3339)
 	if why != "" {
 		rec["reason"] = why
 	}
-	_ = writeJSON(detachFile(str(run, "run_id")), rec)
+	return writeJSON(detachFile(id), rec)
 }
 
 // runDetached is the child: it holds the run's lock for as long as it lives, writes its output to the run's log, runs
 // the route, and records the exit code. A child killed outright leaves no end on record and no lock held.
-func runDetached(id string) (code int) {
+func runDetached(id string) int { return runDetachedPublishing(id, writeJSON) }
+
+func runDetachedPublishing(id string, publish func(string, any) error) (code int) {
 	lock := &OsLock{path: detachLock(id)}
-	rec := readJSON(detachFile(id))
-	route := routes[str(rec, "route")]
-	if rec == nil || route == nil || !lock.acquire() {
+	if !lock.acquire() {
 		return exitDown
 	}
 	defer lock.release()
-	stepsFile, detachedID, pinned = stepsOf(id), id, rec["pinned"] == true
+	rec := readJSON(detachFile(id))
+	route := routes[str(rec, "route")]
+	raw, array := rec["args"].([]any)
+	args := strs(raw)
+	if str(rec, "run_id") != id || rec["state"] != "running" || rec["status"] != "running" || route == nil || rec["args"] != nil && (!array || len(args) != len(raw)) {
+		eprint("gate: detached route was not admitted from " + detachFile(id))
+		return exitDown
+	}
+	if rec["cancel_requested"] == true || isFile(detachCancel(id)) {
+		if err := finishRun(id, "cancelled", exitUsage, "cancelled before start"); err != nil {
+			eprint("gate: could not record cancellation: " + err.Error())
+			return exitDown
+		}
+		return exitUsage
+	}
 	rec["pid"] = os.Getpid()
-	_ = writeJSON(detachFile(id), rec)
+	if err := publish(detachFile(id), rec); err != nil {
+		eprint("gate: could not record detached runner: " + err.Error())
+		return exitDown
+	}
+	stepsFile, detachedID, pinned = stepsOf(id), id, rec["pinned"] == true
 	if log, err := os.OpenFile(str(rec, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		defer log.Close()
 		os.Stdout, os.Stderr = log, log
@@ -184,43 +224,77 @@ func runDetached(id string) (code int) {
 			code = exitFailed
 			fmt.Fprintf(os.Stderr, "the run stopped: %v\n", r)
 		}
-		finishRun(id, runState(code), code, "")
+		if err := finishRun(id, runState(code), code, ""); err != nil {
+			eprint("gate: could not record the terminal receipt: " + err.Error())
+			if code == exitOK {
+				code = exitDown
+			}
+		}
 	}()
-	return route(stringsOf(rec["args"]))
+	return route(args)
 }
 
-// runStatus is a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
+// observeRun returns a run's record as it stands now: a run that is still going, or one that ended. A run whose child is gone with no end on record was killed: it is
 // cancelled, and what its steps left running is ended. ok is false for an id that is no run's.
-func runStatus(id string) (rec M, ok bool) {
-	if strings.ContainsAny(id, `/\`) {
-		return nil, false
+func observeRun(id string, preferAsked bool) (M, bool, bool) {
+	return observeRunUntil(id, preferAsked, time.Now().Add(2*time.Second))
+}
+
+func earlierTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
 	}
-	id = runOf(id)
-	for end := time.Now().Add(time.Second); !isFile(detachFile(id)); time.Sleep(50 * time.Millisecond) { // a run in the foreground, by its own id or by that of the job it is in: "no such run", while it ran (Prana, 22 December 2026)
-		live := append(liveRuns("running"), liveRuns("asked")...)
+	return b
+}
+
+// observationPause sleeps only within the caller's remaining observation budget.
+func observationPause(deadline time.Time) bool {
+	left := time.Until(deadline)
+	if left <= 0 {
+		return false
+	}
+	time.Sleep(min(50*time.Millisecond, left))
+	return true
+}
+
+func observeRunUntil(id string, preferAsked bool, deadline time.Time) (rec M, foreground, ok bool) {
+	if id == "" || strings.ContainsAny(id, `/\`) {
+		return nil, false, false
+	}
+	for end := time.Now().Add(time.Second); !isFile(detachFile(id)); { // a run in the foreground, by its own id or by that of the job it is in: "no such run", while it ran (Prana, 22 December 2026)
+		live := append(liveRuns(either(preferAsked, "asked", "running")), liveRuns(either(preferAsked, "running", "asked"))...)
 		if at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id }); at >= 0 {
 			rec = maps.Clone(live[at])
 			rec["state"], rec["status"] = "running", "running"
-			return rec, true
-		} else if time.Now().After(end) { // a run gives up its folder a moment before it writes how it ended
-			return nil, false
+			return rec, true, true
+		}
+		if !observationPause(earlierTime(end, deadline)) {
+			return nil, false, false
 		}
 	}
 	rec = readJSON(detachFile(id))
-	for end := time.Now().Add(2 * time.Second); rec == nil && time.Now().Before(end); rec = readJSON(detachFile(id)) {
-		time.Sleep(50 * time.Millisecond)
+	for rec == nil && observationPause(deadline) {
+		rec = readJSON(detachFile(id))
 	}
-	if rec == nil { // corrupt is not running (L111)
-		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's record cannot be read: " + detachFile(id)}, true
+	n, hasExit := num(rec, "exit_code")
+	state, code := str(rec, "state"), int(n)
+	if str(rec, "run_id") != id || str(rec, "status") != state || state != "running" && (!hasExit || n < 0 || n > 1<<31-1 || n != float64(code) || state != runState(code) && !(state == "cancelled" && code == exitUsage)) { // corrupt is not running (L111)
+		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's record cannot be read: " + detachFile(id)}, false, true
 	}
 	started, _ := time.Parse(time.RFC3339, str(rec, "started_at"))
 	// The child takes the run's lock before it records its pid, so a lock nobody holds is a dead child once there is a pid.
-	if pid, _ := num(rec, "pid"); rec["state"] == "running" && !lockHeld(detachLock(id)) && (pid > 0 || time.Since(started) > 10*time.Second) {
-		endOrphans(id)
-		finishRun(id, "cancelled", exitUsage, "the run's process ended without a result")
-		rec = readJSON(detachFile(id))
+	lock := &OsLock{path: detachLock(id)}
+	if pid, _ := num(rec, "pid"); rec["state"] == "running" && (pid > 0 || time.Since(started) > 10*time.Second) && lock.acquire() {
+		defer lock.release()
+		if ownedSteps(id, true) == "" {
+			finishRun(id, "cancelled", exitUsage, "the run's process ended without a result")
+			rec = readJSON(detachFile(id))
+		}
 	}
-	return rec, true
+	if lock.err != nil {
+		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's lock cannot be read: " + lock.err.Error()}, false, true
+	}
+	return rec, false, true
 }
 
 func printRunStatus(rec M) {
@@ -235,31 +309,73 @@ func printRunStatus(rec M) {
 	}
 }
 
-// cancelRun stops a run and everything it started: its process is asked to stop, which ends the steps it owns, and
-// one that does not end in 20 seconds is killed with its steps. Exit 0 when the run is stopped.
-func cancelRun(id string) int {
-	rec, _ := runStatus(id)
+func cancelProcess(pid int, held func() bool) bool {
+	if pid > 1 {
+		for attempt, signal := range []func(int){stopRun, killRun} {
+			if !held() {
+				return true
+			}
+			signal(pid)
+			budget := either(attempt == 0, 20*time.Second, 5*time.Second)
+			for end := time.Now().Add(budget); time.Now().Before(end) && held(); time.Sleep(100 * time.Millisecond) {
+			}
+		}
+	}
+	return !held()
+}
+
+// cancelObserved stops a named run and its owned steps. A run still held after 20 seconds is killed.
+func cancelObserved(args []string, observe func(string, bool) (M, bool, bool), process func(int, func() bool) bool) int {
+	if len(args) != 1 {
+		eprint("usage: gate cancel <run_id>")
+		return exitUsage
+	}
+	ensureHome()
+	label, id := args[0], runOf(args[0])
+	rec, foreground, ok := observe(id, true)
+	if !ok {
+		eprint("gate cancel: no such run: " + label)
+		return exitUsage
+	}
+	if foreground {
+		return cancelAnswer(label, cancelForeground(id, rec))
+	}
 	if rec["state"] != "running" {
-		fmt.Printf("run %s is not running (%s); nothing to cancel\n", id, str(rec, "state"))
+		fmt.Printf("run %s is not running (%s); nothing to cancel\n", label, str(rec, "state"))
 		return exitFailed
 	}
-	rec["cancel_requested"] = true
-	_ = writeJSON(detachFile(id), rec)
-	pid, _ := num(rec, "pid")
-	for end := time.Now().Add(5 * time.Second); pid == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		pid, _ = num(readJSON(detachFile(id)), "pid")
+	if err := writeBytes(detachCancel(id), nil); err != nil {
+		eprint("gate cancel: could not record the request: " + err.Error())
+		return exitFailed
 	}
-	if pid > 1 {
-		stopRun(int(pid))
-		for end := time.Now().Add(20 * time.Second); lockHeld(detachLock(id)) && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		}
-		if lockHeld(detachLock(id)) {
-			killRun(int(pid))
-			time.Sleep(200 * time.Millisecond)
+	lock := &OsLock{path: detachLock(id)}
+	var pid float64
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		rec = readJSON(detachFile(id))
+		if pid, _ = num(rec, "pid"); str(rec, "run_id") != id || rec["state"] != "running" || rec["status"] != "running" || pid != 0 || !lockHeld(lock.path, true) || !time.Now().Before(end) {
+			break
 		}
 	}
-	endOrphans(id)
-	finishRun(id, "cancelled", exitUsage, "cancelled by name")
-	fmt.Printf("cancelled run %s\n", id)
+	if str(rec, "run_id") != id || rec["state"] == "running" && (rec["status"] != "running" || pid > 1 && (pid > 1<<31-1 || pid != float64(int(pid)) || !process(int(pid), func() bool { return lockHeld(lock.path, true) }))) || !lock.acquire() {
+		return cancelAnswer(label, false)
+	}
+	defer lock.release()
+	if ownedSteps(id, true) != "" {
+		return cancelAnswer(label, false)
+	}
+	if err := finishRun(id, "cancelled", exitUsage, "cancelled by name"); err != nil {
+		eprint("gate cancel: could not record cancellation: " + err.Error())
+		return cancelAnswer(label, false)
+	}
+	rec = readJSON(detachFile(id))
+	return cancelAnswer(label, str(rec, "run_id") == id && rec["state"] == "cancelled" && rec["status"] == "cancelled" && rec["exit_code"] == float64(exitUsage))
+}
+
+func cancelAnswer(label string, stopped bool) int {
+	if !stopped {
+		eprint("gate cancel: requested but not confirmed: " + label)
+		return exitFailed
+	}
+	fmt.Printf("cancelled run %s\n", label)
 	return exitOK
 }

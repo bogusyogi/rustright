@@ -21,6 +21,18 @@ Each file carries the digest of the one before it (`preflight_digest`, `build_di
 required test is not stored as passing. Exit codes: 0 pass, 1 the code failed, 2 refused or a bad request, 4 a wait
 timed out. Dispatching a workflow is never a pass; only the watched conclusion is.
 
+`preflight.json` is the latest preflight verdict. A build retains the exact JSON text of its admitting receipt in
+`build.preflight_receipt`, bound by `build.preflight_digest`; a subsequent standalone preflight cannot replace that
+evidence. For build or package, `gate stored` uses matching latest bytes or verifies the embedded receipt. Its current
+class-A decision still uses the current checks independently. Without either matching copy it withholds the stored pass.
+A release verifier that accepts only the fixed `preflight.json` path must still reject a mismatch. Before consuming a
+historical receipt it must verify the embedded bytes against the build digest chain and authenticate current class A
+independently; it must not substitute the latest digest for the admitting digest.
+Same-commit named builds may carry earlier workspace rows forward. A carried row keeps its own
+`preflight_digest`, with original bytes in `build.preflight_receipts[digest]` when it differs from the
+top-level receipt. `gate stored --workspace ID` reports and verifies that workspace's receipt. An unnamed
+view keeps the newest run's top-level digest; only the build record links all carried workspace proofs.
+
 ## Step lists
 
 A commit's step list is its `.gate.toml` merged with what `internal/discover` finds in its manifests (`steps_from` in
@@ -38,6 +50,11 @@ Checks and steps run in the caller's own checkout, on the files as they are, and
 folder of the workspace. An edit before anything is compiled is taken in; one after that does not stop the build, which then stores no pass.
 A step's answer is cached under a key of its command, its inputs, its environment and the gate's inputs, so a
 repeat of a passed step runs nothing, and an edit to a file nothing reads runs nothing. A failed step is never cached.
+
+L126 distinguishes verified build outputs from test verdicts. A package-only change can reuse those build outputs, but a
+test verdict does not carry between distinct commits without proof of revision independence. Gate does not infer that
+proof from unchanged command text or declared reads. The L307 rule for first committing the exact tested working-tree
+snapshot is separate.
 
 ## Capacity and refusals
 

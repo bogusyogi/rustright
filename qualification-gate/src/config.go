@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -14,7 +15,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -146,17 +146,26 @@ type Config struct {
 	Fingerprints []string    `json:"fingerprints"`
 	Env          []string    `json:"env"`
 	// Parallel: this repository's tests may run beside those of its other workspaces.
-	Parallel  bool   `json:"parallel_tests,omitempty"`
-	repo, sha string // where the list came from; unset for a list that was only parsed
-	ctxMu     sync.Mutex
-	ctxFor    map[string]Context
-	elsewhere int               // workspaces that only another system builds
-	history   string            // historyOf this run's files when its checks were asked; "" asks anew
-	carried   []string          // workspaces of an earlier request of the same files, whose stored checks stand
-	probeOnly bool              // preflight probes required tools but never installs workload toolchains
-	deadline  float64           // this request's original time limit also bounds installation and its lock wait
-	ctxErr    map[string]error  // a folder whose context could not be made: the request stops (checkContext)
-	said      map[string]string // what each tool answered in this request, by command, folder and environment
+	Parallel   bool            `json:"parallel_tests,omitempty"`
+	repo, sha  string          // where the list came from; unset for a list that was only parsed
+	committed  map[string]bool // regular files in the already listed commit; fetch uses this as presence evidence
+	reflogOnce sync.Once
+	reflog     []string
+	ctxMu      sync.Mutex
+	ctxFor     map[string]contextResult
+	elsewhere  int               // workspaces that only another system builds
+	history    string            // historyOf this run's files when its checks were asked; "" asks anew
+	carried    []string          // workspaces of an earlier request of the same files, whose stored checks stand
+	probeOnly  bool              // preflight probes required tools but never installs workload toolchains
+	deadline   float64           // this request's original time limit also bounds installation and its lock wait
+	said       map[string]string // what each tool answered in this request, by command, folder and environment
+}
+
+// Git resolves this checkout's HEAD reflog for both files and reftable backends.
+func checkoutLog(repo string, more ...string) []string {
+	args := []string{"reflog", "show", "--date=raw", "--format=%H%x09%P%x09%gD%x09%gs"}
+	raw, _ := gitRunUntil(repo, nil, "", now()+3, append(append(args, more...), "HEAD")...)
+	return splitLines(raw)
 }
 
 // CI names the committed workflow and ref used by ci and remote.
@@ -166,10 +175,8 @@ type CI struct {
 }
 
 func (c *Config) workspace(id string) *Workspace {
-	for i := range c.Workspaces {
-		if c.Workspaces[i].ID == id {
-			return &c.Workspaces[i]
-		}
+	if i := slices.IndexFunc(c.Workspaces, func(ws Workspace) bool { return ws.ID == id }); i >= 0 {
+		return &c.Workspaces[i]
 	}
 	return nil
 }
@@ -186,8 +193,7 @@ func relativePath(path string) bool {
 
 // badPath is a path that is empty, names a root or a drive, or climbs out with "..".
 func badPath(path string) bool {
-	norm := strings.ReplaceAll(path, "\\", "/")
-	return path == "" || strings.HasPrefix(norm, "/") || (len(norm) > 1 && norm[1] == ':') || slices.Contains(strings.Split(norm, "/"), "..")
+	return !relativePath(path) || slices.Contains(strings.Split(strings.ReplaceAll(path, "\\", "/"), "/"), "..")
 }
 
 // The producer's id names a folder of .gate-inputs: one plain name, never a path (reviewer O24, 13 December).
@@ -225,59 +231,27 @@ func inputProblems(all []Workspace) (problems []string) {
 
 // executableOutput gives an explicit executable output ("name{exe}") its platform suffix. Data files keep their names.
 func executableOutput(rel string) string {
-	if stem, ok := strings.CutSuffix(rel, "{exe}"); ok {
-		return stem + exeSuffix
-	}
-	return rel
+	stem, ok := strings.CutSuffix(rel, "{exe}")
+	return stem + either(ok, exeSuffix, "")
 }
 
 // thisSystem is false for an item that names its systems ("windows", "macos", "linux") and not this one: it is then left out of the list.
 func thisSystem(systems []string, where string, problems *[]string) bool {
-	here, mine := strings.Replace(runtime.GOOS, "darwin", "macos", 1), systems == nil
-	for _, name := range systems {
-		mine = mine || name == here
-		if name != "windows" && name != "macos" && name != "linux" {
-			*problems = append(*problems, where+`: 'systems' is a non-empty list of "windows", "macos" and "linux"`)
-			return false
-		}
-	}
-	if systems != nil && len(systems) == 0 {
+	if systems != nil && (len(systems) == 0 || slices.ContainsFunc(systems, func(name string) bool {
+		return name != "windows" && name != "macos" && name != "linux"
+	})) {
 		*problems = append(*problems, where+`: 'systems' is a non-empty list of "windows", "macos" and "linux"`)
+		return false
 	}
-	return mine
-}
-
-func listOf(raw any) []any {
-	list, _ := raw.([]any)
-	return list
-}
-
-func stringList(raw any) ([]string, bool) {
-	if raw == nil {
-		return []string{}, true
-	}
-	list, ok := raw.([]any)
-	if !ok {
-		return []string{}, false
-	}
-	out := []string{}
-	for _, v := range list {
-		s, ok := v.(string)
-		if !ok || s == "" {
-			return []string{}, false
-		}
-		out = append(out, s)
-	}
-	return out, true
+	return systems == nil || slices.Contains(systems, strings.Replace(runtime.GOOS, "darwin", "macos", 1))
 }
 
 // reads is a list of paths inside the repository, sorted and without repeats; nil (not given) is the whole folder.
 func reads(list []string, where string, problems *[]string) []string {
-	if list == nil {
-		return []string{"."}
-	}
 	if len(list) == 0 {
-		*problems = append(*problems, where+": 'reads' must be a non-empty list of paths")
+		if list != nil {
+			*problems = append(*problems, where+": 'reads' must be a non-empty list of paths")
+		}
 		return []string{"."}
 	}
 	for _, path := range list {
@@ -285,9 +259,7 @@ func reads(list []string, where string, problems *[]string) []string {
 			*problems = append(*problems, fmt.Sprintf("%s: 'reads' path %q must be inside the repository", where, path))
 		}
 	}
-	out := slices.Clone(list)
-	slices.Sort(out)
-	return slices.Compact(out)
+	return slices.Compact(slices.Sorted(slices.Values(list)))
 }
 
 // timeout is a step's or check's time cap in seconds; none given is def, and none may pass the 60 minutes of G16.
@@ -355,13 +327,10 @@ func parseConfig(text, name string) (*Config, error) {
 		return nil, &ConfigError{[]string{fmt.Sprintf("%s has the wrong shape: %v", name, err)}}
 	}
 	var problems []string
-	var unknown []string
-	for key := range top {
-		if !slices.Contains([]string{"checks", "workspaces", "setup", "lint_setup", "fingerprints", "env", "ci", "parallel_tests"}, key) {
-			unknown = append(unknown, key)
-		}
-	}
-	if sort.Strings(unknown); len(unknown) > 0 {
+	unknown := slices.DeleteFunc(slices.Collect(maps.Keys(top)), func(key string) bool {
+		return slices.Contains([]string{"checks", "workspaces", "setup", "lint_setup", "fingerprints", "env", "ci", "parallel_tests"}, key)
+	})
+	if slices.Sort(unknown); len(unknown) > 0 {
 		problems = append(problems, "unknown top-level keys: "+strings.Join(unknown, ", "))
 	}
 	if cfg.CI != nil {
@@ -466,13 +435,12 @@ func parseConfig(text, name string) (*Config, error) {
 		if kind != "go" && ws.Inputs != nil {
 			problems = append(problems, where+": 'inputs' is a list of {workspace, output}, for a Go workspace")
 		}
-		for _, in := range ws.Inputs {
-			if !inputProducer.MatchString(in.Workspace) || in.Output == "" || badPath(executableOutput(in.Output)) {
+		for j, in := range ws.Inputs {
+			output := executableOutput(in.Output)
+			if !inputProducer.MatchString(in.Workspace) || in.Output == "" || badPath(output) {
 				problems = append(problems, fmt.Sprintf("%s: an input is {\"workspace\": id, \"output\": the output as that workspace declares it}: %v", where, in))
 			}
-		}
-		for j := range ws.Inputs {
-			ws.Inputs[j].Output = executableOutput(ws.Inputs[j].Output)
+			ws.Inputs[j].Output = output
 		}
 		ws.DeclaredTests = len(ws.Tests)
 		ws.Setup, ws.B, ws.Build = steps(ws.Setup, where+".setup", ws.Dir, &problems), steps(ws.B, where+".b", ws.Dir, &problems), steps(ws.Build, where+".build", ws.Dir, &problems)
@@ -529,32 +497,48 @@ type Context struct {
 }
 
 // Memoize tool answers per request under ctxMu. Long-lived services must see replacements (B11).
-func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
-	guarded := Env{}
-	for _, kv := range env {
-		if name, value, ok := strings.Cut(kv, "="); ok {
-			guarded[name] = value
-		}
-	}
-	guarded = guarded.with(goEnv("1")...).with("GATE_HOME", home(), "GATE_LANE", "fingerprint")
-	guarded = tripwireEnv(guarded)
+func (c *Config) fingerprint(cmd *exec.Cmd, where string, base Env) string {
+	guarded := base.with(goEnv("1")...).with("GATE_HOME", home(), "GATE_LANE", "fingerprint")
 	// A fingerprint is a version question, never permission to compile while planning preflight.
-	env = guarded.list()
-	sorted := slices.Clone(env)
-	slices.Sort(sorted)
+	env := tripwireEnv(guarded).list()
+	sorted := slices.Sorted(slices.Values(env))
 	id := digestOf([]any{cmd.Args, where, sorted})
 	if known, ok := c.said[id]; ok {
 		return known
 	}
 	value := didNotRun
 	cmd.Dir, cmd.Env = where, env
-	if code, out, ok := capture(cmd, goAnswerS*time.Second); ok {
-		value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
+	if left := min(goAnswerS, either(c.deadline <= 0, goAnswerS, c.deadline-now())); left > 0 {
+		if code, out, ok := capture(cmd, time.Duration(left*float64(time.Second))); ok {
+			value = fmt.Sprintf("%d:%s", code, strings.TrimSpace(out))
+		}
 	}
 	// An in-place replacement can report exactly the same rustc version.
 	if cmd.Args[0] == "rustc" && strings.HasPrefix(value, "0:") {
 		hash := fileDigest(cmd.Path)
 		value = either(hash == "", "error:cannot hash rustc", value+"\nsha256:"+hash)
+		// Rustup proxies can stay unchanged while the selected compiler changes.
+		// Resolve through the same rustup, environment and working directory.
+		up := filepath.Join(filepath.Dir(cmd.Path), "rustup"+filepath.Ext(cmd.Path))
+		proxyInfo, proxyErr := os.Stat(cmd.Path)
+		upInfo, upErr := os.Stat(up)
+		if proxyErr == nil && upErr == nil && os.SameFile(proxyInfo, upInfo) {
+			which := exec.Command(up, "which", "rustc")
+			which.Dir, which.Env = where, env
+			left := min(goAnswerS, either(c.deadline <= 0, goAnswerS, c.deadline-now()))
+			if left <= 0 {
+				value = "error:cannot resolve rustc"
+			} else if code, out, ok := capture(which, time.Duration(left*float64(time.Second))); ok && code == 0 {
+				selected := strings.TrimSpace(out)
+				if digest := fileDigest(selected); digest != "" {
+					value += "\nselected-sha256:" + digest
+				} else {
+					value = "error:cannot hash selected rustc"
+				}
+			} else {
+				value = "error:cannot resolve rustc"
+			}
+		}
 	}
 	if c.said == nil {
 		c.said = map[string]string{}
@@ -563,13 +547,13 @@ func (c *Config) fingerprint(cmd *exec.Cmd, where string, env []string) string {
 	return value
 }
 
-// context is what can change a result of a step that runs in dir.
-func (c *Config) context(dir string) Context {
-	return c.contextFor(dir, "", true)
+type contextResult struct {
+	value Context
+	err   error
 }
 
-func contextKey(dir, kind string) string {
-	return cleanOrDot(dir) + either(kind == "node" || kind == "go", "\x00"+kind, "")
+func contextKey(dir, kind string, tools bool) string {
+	return cleanOrDot(dir) + either(kind == "node" || kind == "go", "\x00"+kind, "") + either(tools, "", "\x00stage1")
 }
 
 // workspaceContext is Stage 2's: it asks the machine's compiler (rustc -vV, cargo -V, go version) what it is.
@@ -581,49 +565,40 @@ func (c *Config) stageOneContext(dir, kind string) Context { return c.contextFor
 // Check setup has only the capabilities its declared checks need. The presence of an unrelated Rust
 // workspace is not a request to install that workspace's compiler during preflight.
 func (c *Config) checkSetupContext() Context {
-	for _, check := range c.Checks {
-		if !check.Standard && check.Kind != "node" && check.Kind != "go" {
-			return c.stageOneContext(".", "")
-		}
-	}
-	return c.stageOneContext(".", "node")
+	rust := slices.ContainsFunc(c.Checks, func(check Check) bool { return !check.Standard && check.Kind != "node" && check.Kind != "go" })
+	return c.stageOneContext(".", either(rust, "", "node"))
 }
 
 func (c *Config) contextFor(dir, kind string, tools bool) Context {
 	c.ctxMu.Lock()
 	defer c.ctxMu.Unlock()
 	dir = cleanOrDot(dir)
-	key := contextKey(dir, kind) + either(tools, "", "\x00stage1")
-	if ctx, ok := c.ctxFor[key]; ok {
-		return ctx
+	key := contextKey(dir, kind, tools)
+	if cached, ok := c.ctxFor[key]; ok {
+		return cached.value
 	}
-	ctx := Context{Fingerprints: [][2]string{}, Env: [][]any{}}
+	ctx, failure := Context{Fingerprints: [][2]string{}, Env: [][]any{}}, error(nil)
 	rust := kind != "node" && kind != "go" && tools
 	if kind == "node" || kind == "go" {
 		ctx.Kind = kind
 	}
-	where, env := "", stepEnv(c.Env).list()
+	where, env := "", stepEnv(c.Env)
 	if c.repo != "" {
 		pin := ""
 		var err, keyErr error
 		if rust {
 			where, pin, err = c.toolchainDir(dir)
 			if err == nil && pin != "" && !c.probeOnly {
-				err = installPinned(where, env, c.deadline)
+				err = installPinned(where, env.list(), c.deadline)
 			}
 		} else {
 			where = home()
 		}
 		ctx.Repo, keyErr = repoKey(c.repo)
-		if err = errors.Join(err, keyErr); err != nil { // keyed as no repository, or on the machine's default toolchain
-			if c.ctxErr == nil {
-				c.ctxErr = map[string]error{}
-			}
-			c.ctxErr[key] = err
-		}
+		failure = errors.Join(err, keyErr) // keyed as no repository, or on the machine's default toolchain
 		// rustup is not to fetch a toolchain for a question: one that is not there says so, at once.
 		if rust {
-			quiet := append(slices.Clone(env), "RUSTUP_AUTO_INSTALL=0")
+			quiet := env.with("RUSTUP_AUTO_INSTALL", "0")
 			ctx.Toolchain = []string{pin, c.fingerprint(exec.Command("rustc", "-vV"), where, quiet),
 				c.fingerprint(exec.Command("cargo", "-V"), where, quiet)}
 		}
@@ -636,40 +611,33 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 	}
 	for i := range c.Workspaces { // a Go workspace's pass holds for the go it ran with, never another
 		if ws := &c.Workspaces[i]; tools && kind != "node" && ws.Kind == "go" && cleanOrDot(ws.Dir) == dir {
-			if _, why := fetchGoBin(ws.Toolchain, stepEnv(c.Env), max(c.deadline, now()+15)); why != "" && !c.probeOnly {
-				if c.ctxErr == nil {
-					c.ctxErr = map[string]error{}
-				}
-				c.ctxErr[key] = errors.New(why)
+			bin, why := fetchGoBin(ws.Toolchain, stepEnv(c.Env), either(c.deadline <= 0, now()+15, c.deadline))
+			if why != "" && !c.probeOnly {
+				failure = errors.New(why)
 			}
-			ctx.Go = c.goIdentity(ws.Toolchain, where, env)
+			ctx.Go = c.goIdentity(bin, ws.Toolchain, where, env)
 		}
 	}
 	if tools && kind == "go" && ctx.Go == nil {
-		ctx.Go = c.goIdentity("", where, env)
+		bin, _ := fetchGoBin("", stepEnv(c.Env), either(c.deadline <= 0, now()+15, c.deadline))
+		ctx.Go = c.goIdentity(bin, "", where, env)
 	}
 	for _, name := range c.Env {
-		if value, set := os.LookupEnv(name); set {
-			ctx.Env = append(ctx.Env, []any{name, value})
-		} else {
-			ctx.Env = append(ctx.Env, []any{name, nil})
-		}
+		value, set := os.LookupEnv(name)
+		ctx.Env = append(ctx.Env, []any{name, either[any](set, value, nil)})
 	}
 	if c.ctxFor == nil {
-		c.ctxFor = map[string]Context{}
+		c.ctxFor = map[string]contextResult{}
 	}
-	c.ctxFor[key] = ctx
+	c.ctxFor[key] = contextResult{ctx, failure}
 	return ctx
 }
 
 // goIdentity is the go a step runs (its pin, what it says it is, where it lives and `go version`): what a pass that
 // ran Go holds for. The caller holds ctxMu.
-func (c *Config) goIdentity(pin, where string, env []string) []string {
-	bin := "go"
-	if goBin, why := fetchGoBin(pin, stepEnv(c.Env), max(c.deadline, now()+15)); why == "" && goBin != "" {
-		bin = goBin
-	}
-	local := append(slices.Clone(env), "GOTOOLCHAIN=local", "GOWORK=off")
+func (c *Config) goIdentity(bin, pin, where string, env Env) []string {
+	bin = either(bin == "", "go", bin)
+	local := env.with("GOTOOLCHAIN", "local", "GOWORK", "off")
 	return []string{pin, c.fingerprint(exec.Command(bin, "env", "GOVERSION", "GOROOT"), where, local),
 		c.fingerprint(exec.Command(bin, "version"), where, local)}
 }
@@ -721,9 +689,21 @@ func (c *Config) checkGoPins() error {
 // Copy the nearest committed rustup pin once into a content-addressed folder.
 // On copy failure, probing the default would silently key the wrong compiler.
 func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
+	entries, err := commitEntries(c.repo, c.sha)
+	if err != nil {
+		return "", "", err
+	}
 	for d := dir; ; d = path.Dir(d) {
 		for _, name := range []string{"rust-toolchain", "rust-toolchain.toml"} {
-			if text, ok := readCommitFile(c.repo, c.sha, path.Join(d, name)); ok {
+			rel := path.Join(d, name)
+			if entry, exists := entries[rel]; exists {
+				if entry[2] != "100644" && entry[2] != "100755" {
+					return "", "", fmt.Errorf("toolchain file %s is not regular in the selected commit", rel)
+				}
+				text, ok := readCommitFile(c.repo, c.sha, rel)
+				if !ok {
+					return "", "", fmt.Errorf("could not read toolchain file %s", rel)
+				}
 				root, why := rustupLocation(stepEnv(c.Env).list())
 				if why != nil {
 					return "", "", why
@@ -748,9 +728,8 @@ func (c *Config) toolchainDir(dir string) (where, pin string, err error) {
 // Linkers and flags in Cargo home and ancestor configs affect every step key.
 // Exclude the gate's own stand-in block, which leaves compiled bytes unchanged.
 func machineCargo() string {
-	var files []string
 	cargoHome := realPath(filepath.Dir(cargoConfig())) // two spellings of one Cargo home are one machine
-	files = append(files, filepath.Join(cargoHome, "config.toml"), filepath.Join(cargoHome, "config"))
+	files := []string{filepath.Join(cargoHome, "config.toml"), filepath.Join(cargoHome, "config")}
 	for d := realPath(home()); ; d = filepath.Dir(d) {
 		files = append(files, filepath.Join(d, ".cargo", "config.toml"), filepath.Join(d, ".cargo", "config"))
 		if filepath.Dir(d) == d {
@@ -830,12 +809,10 @@ func installPinned(where string, env []string, deadline float64) error {
 	if installed() {
 		return nil
 	}
-	var allowed []string
-	for _, kv := range env {
-		if !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_AUTO_INSTALL=") && !strings.HasPrefix(strings.ToUpper(kv), "RUSTUP_HOME=") {
-			allowed = append(allowed, kv)
-		}
-	}
+	allowed := slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		upper := strings.ToUpper(kv)
+		return strings.HasPrefix(upper, "RUSTUP_AUTO_INSTALL=") || strings.HasPrefix(upper, "RUSTUP_HOME=")
+	})
 	allowed = append(allowed, "RUSTUP_HOME="+root)
 	cmd := exec.Command("rustc", "-vV")
 	cmd.Dir, cmd.Env = where, allowed
@@ -876,7 +853,7 @@ func (c *Config) checkContext(stage2 bool, to string, only []string) error {
 		dir := cleanOrDot(item.dir)
 		ctx := c.contextFor(dir, item.kind, stage2)
 		c.ctxMu.Lock()
-		err := c.ctxErr[contextKey(dir, item.kind)+either(stage2, "", "\x00stage1")]
+		err := c.ctxFor[contextKey(dir, item.kind, stage2)].err
 		c.ctxMu.Unlock()
 		if err != nil {
 			return fmt.Errorf("%s: %v", dir, err)
@@ -902,15 +879,15 @@ func readOnce(repo, sha string) stepList {
 }
 
 // resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard check is given the row.
-func resolveConfig(repo, sha string) (*Config, string, error) {
-	files, blobs, err := commitFiles(repo, sha)
+func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error) {
+	files, blobs, err := commitFiles(repo, sha, budget...)
 	if err != nil {
 		return nil, "", fmt.Errorf("could not list the commit's files: %v", err)
 	}
 	if files[retiredConfig] {
 		return nil, "", &ConfigError{[]string{retiredMessage}}
 	}
-	text, label, found, err := discoverPlan(repo, files, blobs)
+	text, label, found, err := discoverPlan(repo, files, blobs, budget...)
 	if err != nil {
 		return nil, "", &ConfigError{[]string{err.Error()}}
 	}
@@ -918,7 +895,7 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 		return nil, "", fmt.Errorf("no step list in the commit: it has no native manifest and no .gate.toml")
 	}
 	cfg, err := parseConfig(text, label)
-	if err == nil && cfg.standardCheck() == nil {
+	if err == nil && !slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.Standard }) {
 		id := "standard"
 		for slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.ID == id }) {
 			id = "gate-" + id
@@ -928,18 +905,9 @@ func resolveConfig(repo, sha string) (*Config, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	cfg.repo, cfg.sha, cfg.deadline = repo, sha, now()+stepTimeoutS
+	cfg.repo, cfg.sha, cfg.deadline, cfg.committed = repo, sha, now()+stepTimeoutS, files
 	return cfg, "commit: " + label, nil
 }
 
 // floorKey marks the standard check among the ids seen; no id has a NUL.
 const floorKey = "\x00standard"
-
-func (cfg *Config) standardCheck() (std *Check) {
-	for i := range cfg.Checks {
-		if cfg.Checks[i].Standard {
-			std = &cfg.Checks[i]
-		}
-	}
-	return std
-}

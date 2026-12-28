@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"path"
 	"path/filepath"
@@ -17,20 +16,15 @@ import (
 // the clippy and tests beside it rebuilt each other's crates in every run (22 December 2026). "" is a repository with no Tauri app.
 func minimumMacOS(repo, sha, dir string) string {
 	entries, _ := commitEntries(repo, sha)
-	var confs []string
-	for _, rel := range slices.Sorted(maps.Keys(entries)) {
-		if path.Base(rel) == "tauri.conf.json" && !isFixturePath(rel) {
-			confs = append(confs, rel)
-		}
-	}
-	slices.SortStableFunc(confs, func(a, b string) int { // the workspace's own app first
-		own := func(rel string) int { return either(strings.HasPrefix(rel, cleanOrDot(dir)+"/"), 0, 1) }
-		return own(a) - own(b)
+	confs := slices.DeleteFunc(slices.Sorted(maps.Keys(entries)), func(rel string) bool {
+		return path.Base(rel) != "tauri.conf.json" || isFixturePath(rel)
 	})
 	if len(confs) == 0 {
 		return ""
 	}
-	for _, rel := range []string{path.Join(path.Dir(confs[0]), "tauri.macos.conf.json"), confs[0]} {
+	own := cleanOrDot(dir) + "/"
+	confPath := confs[max(0, slices.IndexFunc(confs, func(rel string) bool { return strings.HasPrefix(rel, own) }))]
+	for _, rel := range []string{path.Join(path.Dir(confPath), "tauri.macos.conf.json"), confPath} {
 		var conf struct {
 			Bundle struct {
 				MacOS struct{ MinimumSystemVersion string }
@@ -85,29 +79,43 @@ func missingProgram(steps []planStep, env Env) string {
 	return ""
 }
 
-// rewrittenOutputs takes back the pass of a step whose stored output a later step of the same build changed in place (L176).
-func rewrittenOutputs(target string, steps []planStep, report []M) {
+// rewrittenOutputs takes back the pass of a step whose stored output a later step of the same build changed in place (L176). Check writers from after, or fence a pending consumer not yet in the report.
+func rewrittenOutputs(target string, steps []planStep, report []M, after int, future ...bool) (rewritten bool) {
 	for n, step := range steps {
-		if len(step.Outputs) == 0 || !slices.ContainsFunc(steps[n+1:], func(later planStep) bool { return later.Run }) {
+		if len(step.Outputs) == 0 || !slices.Contains(future, true) && !slices.ContainsFunc(steps[max(n+1, after):], func(later planStep) bool { return later.Run }) {
 			continue
 		}
 		at := slices.IndexFunc(report, func(row M) bool {
 			return row["name"] == step.Name && (row["status"] == "pass" || row["status"] == "cached")
 		})
-		files := stored(step)
-		if at < 0 || files == nil {
+		sealed := sealedOutputs(step.Key, "live")
+		if at < 0 || sealed == nil {
 			continue
 		}
-		for rel, sum := range files["sha256"].(M) {
-			built := filepath.Join(target, filepath.FromSlash(rel))
-			if isFile(built) && !strings.HasPrefix(fmt.Sprint(sum), "link to ") && fileDigest(built) != sum {
-				remove(cachePath(step.Key))
-				report[at]["status"], report[at]["reason"] = "fail", "rewritten-output"
-				report[at]["tail"] = "a later step changed " + rel + ", which this step made and the gate had stored: one step makes a file"
-				break
+		if rel := rewrittenProduct(target, step.Outputs, sealed); rel != "" {
+			rewritten = true
+			remove(cachePath(step.Key))
+			report[at]["status"], report[at]["reason"] = "fail", "rewritten-output"
+			report[at]["tail"] = "the live product changed: " + rel + ", which this step made and the gate had stored: one step makes a file"
+		}
+	}
+	return rewritten
+}
+
+// Compare the whole declared product, not other files in its target directory.
+func rewrittenProduct(target string, outputs []string, sealed M) string {
+	live, err := fileEvidence(target, outputs, outputs...)
+	if err != nil {
+		return err.Error()
+	}
+	for _, names := range []M{sealed, live} {
+		for rel := range names {
+			if sealed[rel] != live[rel] {
+				return rel
 			}
 		}
 	}
+	return ""
 }
 
 // cargoRun is one Cargo command inside a step, however the step wraps or chains it.
@@ -123,9 +131,7 @@ func cargoRuns(cmd string) (runs []cargoRun) {
 		run := cargoRun{before: cmd[:m[0]]}
 		for _, arg := range strings.Fields(cmd[m[2]:m[3]]) {
 			arg = strings.Trim(arg, `"'`)
-			if run.verb == "" && arg != "" && !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+") {
-				run.verb = arg
-			}
+			run.verb = either(run.verb == "" && arg != "" && !strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+"), arg, run.verb)
 			if arg == "--" {
 				break
 			}

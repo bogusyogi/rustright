@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -43,7 +42,7 @@ func TestJourneyChecksAndTheirAnswers(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = in.Close(); _ = open.Close() }()
-		c := exec.Command(j.bin, "preflight")
+		c := fixtureCommand(j.bin, "preflight")
 		c.Dir, c.Env, c.Stdin = j.repo, j.envList(), in
 		raw, err := c.CombinedOutput()
 		said := string(raw)
@@ -96,7 +95,7 @@ func TestJourneyChecksAndTheirAnswers(t *testing.T) {
 			t.Errorf("why each did not pass: %s", why)
 		}
 		contains(t, "the limit that ended it", readText(t, fmt.Sprint(rows["slow"]["log"])),
-			"over the 1 s wall-clock cap: its own limit, or what was left of the request's 3600 s of work. Time in line is not counted.")
+			"over the 1 s wall-clock cap: its own limit, or what was left of the request's work time. Time in line is not counted.")
 		j.plan(planOf([]map[string]any{check("bad", stepCmd("pass"))}))
 		if doc := j.ask(0, "preflight"); doc["status"] != "pass" {
 			t.Errorf("the fixed check: %v", doc)
@@ -356,6 +355,34 @@ func TestLongStepProgress(t *testing.T) {
 	}
 }
 
+func TestJourneyCompilerQueueIsShared(t *testing.T) {
+	// OD-27 includes the test harness itself. Both disposable binaries
+	// must see the actual fixed machine cache, even under another home.
+	b := newBox(t)
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(me.HomeDir, ".cache", "RustRight")
+	switch runtime.GOOS {
+	case "darwin":
+		if info, err := os.Stat("/Volumes/D"); err == nil && info.IsDir() {
+			want = "/Volumes/D/RustRight/cache"
+		}
+	case "windows":
+		if info, err := os.Stat(`D:\`); err == nil && info.IsDir() {
+			want = `D:\RustRightGate\cache`
+		}
+	}
+	for _, bin := range []string{gateBin, gateAltBin} {
+		b.bin = bin
+		b.env["GATE_CACHE_DIR"] = filepath.Join(b.tmp, "override")
+		if got := b.sharedDir(); got != want {
+			t.Fatalf("fixture cache for %s is %s, want %s", bin, got, want)
+		}
+	}
+}
+
 // What a build step is given, what is said while it runs, and what is left when it ends.
 func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 	j := newJourney(t)
@@ -409,7 +436,7 @@ func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 		if disk, err := os.Stat(fixed[0]); fixed[0] != "" && err == nil && disk.IsDir() {
 			root = filepath.FromSlash(fixed[1])
 		}
-		own := exec.Command(testStepBin, "priority", j.ledger, "caller")
+		own := fixtureCommand(testStepBin, "priority", j.ledger, "caller")
 		own.Env = j.envList()
 		if out, err := own.CombinedOutput(); err != nil {
 			t.Fatalf("%v %s", err, out)
@@ -551,7 +578,7 @@ func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 		j.clear()
 		alias := filepath.Join(j.tmp, "alias")
 		if runtime.GOOS == "windows" {
-			if out, err := exec.Command("cmd", "/c", "mklink", "/J", alias, j.tmp).CombinedOutput(); err != nil {
+			if out, err := fixtureCommand("cmd", "/c", "mklink", "/J", alias, j.tmp).CombinedOutput(); err != nil {
 				t.Fatalf("%v %s", err, out)
 			}
 		} else if err := os.Symlink(j.tmp, alias); err != nil {

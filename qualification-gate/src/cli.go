@@ -2,12 +2,12 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.39"
+var version = "0.6.40"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -93,11 +93,18 @@ func (a *parsed) one(name, def string) string {
 	return def
 }
 
-// show prints a reply as JSON when that was asked for, as text otherwise.
+// stagedJSON holds a staged route's final JSON until its terminal receipt is recorded.
+var stagedJSON *M
+
+// show prints a reply as JSON when asked, or uses the optional text renderer.
 func (a *parsed) show(reply M, text func(M)) {
 	if a.flag["json"] {
+		if stagedJSON != nil {
+			*stagedJSON = reply
+			return
+		}
 		printJSON(reply)
-	} else {
+	} else if text != nil {
 		text(reply)
 	}
 }
@@ -110,9 +117,9 @@ func pathArg(pos []string) string {
 	return "."
 }
 
-func printLines(lines []string) {
+func printLines(indent string, lines []string) {
 	for _, line := range lines {
-		fmt.Println("  " + line)
+		fmt.Println(indent + line)
 	}
 }
 
@@ -149,18 +156,10 @@ func parseArgs(args []string, valueFlags, boolFlags []string) (*parsed, error) {
 }
 
 func objs(v any) []M {
-	var out []M
-	switch list := v.(type) {
-	case []M:
+	if list, ok := v.([]M); ok {
 		return list
-	case []any:
-		for _, item := range list {
-			if m, ok := item.(map[string]any); ok {
-				out = append(out, m)
-			}
-		}
 	}
-	return out
+	return jsonItems[M](v)
 }
 
 func short(v any) string {
@@ -170,18 +169,18 @@ func short(v any) string {
 
 func lastN[T any](items []T, n int) []T { return items[max(0, len(items)-n):] }
 
-var crateLine = regexp.MustCompile(`(?m)^ *(Compiling|Checking|Fresh) `)
-
 // crateCount is what a step's Cargo output says of the shared build folder: the crates it built and the ones it reused.
 func crateCount(log string) string {
-	lines, reused := crateLine.FindAllStringSubmatch(readText(log), -1), 0
-	for _, line := range lines {
-		reused += either(line[1] == "Fresh", 1, 0)
+	built, reused := 0, 0
+	for line := range strings.SplitSeq(log, "\n") {
+		line = strings.TrimLeft(line, " ")
+		built += either(strings.HasPrefix(line, "Compiling ") || strings.HasPrefix(line, "Checking "), 1, 0)
+		reused += either(strings.HasPrefix(line, "Fresh "), 1, 0)
 	}
-	if len(lines) == 0 {
+	if built+reused == 0 {
 		return ""
 	}
-	return fmt.Sprintf("  crates: %d built, %d reused (%d%%)", len(lines)-reused, reused, 100*reused/len(lines))
+	return fmt.Sprintf("  crates: %d built, %d reused (%d%%)", built, reused, 100*reused/(built+reused))
 }
 
 func printSteps(steps []M, indent string) {
@@ -199,9 +198,7 @@ func printSteps(steps []M, indent string) {
 			if reason := str(step, "reason"); reason != "" {
 				fmt.Printf("%s         %s\n", indent, reason)
 			}
-			for _, text := range lastN(splitLines(str(step, "tail")), either(strings.Contains(str(step, "tail"), "gate: FAILED "), 30, 12)) {
-				fmt.Printf("%s         %s\n", indent, text)
-			}
+			printLines(indent+"         ", lastN(splitLines(str(step, "tail")), either(strings.Contains(str(step, "tail"), "gate: FAILED "), 30, 12)))
 		}
 	}
 }
@@ -223,26 +220,15 @@ func printRun(reply M) {
 		seconds, _ := num(classA, "seconds")
 		fmt.Printf("%s: %d checks, %d cached, %d ran, %d failed  (%.2f s)\n", "Preflight",
 			n("total"), n("cached"), n("ran"), n("failed"), seconds)
-		var setup []M
-		for _, s := range objs(classA["setup"]) {
-			if str(s, "status") != "cached" {
-				setup = append(setup, s)
-			}
-		}
+		setup := slices.DeleteFunc(slices.Clone(objs(classA["setup"])), func(row M) bool { return str(row, "status") == "cached" })
 		printSteps(setup, "  ")
 		for _, check := range objs(classA["checks"]) {
 			switch str(check, "status") {
 			case "fail":
-				why := fmt.Sprintf("exit %v", check["exit"])
-				if truthy(check["timed_out"]) {
-					why = "over the time cap"
-				} else if check["edited"] != nil {
-					why = "changed tracked files"
-				}
+				why := either(check["edited"] != nil, "changed tracked files", fmt.Sprintf("exit %v", check["exit"]))
+				why = either(truthy(check["timed_out"]), "over the time cap", why)
 				fmt.Printf("  FAIL %s (%s)  log: %s\n", str(check, "id"), why, str(check, "log"))
-				for _, line := range lastN(splitLines(str(check, "tail")), 12) {
-					fmt.Println("       " + line)
-				}
+				printLines("       ", lastN(splitLines(str(check, "tail")), 12))
 			case "not-run":
 				fmt.Printf("  not-run %s (setup failed)\n", str(check, "id"))
 			case "pass":
@@ -256,12 +242,7 @@ func printJSON(v any) { fmt.Print(string(encodeJSON(v))) }
 
 // normalizeTo names a stage as the step list does: "preflight" is the checks, "compile" is the build.
 func normalizeTo(to string) (string, bool) {
-	switch to {
-	case "preflight":
-		return "check", true
-	case "compile":
-		return "build", true
-	}
+	to = cmp.Or(map[string]string{"preflight": "check", "compile": "build"}[to], to)
 	return to, stageIndex(to) >= 0
 }
 
@@ -286,7 +267,7 @@ func cmdStatus(args []string) int {
 		return exitUsage
 	}
 	ensureHome()
-	rec, ok := runStatus(a.pos[0])
+	rec, _, ok := observeRun(runOf(a.pos[0]), false)
 	if !ok {
 		eprint("gate status: no such run: " + a.pos[0])
 		return exitUsage
@@ -303,33 +284,42 @@ func cmdWait(args []string) int {
 		return exitUsage
 	}
 	timeout, err := strconv.Atoi(a.one("timeout", strconv.Itoa(4*60*60)))
-	if err != nil {
-		eprint("gate wait: --timeout must be a number of seconds")
+	if err != nil || timeout < 0 || int64(timeout) > (1<<63-1)/int64(time.Second) {
+		eprint("gate wait: --timeout must be a nonnegative whole-second duration")
 		return exitUsage
 	}
 	ensureHome()
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
-	pending := append([]string{}, a.pos...)
+	pending := a.pos
+	grace := earlierTime(deadline, time.Now().Add(time.Second))
 	worst, changed := exitOK, false
 	for len(pending) > 0 && time.Now().Before(deadline) {
-		var still []string
-		for _, id := range pending {
-			rec, ok := runStatus(id)
+		pending = slices.DeleteFunc(pending, func(label string) bool {
+			id := runOf(label)
+			if !time.Now().Before(deadline) {
+				return false
+			}
+			rec, _, ok := observeRunUntil(id, false, time.Now())
 			switch {
+			case !ok && time.Now().Before(grace):
+				return false
 			case !ok:
-				eprint("gate wait: no such run: " + id)
+				eprint("gate wait: no such run: " + label)
 				worst = max(worst, exitUsage)
-			case rec["state"] == "running" || isFile(detachFile(id)) && lockHeld(detachLock(id)): // an end on record is no answer while the run still lives (L113)
-				still = append(still, id)
+			case rec["state"] == "running" || rec["state"] != "unreadable" && isFile(detachFile(id)) && lockHeld(detachLock(id)): // an end on record is no answer while the run still lives (L113)
+				return false
 			default:
 				printRunStatus(rec)
 				code, _ := num(rec, "exit_code")
 				changed = changed || int(code) == exitChanged
 				worst = max(worst, either(int(code) == exitChanged, exitOK, int(code)))
 			}
-		}
-		if pending = still; len(pending) > 0 {
-			time.Sleep(200 * time.Millisecond)
+			return true
+		})
+		if len(pending) > 0 {
+			if left := time.Until(deadline); left > 0 {
+				time.Sleep(min(200*time.Millisecond, left))
+			}
 		}
 	}
 	if len(pending) > 0 {
@@ -337,24 +327,6 @@ func cmdWait(args []string) int {
 		return exitTimeout
 	}
 	return either(worst == exitOK && changed, exitChanged, worst)
-}
-
-// cmdCancel is `gate cancel <run_id>`: the only way a running step ends before its cap, and only when asked for by name.
-func cmdCancel(args []string) int {
-	if len(args) != 1 {
-		eprint("usage: gate cancel <run_id>")
-		return exitUsage
-	}
-	ensureHome()
-	if id := runOf(args[0]); !isFile(detachFile(id)) && cancelHeld(id) { // in the foreground
-		fmt.Printf("cancelled run %s\n", args[0])
-		return exitOK
-	}
-	if _, ok := runStatus(args[0]); !ok {
-		eprint("gate cancel: no such run: " + args[0])
-		return exitUsage
-	}
-	return cancelRun(args[0])
 }
 
 // cmdDoctor is `gate doctor [repo]`: what this gate needs of the machine, and with a repository whether its step
@@ -393,18 +365,16 @@ func cmdDoctor(args []string) int {
 		row := M{}
 		_ = json.Unmarshal([]byte(line), &row)
 		if at, _ := num(row, "at"); now()-at < 24*3600 {
-			for _, flag := range flagsOf(row) {
-				fmt.Println("FLAG  " + flag)
-			}
+			printLines("FLAG  ", flagsOf(row))
 		}
 	}
 	if len(args) == 1 {
-		repo, err := toplevel(args[0])
+		repo, err := toplevel(args[0], 0)
 		if err != nil {
 			eprint("gate doctor: " + err.Error())
 			return exitUsage
 		}
-		sha, _ := diskID(repo)
+		sha, _ := diskID(repo, 0)
 		cfg, source, err := resolveConfig(repo, sha)
 		say(err == nil, fmt.Sprintf("%s at %s: step list from %s%s", repo, short(sha), source, either(err == nil, "", ": "+fmt.Sprint(err))))
 		if err == nil {
@@ -423,12 +393,11 @@ func cmdStored(args []string) int {
 		return exitUsage
 	}
 	ensureHome()
-	repo, err := toplevel(pathArg(a.pos))
-	if err != nil {
-		eprint("gate stored: " + err.Error())
-		return exitUsage
+	repo, err := toplevel(pathArg(a.pos), 0)
+	var sha string
+	if err == nil {
+		sha, err = filesAsked(repo, a.one("commit", ""), 0)
 	}
-	sha, err := filesAsked(repo, a.one("commit", ""))
 	if err != nil {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
@@ -444,31 +413,60 @@ func cmdStored(args []string) int {
 		return exitFailed
 	}
 	tree, _ := treeOf(repo, sha)
-	named := a.val["workspace"] // what is asked about, else what this commit's preflight was asked for
-	doc := readJSON(resultFile(rkey, tree, "preflight"))
-	if len(named) == 0 && str(doc, "tree") == tree && doc["named"] != nil {
-		named = strs(doc["named"])
+	named, id := a.val["workspace"], a.one("workspace", "") // what is asked about, else what this commit's preflight was asked for
+	var doc M
+	raw := readJSONInto(resultFile(rkey, tree, "preflight"), &doc)
+	absent := func(name string) bool {
+		_, err := os.Lstat(resultFile(rkey, tree, name))
+		return os.IsNotExist(err)
 	}
-	if str(doc, "tree") == tree && doc["trunk"] != nil && cfg.readsHistory() { // judged against the trunk it was checked with: a push of the commit itself moves it
-		cfg.history, _ = historyOf(repo, sha, str(doc, "trunk"))
+	stage := func(name string) (M, string) {
+		var receipt M
+		if raw := readJSONInto(resultFile(rkey, tree, name), &receipt); raw != nil {
+			return receipt, sha256Hex(raw)
+		}
+		return nil, resultDigest(rkey, tree, name) // a malformed existing record must not fall back to the verdict cache
+	}
+	build, buildDigest := stage("build")
+	tests, testDigest := stage("test")
+	latestScoped := str(doc, "schema") == "rustright.preflight/1" && str(doc, "tree") == tree && (id == "" || slices.Contains(strs(doc["named"]), id))
+	latestPass := latestScoped && str(doc, "status") == "pass"
+	admittedLatest := absent("preflight") || latestPass
+	preflightDigest, scope := either(latestPass, sha256Hex(raw), ""), either(latestScoped, doc, nil)
+	if to != "check" && build != nil {
+		// Even matching latest bytes cannot replace the build's own admission.
+		digest, admitted, valid := verifiedPreflight(build, id, tree)
+		preflightDigest = either(valid, digest, "")
+		if !latestScoped && valid {
+			scope = admitted // another workspace's latest check cannot change this build's history
+		}
+	}
+	if len(named) == 0 && scope["named"] != nil {
+		named = strs(scope["named"])
+	}
+	if scope["trunk"] != nil && cfg.readsHistory() { // judged against the trunk it was checked with: a push of the commit itself moves it
+		cfg.history, _ = historyOf(repo, sha, str(scope, "trunk"))
 	}
 	passed := classAPassed(repo, sha, cfg, named, false)
-	if !passed && str(doc, "tree") == tree && str(doc, "status") == "pass" && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) {
-		// A named check is stored under all the workspaces it was asked for: a crate built in a group of 7 had "no preflight", and could not be published (RightKit, 23 December 2026).
-		passed = classAPassed(repo, sha, cfg, strs(doc["named"]), false)
+	if group := strs(either(passed, nil, scope["named"])); !passed && str(scope, "status") == "pass" && !slices.Equal(named, group) && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) }) {
+		// A named check can use its admitting group when that genuinely differs from the already-checked scope (RightKit, 23 December 2026).
+		passed = classAPassed(repo, sha, cfg, group, false)
 	}
-	classA := either(passed, "pass", "none")
-	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": classA, "preflight_digest": resultDigest(rkey, tree, "preflight"),
-		"build_digest": resultDigest(rkey, tree, "build"), "test_digest": resultDigest(rkey, tree, "test"), "tests_status": "not-required"},
-		either(classA == "pass", exitOK, exitFailed)
-	build := readJSON(resultFile(rkey, tree, "build"))
-	out["build_status"] = storedBuildStatus(build, tree, "")
-	if to != "check" && (&stageRun{cfg: cfg}).lintsAlone() && !classAPassed(repo, sha, cfg, named, true) {
-		code = exitFailed // its build is its lints, and leaves no build.json
+	eligible := passed && (to != "check" || admittedLatest) && (to == "check" || (build != nil && preflightDigest != "" || build == nil && absent("build") && admittedLatest) &&
+		(!(&stageRun{cfg: cfg}).lintsAlone() || classAPassed(repo, sha, cfg, named, true))) // a lints-only build leaves no build.json
+	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": preflightDigest,
+		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(eligible, exitOK, exitFailed)
+	spaces, required, legacy, authored := M{}, map[string]string{}, "pass", str(build, "commit")
+	verdict, dirtyPair := map[string]string{}, to != "package" && authored == tree && authored != sha
+	if to != "check" && str(tests, "schema") == testReceiptSchema && authored == sha && out["build_status"] != "missing" && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
+		for _, row := range objs(tests["outcomes"]) {
+			if str(row, "status") == "pass" {
+				verdict[str(row, "workspace")+"\x00"+str(row, "name")] = str(row, "key")
+			}
+		}
 	}
-	spaces, required, legacy := M{}, map[string]bool{}, "pass"
 	for _, ws := range cfg.Workspaces {
-		if ids := a.val["workspace"]; len(ids) != 0 && ids[0] != ws.ID {
+		if id != "" && id != ws.ID {
 			continue
 		}
 		kept, missing := []M{}, []string{}
@@ -483,7 +481,14 @@ func cmdStored(args []string) int {
 		}
 		for _, step := range steps {
 			if step.Class == "test" {
-				required[ws.ID+"\x00"+step.Name] = true
+				id := ws.ID + "\x00" + step.Name
+				required[id] = step.Key
+				dirtyPair = dirtyPair && step.Hit && cacheGet(step.Key, func(record M) bool {
+					return str(record, "first_commit") == tree && cfg.firstDirtyCommit(repo, sha, str(record, "dirty_anchor"))
+				})
+				if len(step.Outputs) == 0 && step.Key != "" && verdict[id] == step.Key {
+					continue
+				}
 				if !step.Hit && legacy == "pass" {
 					legacy = "missing" // no stage record to read: a test the cache does not hold as passed has no outcome
 				}
@@ -497,23 +502,24 @@ func cmdStored(args []string) int {
 				missing, code = append(missing, step.Name), exitFailed
 			}
 		}
+		space := resultWorkspace(build, ws.ID)
 		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, tree, ws.ID)}
-		record, _ := build["workspaces"].(M)
-		space, _ := record[ws.ID].(M)
-		if str(build, "tree") == tree && slices.ContainsFunc(objs(space["steps"]), func(s M) bool { return s["status"] == "fail" && !strings.HasPrefix(str(s, "name"), "package:") }) {
-			code = exitFailed // a lint is no step of the workspace: one that failed was a pass where every step was stored and there was no test (25 December 2026)
+		if out["build_status"] != "missing" && (space["status"] == "fail" && str(space, "reason") != "" || slices.ContainsFunc(objs(space["steps"]), func(s M) bool { return s["status"] == "fail" && !strings.HasPrefix(str(s, "name"), "package:") })) {
+			code = exitFailed // an early failure may leave no step; an explicit package-only failure does not undo a verified compile
 		}
 	}
 	if to != "check" {
-		if out["test_digest"] != "" { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			out["tests_status"] = testsStatus(rkey, tree, required)
-			code = either(out["tests_status"] != "pass", exitUsage, code)
+		if out["test_digest"] != "" || out["build_status"] == "missing" && (buildDigest != "" || !absent("build")) { // the stage record is read: a test with no passing outcome is refused (OD-10)
+			status := linkedTestsStatus(tests, tree, either(authored != "" && out["build_status"] != "missing" && authored == str(tests, "commit") && (authored == sha || dirtyPair) && (id == "" || storedBuildStatus(build, tree, id) != "missing"), buildDigest, ""), required)
+			out["tests_status"], code = either(dirtyPair && len(required) == 0 && status == "pass", "not-required", status), either(status != "pass", exitUsage, code)
+		} else if to == "package" || !absent("test") {
+			out["tests_status"], code = "missing", exitUsage // packages need Stage 3; an unreadable receipt is not legacy absence
 		} else { // no record: the cache's word on each test, and the exit codes this verb always had
 			out["tests_status"] = legacy
 		}
 	}
-	if len(a.val["workspace"]) != 0 && len(spaces) == 0 {
-		eprint(fmt.Sprintf("gate stored: unknown workspace %q at %s", a.val["workspace"][0], sha))
+	if id != "" && len(spaces) == 0 {
+		eprint(fmt.Sprintf("gate stored: unknown workspace %q at %s", id, sha))
 		return exitUsage
 	}
 	out["workspaces"] = spaces
@@ -522,54 +528,93 @@ func cmdStored(args []string) int {
 	return code
 }
 
-// storedBuildStatus is build.json's word on this commit's build, or one workspace's: pass, fail, or missing (no record for this tree).
-func storedBuildStatus(doc M, tree, workspace string) string {
-	if workspace != "" {
-		spaces, _ := doc["workspaces"].(M)
-		space, _ := spaces[workspace].(M)
-		doc = M{"tree": doc["tree"], "status": space["status"]}
-	}
-	status := str(doc, "status")
-	return either(str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
+func resultWorkspace(doc M, id string) M {
+	spaces, _ := doc["workspaces"].(M)
+	row, _ := spaces[id].(M)
+	return row
 }
 
-// testsStatus is what test.json says of every test the selected workspaces require (OD-10): pass only when each has an outcome that passed, for this tree and the
-// build.json beside it. A test that failed, is pending or cancelled, or has no outcome (a test that printed nothing included) is named by that status, and is not a pass.
-func testsStatus(rkey, tree string, required map[string]bool) string {
-	doc := readJSON(resultFile(rkey, tree, "test"))
-	if str(doc, "tree") != tree || str(doc, "build_digest") != resultDigest(rkey, tree, "build") {
+// The top-level receipt applies to this run; carried rows may have their own.
+func admittedPreflight(build M, id string) (string, string) {
+	if digest := str(resultWorkspace(build, id), "preflight_digest"); digest != "" {
+		receipts, _ := build["preflight_receipts"].(M)
+		return digest, str(receipts, digest)
+	}
+	return str(build, "preflight_digest"), str(build, "preflight_receipt")
+}
+
+// verifiedPreflight validates the exact bytes bound by this workspace's build.
+func verifiedPreflight(build M, id, tree string) (string, M, bool) {
+	if storedBuildStatus(build, tree, "") == "missing" {
+		return "", nil, false
+	}
+	digest, receipt := admittedPreflight(build, id)
+	body := []byte(receipt)
+	var doc M
+	valid := digest != "" && sha256Hex(body) == digest && json.Unmarshal(body, &doc) == nil &&
+		str(doc, "schema") == "rustright.preflight/1" && str(doc, "tree") == tree && str(doc, "status") == "pass" &&
+		(id == "" || slices.Contains(strs(doc["named"]), id))
+	return digest, doc, valid
+}
+
+func storedBuildStatus(doc M, tree, workspace string) string {
+	status := str(either(workspace != "", resultWorkspace(doc, workspace), doc), "status")
+	return either(str(doc, "schema") == "rustright.build/1" && str(doc, "tree") == tree && (status == "pass" || status == "fail"), status, "missing")
+}
+
+// OD-10: validate linked receipt structure and selected outcomes; nil required checks structure only.
+func linkedTestsStatus(doc M, tree, buildDigest string, required map[string]string, rosters ...map[string][2]int) string {
+	raw, _ := doc["outcomes"].([]any)
+	typed, _ := doc["outcomes"].([]M)
+	bound := str(doc, "schema") == testReceiptSchema && str(doc, "tree") == tree && buildDigest != "" && str(doc, "build_digest") == buildDigest
+	rows := objs(either(bound, doc["outcomes"], nil))
+	if !bound || raw == nil && typed == nil || raw != nil && len(raw) != len(rows) || slices.ContainsFunc(typed, func(row M) bool { return row == nil }) {
 		return "missing"
 	}
-	status := "pass"
-	for _, row := range objs(doc["outcomes"]) {
+	status, seen := "pass", map[string]bool{}
+	for _, row := range rows {
 		key := str(row, "workspace") + "\x00" + str(row, "name")
-		if !required[key] {
+		want, needed := required[key]
+		got := str(row, "status")
+		n, _ := strconv.Atoi(strings.TrimPrefix(str(row, "name"), "test:"))
+		if str(row, "workspace") == "" || n < 1 || stepName("test", n-1) != str(row, "name") || needed && (seen[key] || got == "pass" && (want == "" || str(row, "key") != want)) {
+			return "missing"
+		}
+		if !needed && len(rosters) == 0 {
 			continue
 		}
-		delete(required, key)
-		if got := str(row, "status"); got != "pass" && status == "pass" {
+		if len(rosters) != 0 {
+			id, roster := str(row, "workspace"), rosters[0]
+			roster[id] = [2]int{either(seen[key] || roster[id][0] < 0, -1, roster[id][0]+1), max(roster[id][1], n)}
+		}
+		seen[key] = true
+		if needed && got != "pass" && status == "pass" {
 			status = either(got == "fail" || got == "failed" || got == "pending" || got == "cancelled", got, "missing")
 		}
 	}
-	return either(len(required) > 0, "missing", status)
+	return either(required != nil && len(seen) != len(required), "missing", status)
 }
 
 func repoFromArgs(pos []string) (string, error) {
 	abs, _ := filepath.Abs(pathArg(pos))
-	return toplevel(abs)
+	return toplevel(abs, 0)
 }
 
-// inspectSteps prints the checks and workspace steps a commit resolves to, as canonical JSON: the same bytes for the same commit. It reads the commit only: no service
-// and no gate home. The standard check, which the gate runs in-process, is listed with an empty cmd.
-func inspectSteps(a *parsed) int {
-	repo, err := repoFromArgs(a.pos)
-	if err != nil {
-		eprint(fmt.Sprintf("not a git repository: %v", err))
-		return exitUsage
+func requestedCommit(a *parsed) (repo, sha string, err error) {
+	if repo, err = repoFromArgs(a.pos); err != nil {
+		return "", "", refusal{fmt.Sprintf("not a git repository: %v", err)}
 	}
-	sha, err := filesAsked(repo, a.one("commit", ""))
+	if sha, err = filesAsked(repo, a.one("commit", ""), 0); err != nil {
+		return "", "", refusal{fmt.Sprintf("no such commit: %v", err)}
+	}
+	return repo, sha, nil
+}
+
+// inspectSteps deterministically lists a commit’s checks and steps without gate home or service; the in-process check has an empty cmd.
+func inspectSteps(a *parsed) int {
+	repo, sha, err := requestedCommit(a)
 	if err != nil {
-		eprint(fmt.Sprintf("no such commit: %v", err))
+		eprint(err.Error())
 		return exitUsage
 	}
 	cfg, source, err := resolveConfig(repo, sha)
@@ -607,10 +652,7 @@ func defaultHostBin() string {
 	case "darwin":
 		return filepath.Join(home, "Library", "RustRight", "bin", "gate")
 	case "windows":
-		base := os.Getenv("LOCALAPPDATA")
-		if base == "" {
-			base = filepath.Join(home, "AppData", "Local")
-		}
+		base := cmp.Or(os.Getenv("LOCALAPPDATA"), filepath.Join(home, "AppData", "Local"))
 		return filepath.Join(base, "RustRight", "bin", "gate.exe")
 	default:
 		return filepath.Join(home, ".local", "bin", "gate")
@@ -647,64 +689,59 @@ func cmdVersion(rest []string) int {
 			return exitFailed
 		}
 	}
-	if a.flag["json"] {
-		printJSON(M{"kind": "gate-version", "status": "complete", "version": version, "commit": gateCommit()})
-		return exitOK
-	}
-	fmt.Println("simple-gate", version, gateCommit())
+	a.show(M{"kind": "gate-version", "status": "complete", "version": version, "commit": gateCommit()}, func(reply M) {
+		fmt.Println("simple-gate", reply["version"], reply["commit"])
+	})
 	return exitOK
 }
 
-var verbs = []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
+// The standard commands share one lookup; routes below add lifecycle recording only to staged commands.
+var directCommands = map[string]func([]string) int{
+	"wait": cmdWait, "status": cmdStatus, "cancel": func(args []string) int { return cancelObserved(args, observeRun, cancelProcess) },
+	"stored": cmdStored, "standard": cmdStandard, "fetch": cmdFetch, "lock": cmdLock,
+	"doctor": cmdDoctor, "standin": cmdStandin, "version": cmdVersion,
+}
 
 func cliMain(args []string) int {
 	if len(args) == 0 {
 		fmt.Println(usage)
 		return exitUsage
 	}
-	rest := args[1:]
-	if args[0] != "_detached" && (slices.Contains(rest, "--help") || slices.Contains(rest, "-h")) && slices.Contains(verbs, args[0]) {
+	verb, rest := args[0], args[1:]
+	if (slices.Contains(rest, "--help") || slices.Contains(rest, "-h")) && (routes[verb] != nil || directCommands[verb] != nil) {
 		fmt.Println(usage) // a verb's help is the usage; it never starts a stage
 		return exitOK
 	}
-	switch args[0] {
-	case "preflight":
-		return ended(cmdPreflight(rest))
-	case "build":
-		return ended(cmdBuild(rest))
-	case "ci":
-		return ended(cmdCI(rest))
-	case "remote":
-		return ended(cmdRemote(rest))
-	case "wait":
-		return cmdWait(rest)
-	case "status":
-		return cmdStatus(rest)
-	case "cancel":
-		return cmdCancel(rest)
-	case "stored":
-		return cmdStored(rest)
-	case "fetch":
-		return cmdFetch(rest)
-	case "lock":
-		return cmdLock(rest)
-	case "standard":
-		return cmdStandard(rest)
-	case "doctor":
-		return cmdDoctor(rest)
-	case "standin":
-		return cmdStandin(rest)
+	if run := routes[verb]; run != nil {
+		var reply M
+		if slices.Contains(rest, "--json") {
+			stagedJSON = &reply
+			defer func() { stagedJSON = nil }()
+		}
+		code, err := finishForeground(run(rest))
+		if reply != nil {
+			if err != nil {
+				reply = M{"status": "refused", "error": "could not record the terminal receipt: " + err.Error()}
+			}
+			printJSON(reply)
+		}
+		return code
+	}
+	if run := directCommands[verb]; run != nil {
+		return run(rest)
+	}
+	switch verb {
 	case "_detached":
 		if len(rest) != 1 {
 			return exitUsage
 		}
 		return runDetached(rest[0])
-	case "version", "--version", "-V":
+	case "--version", "-V":
 		return cmdVersion(rest)
 	case "help", "--help", "-h":
 		fmt.Println(usage)
 		return exitOK
 	}
-	eprint(fmt.Sprintf("gate: unknown command %q\n\n%s", args[0], usage))
+	eprint(fmt.Sprintf("gate: unknown command %q\n\n%s", verb, usage))
 	return exitUsage
 }

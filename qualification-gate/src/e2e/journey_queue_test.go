@@ -49,7 +49,7 @@ func (b *envBox) startReading(in *os.File, dir string, args ...string) *run {
 
 func (b *envBox) startWith(env []string, in *os.File, dir string, args ...string) *run {
 	b.t.Helper()
-	r := &run{t: b.t, cmd: exec.Command(b.bin, args...), ended: make(chan struct{})}
+	r := &run{t: b.t, cmd: fixtureCommand(b.bin, args...), ended: make(chan struct{})}
 	r.cmd.Dir, r.cmd.Env, r.cmd.Stdout, r.cmd.Stderr = dir, env, into{r, &r.stdout}, into{r, &r.stderr}
 	if in != nil {
 		r.cmd.Stdin = in
@@ -366,6 +366,9 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 
 // Several projects build at once: one compiles at a time in the order they came, whole builds at a time, and everything else goes on.
 func TestJourneyManyProjectsInOneLine(t *testing.T) {
+	// This journey asserts both an uncontended and a contended compile lane.
+	// Keep other parallel journeys paused until this serial journey finishes.
+	atOnce.Store(t.Name(), true)
 	j := newJourney(t)
 	noHold := filepath.Join(j.tmp, "no-hold") // never there: `hold` takes that as released
 	holdBuild, holdTests, holdChecks := filepath.Join(j.tmp, "hold-build"), filepath.Join(j.tmp, "hold-tests"), filepath.Join(j.tmp, "hold-checks")
@@ -769,6 +772,78 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		}
 	})
 
+	j.step("an app-compile failure remains first when a later test compile gains waiters", func(t *testing.T) {
+		j.clear()
+		j.env["GITHUB_ACTIONS"] = "false"
+		delete(j.env, "GATE_ARRIVED")
+		clear(ours)
+		b := lay(j.project("phase-latch"), "phase-latch", noHold, noHold)
+		ask := []string{"build", "--workspace", "a-one", "--workspace", "b-two", "--workspace", "z-broken"}
+		plan := func(label, release string) {
+			var all []map[string]any
+			for _, id := range []string{"a-one", "b-two", "z-broken"} {
+				step := func(suffix string) string { return stepCmd("step", j.ledger, label+"-"+id+suffix, "src.txt", "0") }
+				build, test := step("-build"), step("-tests")+" && "+stepCmd("pass", "cargo test --release")
+				if id == "z-broken" {
+					build += " && " + stepCmd("fail", "1")
+				}
+				if id == "a-one" {
+					test += " && " + stepCmd("hold", release)
+				}
+				all = append(all, space(id, map[string]any{"kind": "cargo", "b": []string{test},
+					"build": []string{build}, "tests": []string{stepCmd("pass")}}))
+			}
+			b.write("src.txt", label+"\n")
+			b.plan(planOf(nil, all...))
+		}
+		plan("latch-uncontended", noHold)
+		if said := b.say(1, ask...); !ran("latch-uncontended-b-two-tests") || !strings.Contains(said, "went on after z-broken failed") {
+			t.Fatalf("independent compiles must continue without a competing waiter (%s): %s", j.noted(), said)
+		}
+
+		holdPhase := j.held(filepath.Join(j.tmp, "hold-latch-first-compile"))
+		holdC := j.held(filepath.Join(j.tmp, "hold-latch-competitor-c"))
+		holdD := j.held(filepath.Join(j.tmp, "hold-latch-competitor-d"))
+		// Release holds before the child cleanups, including after a Fatal.
+		defer letGo(t, holdPhase)
+		defer letGo(t, holdC)
+		defer letGo(t, holdD)
+		plan("latch-contended", holdPhase)
+		c := lay(others["C"], "latch-c", holdC, noHold)
+		d := lay(others["D"], "latch-d", holdD, noHold)
+		c.plan(noLimit(cfg("latch-c", holdC, noHold)))
+		d.plan(noLimit(cfg("latch-d", holdD, noHold)))
+		cut := b.start(b.repo, ask...)
+		cut.reaches("a successful workspace reaches test compilation after its peer's app failure", func() bool {
+			return ran("latch-contended-z-broken-build") && ran("latch-contended-a-one-tests")
+		})
+		// One contender could acquire the just-released lane before the check
+		// and cease waiting. Its hold keeps the other real contender queued.
+		first := begin("C", c)
+		second := begin("D", d)
+		waiting(t, 2)
+		letGo(t, holdPhase)
+		cut.reaches("the failing gate either yields or tries to queue another test compile", func() bool {
+			select {
+			case <-cut.ended:
+				return true
+			default:
+			}
+			tickets, _ := os.ReadDir(queue)
+			return slices.ContainsFunc(tickets, func(ticket os.DirEntry) bool {
+				return strings.HasSuffix(ticket.Name(), "-"+strconv.Itoa(cut.cmd.Process.Pid))
+			})
+		})
+		letGo(t, holdC)
+		letGo(t, holdD)
+		first.passes("the first actual competing gate")
+		second.passes("the second actual competing gate")
+		if code := cut.ends(); code != 1 || ran("latch-contended-b-two-tests") ||
+			!strings.Contains(cut.out(), "stopped after z-broken failed: another build waited") {
+			t.Fatalf("expected the first failure to survive the phase boundary and cut later work: exit=%d (%s): %s", code, j.noted(), cut.out())
+		}
+	})
+
 	j.step("tests run at a lower priority than compiles, and on Windows, which would starve them, at the same", func(t *testing.T) {
 		j.clear()
 		standardStub(j.write)
@@ -860,7 +935,7 @@ func TestJourneyOneFolderToBuildIn(t *testing.T) {
 	j := newJourney(t)
 	version, root := goToolchain(t), filepath.Join(j.tmp, "workspace")
 	bin := filepath.Join(j.tmp, "gate-rooted"+exeExt)
-	c := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.reposRoot="+root, "-o", bin, ".")
+	c := fixtureCommand("go", "build", "-trimpath", "-ldflags", "-X main.reposRoot="+root, "-o", bin, ".")
 	c.Dir, c.Env = "..", append(os.Environ(), "GOFLAGS=-buildvcs=false")
 	if raw, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("a gate with a workspace of its own: %v\n%s", err, raw)
@@ -898,7 +973,7 @@ func TestJourneyOneFolderToBuildIn(t *testing.T) {
 		clone := copyOf("scratch/linked", "https://github.com/someone/linked.git")
 		link := filepath.Join(root, "linked")
 		if runtime.GOOS == "windows" {
-			if raw, err := exec.Command("cmd", "/c", "mklink", "/J", link, clone.repo).CombinedOutput(); err != nil {
+			if raw, err := fixtureCommand("cmd", "/c", "mklink", "/J", link, clone.repo).CombinedOutput(); err != nil {
 				t.Fatalf("mklink: %v %s", err, raw)
 			}
 		} else if err := os.Symlink(clone.repo, link); err != nil {

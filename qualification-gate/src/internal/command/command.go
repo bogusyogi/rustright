@@ -20,8 +20,5 @@ func Words(cmd string) []string {
 			out = append(out, strings.Fields(part)...)
 		}
 	}
-	if len(out) == 0 {
-		return nil
-	}
 	return out
 }

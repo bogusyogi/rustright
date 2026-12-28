@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -40,7 +39,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	const folder = "one build folder for this machine: "
 
 	j.step("Gate installs, is replaced while it runs, and says what it is", func(t *testing.T) {
-		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.39 ") {
+		if out := j.say(0, "version"); !strings.HasPrefix(out, "simple-gate 0.6.40 ") {
 			t.Errorf("gate version: %q", out)
 		}
 		if j.say(0, "version", "--install-bin", "--to", installed); fileSHA(t, installed) != fileSHA(t, gateBin) {
@@ -128,7 +127,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			c := exec.Command(bin, "doctor")
+			c := fixtureCommand(bin, "doctor")
 			c.Dir, c.Env = j.tmp, append(j.asProfile(profile), "GATE_HOME="+home)
 			out, err := c.CombinedOutput()
 			if err != nil {
@@ -244,7 +243,7 @@ func TestJourneyOneMachineManyProfiles(t *testing.T) {
 	})
 
 	j.step("programs left by a test run that died are removed", func(t *testing.T) {
-		gone := exec.Command(testStepBin, "pass")
+		gone := fixtureCommand(testStepBin, "pass")
 		if err := gone.Run(); err != nil {
 			t.Fatal(err)
 		}
@@ -317,7 +316,7 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 		contains(t, "gate doctor", j.say(0, "doctor"), "ok    compiles outside Gate are refused")
 		j.write("src/lib.rs", "//! edited\npub fn one() -> u32 {\n    1\n}\n")
 		for _, args := range [][]string{{"build", "--offline"}, {"check", "--offline"}, {"test", "--offline", "--no-run"}, {"build", "--offline", "--target-dir", filepath.Join(j.tmp, "elsewhere")}} {
-			c := exec.Command("cargo", args...)
+			c := fixtureCommand("cargo", args...)
 			c.Dir = j.repo
 			for _, pair := range j.envList() { // a plain shell: no wrapper of Gate's
 				if !strings.HasPrefix(pair, "RUSTC_W") && !strings.HasPrefix(pair, "GATE_") {
@@ -378,6 +377,12 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 		j.say(0, "build", "--workspace", "app")
 	})
 
+	j.step("a test step cannot compile with rustdoc either", func(t *testing.T) {
+		rustdoc := either(runtime.GOOS == "windows", `"%RUSTDOC%"`, `"$RUSTDOC"`)
+		app(map[string]any{"b": []string{stepCmd("pass")}, "tests": []string{rustdoc + " --test --crate-name stage_three_doc src/lib.rs"}})
+		contains(t, "a test step that calls rustdoc", j.say(1, "build", "--workspace", "app"), "a test step compiles no Rust")
+	})
+
 	// On the Dell a setting in front made the command one Gate did not read: Cargo was run for it, with the setting, and had to compile.
 	j.step("a test command with a setting in front runs the tests the build made", func(t *testing.T) {
 		j.write("build.rs", "fn main() {\n    println!(\"cargo:rerun-if-env-changed=SSOT_SETTING\");\n"+
@@ -420,13 +425,26 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 			"    std::fs::write(out + \"/made.rs\", \"pub fn made() -> u32 { 7 }\").unwrap();\n"+
 			"    for i in 0..1500 {\n        println!(\"cargo::rustc-check-cfg=cfg(ssot_wide_{i})\");\n        println!(\"cargo::rustc-cfg=ssot_wide_{i}\");\n    }\n}\n")
 		j.write("src/lib.rs", "//! ```\n//! assert!(cfg!(ssot_wide_0) && cfg!(ssot_wide_1499));\n//! assert_eq!(jrn_shapes::made(), 7);\n//! ```\ninclude!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));\n\n"+
-			"#[cfg(test)]\nmod tests {\n    #[test]\n    fn generated() {\n        assert_eq!(super::made(), 7);\n    }\n}\n")
+			`#[cfg(test)]
+mod tests {
+    #[test]
+    fn generated() {
+        assert_eq!(super::made(), 7);
+        let expected: Vec<_> = std::iter::once(String::from("generated"))
+            .chain((0..400).map(|i| format!("no_such_test_{i:03}")))
+            .collect();
+        let actual: Vec<_> = std::env::args().skip(1).collect();
+        assert!(actual == expected, "wide-argv-witness: test arguments changed");
+    }
+}
+`)
 		wide := []string{"generated"}
 		for i := 0; i < 400; i++ {
 			wide = append(wide, fmt.Sprintf("no_such_test_%03d", i))
 		}
-		app(map[string]any{"b": []string{"cargo test --workspace --locked --release --offline --no-run"},
-			"tests": []string{"cargo test --workspace --locked --release --offline --lib -- " + strings.Join(wide, " ")}})
+		const libTests = "cargo test --workspace --locked --release --offline --lib"
+		app(map[string]any{"b": []string{libTests + " --no-run"},
+			"tests": []string{libTests + " -- " + strings.Join(wide, " ")}})
 		said := j.say(0, "build", "--workspace", "app")
 		log := func(step string) string {
 			_, tail, _ := strings.Cut(said, "app "+step+" runs, log ")
@@ -435,8 +453,15 @@ func TestJourneyAwkwardCrates(t *testing.T) {
 		}
 		contains(t, "the wide test command", log("test:1"), "1 passed")
 		if text := log("b:1"); !strings.Contains(text, "Doc-tests") || !strings.Contains(text, "1 passed") || !strings.Contains(text, "ssot_wide_1499") {
-			t.Error("the doctest did not run with every argument")
+			t.Error("the doctest did not run with its end-to-end cfg controls")
 		}
+		// Only the middle of one unused filter changes. A zero-error build, the
+		// final filter still present, or the generated test merely running must not pass.
+		wide[200] = "no_such_test_changed"
+		app(map[string]any{"b": []string{libTests + " --no-run"},
+			"tests": []string{libTests + " -- " + strings.Join(wide, " ")}})
+		said = j.say(1, "build", "--workspace", "app")
+		contains(t, "the real test diagnosed the changed argument", log("test:1"), "wide-argv-witness: test arguments changed")
 	})
 
 	j.step("an app's own compile and the steps beside it share their crates", func(t *testing.T) {

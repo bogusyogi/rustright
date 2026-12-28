@@ -259,25 +259,27 @@ func TestPlanningDoesNotStartAGitProcessPerCheck(t *testing.T) {
 		cfg.Checks = append(cfg.Checks, Check{ID: "each" + dir + string(rune('a'+i/20)), Cmd: "true", Dir: ".", Reads: []string{dir}, Files: []string{"*.txt"}, TimeoutS: 60})
 	}
 	sha := r.commit()
-	if runtime.GOOS == "windows" {
-		t.Skip("counted through a shell script that stands in for git")
-	}
 	real, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	script := fmt.Sprintf("#!/bin/sh\necho >> '%s'\nexec '%s' \"$@\"\n", calls, real)
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+	self, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	calls := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("FINDER_SETUP_GIT_TRACE", calls)
+	t.Setenv("FINDER_SETUP_GIT_REAL", real)
+	t.Setenv("FINDER_SETUP_GIT_COUNT_ALL", "1")
+	saved := gitProgram
+	gitProgram = func() string { return self }
+	t.Cleanup(func() { gitProgram = saved })
 	planned, err := planChecks(r.dir, sha, cfg, nil, false)
 	if err != nil || len(planned) != 400 {
 		t.Fatalf("plan: %d items, %v", len(planned), err)
 	}
 	log, _ := os.ReadFile(calls)
-	if used := strings.Count(string(log), "\n"); used > 25 {
+	if used := strings.Count(string(log), "planning Git invocation"); used < 1 || used > 25 {
 		t.Fatalf("planning 400 checks started %d git processes; it should be one for the whole checks and one per distinct folder listed", used)
 	}
 }
@@ -333,6 +335,18 @@ func TestACommittedGateJSONIsRefused(t *testing.T) {
 			t.Fatalf("standardCommit with a gate.json: %v", err)
 		}
 	}
+}
+
+func dispatchWorkflow(repo, sha string) (string, string, error) {
+	cfg, _, err := resolveConfig(repo, sha)
+	if err != nil {
+		return "", "", err
+	}
+	run := &stageRun{repo: repo, sha: sha, cfg: cfg}
+	if cfg.CI == nil {
+		return "", "", fmt.Errorf("%s", run.ciStartable())
+	}
+	return cfg.CI.Workflow, run.dispatchRef(), nil
 }
 
 // The workflow `--to ci` starts is the one the commit's .gate.toml names, and only a plain file name is taken.
@@ -494,8 +508,205 @@ func slowTool(t *testing.T, name string) {
 // A runner started by a test that broke the gate on purpose must not run the
 // tests again.
 func TestMain(m *testing.M) {
+	// Windows fixture executables launch their sibling command script. This
+	// keeps native process lookup and exit status intact for Gate's probes.
+	if runtime.GOOS == "windows" {
+		if self, err := os.Executable(); err == nil {
+			if script := self + ".gate-test-tool.cmd"; isFile(script) {
+				cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), append([]string{"/d", "/c", "call", script}, os.Args[1:]...)...)
+				quiet(cmd)
+				cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+				if err := cmd.Run(); err != nil {
+					if exit, ok := err.(*exec.ExitError); ok {
+						os.Exit(exit.ExitCode())
+					}
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(127)
+				}
+				os.Exit(0)
+			}
+		}
+	}
+	if trace := os.Getenv("FINDER_SETUP_GIT_TRACE"); trace != "" && len(os.Args) > 3 && os.Args[1] == "-C" {
+		if os.Getenv("FINDER_SETUP_GIT_COUNT_ALL") != "" {
+			appendLine(trace, "planning Git invocation")
+		}
+		if slices.Equal(os.Args[3:], []string{"ls-files", "-o", "--directory", "-z"}) {
+			appendLine(trace, "setup fallback inventory")
+			if fail := os.Getenv("FINDER_SETUP_GIT_FAIL_CALL"); fail != "" && strconv.Itoa(strings.Count(readText(trace), "setup fallback inventory")) == fail {
+				fmt.Fprintln(os.Stderr, "synthetic inventory read failure")
+				os.Exit(19)
+			}
+		}
+		cmd := fixtureCommand(os.Getenv("FINDER_SETUP_GIT_REAL"), os.Args[1:]...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if trace := os.Getenv("FINDER_TAG_QUERY_FAULT"); trace != "" && len(os.Args) >= 5 && os.Args[3] == "for-each-ref" && os.Args[len(os.Args)-1] == "refs/tags" {
+		if err := os.WriteFile(trace, []byte("tag query started"), 0o644); err != nil {
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "synthetic ref read failure")
+		os.Exit(23)
+	}
+	if fixture := os.Getenv("FINDER_INDEX_MEMO_FIXTURE"); fixture != "" && len(os.Args) > 4 && os.Args[1] == "-C" {
+		switch {
+		case os.Args[3] == "rev-parse" && os.Args[4] == "--absolute-git-dir":
+			fmt.Println(fixture)
+		case os.Args[3] == "rev-parse":
+			fmt.Println("fixture-tree")
+		case os.Args[3] == "ls-files":
+			fmt.Print(either(readText(filepath.Join(fixture, "index")) == "B", "h", "H") + " fixture.input\x00")
+		case slices.Contains(os.Args[3:], "status"):
+			fmt.Print("# branch.oid fixture-commit\x00")
+		default:
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+	if trace := os.Getenv("FINDER_PNPM_CWD_TRACE"); trace != "" && len(os.Args) == 2 && os.Args[1] == "fetch" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			os.Exit(2)
+		}
+		f, err := os.OpenFile(trace, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		_, _ = fmt.Fprintf(f, "%s\t%s\n", strings.TrimSpace(readText("pnpm-lock.yaml")), cwd)
+		_ = f.Close()
+		os.Exit(0)
+	}
+	if trace := os.Getenv("FINDER_LOCK_RESULT_TRACE"); trace != "" && len(os.Args) > 1 && (os.Args[1] == "generate-lockfile" || os.Args[1] == "update") {
+		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		_, _ = fmt.Fprintln(f, os.Args[1])
+		_ = f.Close()
+		if path := os.Getenv("FINDER_LOCK_OUTPUT"); path != "" {
+			if err := os.WriteFile(path, []byte("synthetic regular lock"), 0o644); err != nil {
+				os.Exit(2)
+			}
+		}
+		os.Exit(0)
+	}
+	if fixture := os.Getenv("FINDER_STAGED_NATIVE"); fixture != "" && len(os.Args) > 1 && (os.Args[1] == "env" || os.Args[1] == "version") {
+		os.Exit(stagedNativeGo(fixture))
+	}
+	if fixture := os.Getenv("FINDER_CI_CANCEL_MOCK"); fixture != "" && len(os.Args) > 1 && os.Args[1] == "api" {
+		cancelDispatchMock(fixture)
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "_runner" {
 		os.Exit(3)
+	}
+	if real := os.Getenv("FINDER_FETCH_POSTCHECK_GIT"); real != "" && len(os.Args) > 3 {
+		if trace := os.Getenv("FINDER_FETCH_PRECHECK_TRACE"); trace != "" {
+			phase := os.Getenv("FINDER_FETCH_PRECHECK_PHASE")
+			matches := slices.Contains(os.Args[3:], "--porcelain=v2")
+			switch phase {
+			case "repository discovery":
+				matches = slices.Contains(os.Args[3:], "--show-toplevel")
+			case "explicit pin":
+				matches = slices.Contains(os.Args[3:], "--verify") && strings.HasSuffix(os.Args[len(os.Args)-1], "^{commit}")
+			case "plan blobs":
+				matches = os.Args[3] == "cat-file" && slices.Contains(os.Args[4:], "--batch")
+			}
+			if matches && !exists(trace) {
+				if err := os.WriteFile(trace, []byte(either(phase == "", "initial manifest scan", phase)), 0o644); err != nil {
+					os.Exit(2)
+				}
+				if delay, err := time.ParseDuration(os.Getenv("FINDER_FETCH_PRECHECK_DELAY")); err == nil {
+					time.Sleep(delay)
+				}
+			}
+		} else if slices.Contains(os.Args[3:], "status") {
+			if err := os.WriteFile(os.Getenv("FINDER_FETCH_POSTCHECK_TRACE"), []byte("post-check started"), 0o644); err != nil {
+				os.Exit(2)
+			}
+			time.Sleep(8 * time.Second)
+		}
+		c := fixtureCommand(real, os.Args[1:]...)
+		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if err := c.Run(); err != nil {
+			if status, ok := err.(*exec.ExitError); ok {
+				os.Exit(status.ExitCode())
+			}
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+	if trace := os.Getenv("FINDER_GO_LAZY_TRACE"); trace != "" && len(os.Args) == 3 && os.Args[1] == "env" {
+		label, out := "native version", "go1.26.4"
+		switch os.Args[2] {
+		case "GOVERSION":
+			if filepath.Base(filepath.Dir(os.Args[0])) == "bin" {
+				label, out = "candidate version", "go1.27.5"
+			}
+		case "GOMODCACHE":
+			label, out = "effective root", os.Getenv("FINDER_GO_LAZY_EFFECTIVE")
+			if os.Getenv("GOMODCACHE") == "" {
+				label, out = "default root", os.Getenv("FINDER_GO_LAZY_DEFAULT")
+			}
+		default:
+			os.Exit(2)
+		}
+		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		fmt.Fprintln(f, label)
+		f.Close()
+		fmt.Println(out)
+		os.Exit(0)
+	}
+	if trace := os.Getenv("FINDER_GO_CONTEXT_TRACE"); trace != "" && len(os.Args) > 1 &&
+		(os.Args[1] == "env" || os.Args[1] == "version") {
+		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+		f.Close()
+		if os.Args[1] == "env" {
+			fmt.Println("go1.27.5")
+		} else {
+			fmt.Println("go version go1.27.5")
+		}
+		os.Exit(0)
+	}
+	if trace := os.Getenv("FINDER_GIT_COPY_TRACE"); trace != "" && len(os.Args) > 3 && os.Args[3] == "ls-tree" {
+		if err := os.WriteFile(trace, []byte("copy started"), 0o644); err != nil {
+			os.Exit(2)
+		}
+		time.Sleep(8 * time.Second)
+		fmt.Print("pnpm-lock.yaml\x00")
+		os.Exit(0)
+	}
+	if os.Getenv("FINDER_GIT_COPY_TRACE") != "" && len(os.Args) > 3 && os.Args[3] == "show" {
+		fmt.Print("lockfileVersion: '9.0'\n")
+		os.Exit(0)
+	}
+	if trace := os.Getenv("FINDER_GIT_TRACE"); trace != "" && len(os.Args) == 6 && os.Args[3] == "cat-file" {
+		f, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			os.Exit(2)
+		}
+		_, _ = fmt.Fprintln(f, os.Args[5])
+		_ = f.Close()
+		if problem := os.Getenv("FINDER_GIT_LOOKUP_ERROR"); problem != "" {
+			fmt.Fprintln(os.Stderr, problem)
+			os.Exit(128)
+		}
+		if os.Args[5] == "HEAD:child/leaf/pnpm-lock.yaml" {
+			time.Sleep(8 * time.Second)
+		}
+		os.Exit(1)
 	}
 	if took, err := time.ParseDuration(os.Getenv("SLOW_TOOL")); err == nil { // the Cargo or Go of a test of time: it takes this long and finds nothing wrong
 		time.Sleep(took)
@@ -657,7 +868,7 @@ func TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt(t *testing.T) {
 	real := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")
 	if runtime.GOOS == "windows" { // a Claude profile's .cargo there is a junction, and one shared folder was taken for two (HeardRight, 22 December 2026)
-		if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, real).CombinedOutput(); err != nil {
+		if out, err := fixtureCommand("cmd", "/c", "mklink", "/J", link, real).CombinedOutput(); err != nil {
 			t.Fatalf("making a junction: %v %s", err, out)
 		}
 	} else if err := os.Symlink(real, link); err != nil {
@@ -885,18 +1096,18 @@ func TestAGoWorkspaceIsBuiltByOneRunAtATime(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	a, b := &Workspace{ID: "a", Kind: "go"}, &Workspace{ID: "b", Kind: "go"}
 	r := &stageRun{rkey: "k"}
-	free, err := r.lockBuilds([]*Workspace{a}, true)
+	free, err := r.lockBuilds([]*Workspace{a, {ID: "rust", Kind: "cargo"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := r.lockBuilds([]*Workspace{b}, false)
+	other, err := r.lockBuilds([]*Workspace{b})
 	if err != nil {
 		t.Fatal(err)
 	}
 	other()
 	second := make(chan bool)
 	go func() {
-		if again, err := r.lockBuilds([]*Workspace{a}, false); err == nil {
+		if again, err := r.lockBuilds([]*Workspace{a}); err == nil {
 			again()
 		}
 		close(second)

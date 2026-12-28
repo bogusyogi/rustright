@@ -1,0 +1,94 @@
+package e2e_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// These are historical requirements and references, not test execution
+// evidence. The initial cohort came unchanged from 429e900d.
+var gateWitnessCohorts = []struct{ name, digest string }{
+	{"required-gate-witnesses.json", "7a4b6268aeb7d235ca53ccc21b040f24106eb8540ad3c692fb8d3f3097ca47a8"},
+	{"required-gate-witnesses-package-json.json", "2b861531a991ab9105d3e33368dff0817993514436d59cb2dae0227b4790d504"},
+	{"required-gate-witnesses-parallel.json", "7dc4ccd6e2e761664999a2b408ea1640b4c3baa43da20074b5fd1b99844a45ac"},
+}
+
+// An entry requires owner approval and a coverage reference for the updated
+// binding. Keep the original obligation and witness in the frozen cohort.
+// This is a reviewed change record, not runtime authorization or a test pass.
+var approvedGateWitnessChanges = []struct {
+	id, approval, evidence string
+	prior, replacement     [2]string
+}{
+	{
+		id:          "L126",
+		approval:    "Adrian, 2026-12-26 00:11:42 IST: Yes, narrow L126",
+		evidence:    "Same-commit test reuse; original artifact digest and no recompile on package-only commit; fresh test before packaging the new commit; no packaging after failing test or check.",
+		prior:       [2]string{"Change only a downstream package command. Do not rerun unchanged tests.", "TestJourneyWhatIsStored > packaging takes the stored build and never follows a failure"},
+		replacement: [2]string{"Change only a downstream package command. Reuse verified build artifacts. Re-run tests for the new commit unless revision independence is proved.", "TestJourneyWhatIsStored > packaging takes the stored build and never follows a failure"},
+	},
+}
+
+func documentedFailureListProblems(t *testing.T, rows [][]string, required []string, have map[string]bool) []string {
+	t.Helper()
+	if problems := failureListProblems(rows, required, have); len(problems) != 0 {
+		return problems
+	}
+	frozen := map[string][2]string{}
+	for _, cohort := range gateWitnessCohorts {
+		data, err := os.ReadFile(filepath.Join("testdata", cohort.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+		if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != cohort.digest {
+			t.Fatalf("required Gate witness cohort %s changed: got %s", cohort.name, got)
+		}
+		var pairs map[string][2]string
+		if err := json.Unmarshal(data, &pairs); err != nil {
+			t.Fatal(err)
+		}
+		for id, binding := range pairs {
+			if _, ok := frozen[id]; ok || binding[0] == "" || binding[1] == "" {
+				t.Fatalf("required Gate witness cohort has duplicate or incomplete binding for %s", id)
+			}
+			frozen[id] = binding
+		}
+	}
+	next := map[string][2]string{}
+	for _, change := range approvedGateWitnessChanges {
+		prior, known := frozen[change.id]
+		if value, ok := next[change.id]; ok {
+			prior = value
+		}
+		if !known || prior != change.prior || change.replacement[0] == "" || change.replacement[1] == "" ||
+			change.replacement == prior || change.approval == "" || change.evidence == "" {
+			t.Fatalf("invalid Gate witness supersession for %s", change.id)
+		}
+		next[change.id] = change.replacement
+	}
+	var problems []string
+	for _, row := range rows[1:] {
+		if row[1] != "gate" {
+			continue
+		}
+		id := row[0]
+		binding, ok := frozen[id]
+		delete(frozen, id)
+		if replacement, ok := next[id]; ok {
+			binding = replacement
+		}
+		if !ok || row[4] != binding[0] || row[5] != binding[1] {
+			problems = append(problems, fmt.Sprintf("failure %s changed its Gate obligation or witness without a reviewed binding", id))
+		}
+	}
+	for id := range frozen {
+		problems = append(problems, fmt.Sprintf("failure %s no longer has its required Gate witness binding", id))
+	}
+	return problems
+}

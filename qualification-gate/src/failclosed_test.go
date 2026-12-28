@@ -68,11 +68,11 @@ func TestAToolUpdatedBetweenTwoRequestsIsSeenByTheSecond(t *testing.T) {
 	cmd := either(runtime.GOOS == "windows", "type ", "cat ") + answer
 	_ = os.WriteFile(answer, []byte("tool 1.0\n"), 0o644)
 	for i := 0; i < 40; i++ { // many requests, as a service sees
-		(&Config{Fingerprints: []string{cmd}}).context(".")
+		(&Config{Fingerprints: []string{cmd}}).contextFor(".", "", true)
 	}
 	_ = os.WriteFile(answer, []byte("tool 1.1\n"), 0o644)
 	for i := 0; i < 40; i++ {
-		if got := (&Config{Fingerprints: []string{cmd}}).context(".").Fingerprints[0][1]; got != "0:tool 1.1" {
+		if got := (&Config{Fingerprints: []string{cmd}}).contextFor(".", "", true).Fingerprints[0][1]; got != "0:tool 1.1" {
 			t.Fatalf("a request after the update saw the tool as it was: %q", got)
 		}
 	}
@@ -124,9 +124,6 @@ func TestAContextThatCannotBeMadeFailsTheRequest(t *testing.T) {
 // download it, at once, and one failed. No step downloads a toolchain now (RUSTUP_AUTO_INSTALL=0), and the gate
 // asks rustup once, under one lock, with installing allowed, for each pinned file on the machine.
 func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in rustc here is a shell script")
-	}
 	t.Setenv("GATE_HOME", t.TempDir())
 	t.Setenv("RUSTUP_HOME", t.TempDir())
 	ensureHome()
@@ -138,10 +135,10 @@ func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
 		t.Fatalf("a step list that names the setting lost it: %q", got)
 	}
 	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	script := "#!/bin/sh\necho \"auto=${RUSTUP_AUTO_INSTALL:-allowed}\" >> " + calls + "\nsleep 0.3\necho rustc 1.100.1\n"
-	if err := os.WriteFile(filepath.Join(bin, "rustc"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	sh := "echo \"auto=${RUSTUP_AUTO_INSTALL:-allowed}\" >> \"" + calls + "\"\nsleep 0.3\necho rustc 1.100.1\n"
+	cmd := "if defined RUSTUP_AUTO_INSTALL (>>\"" + calls + "\" echo auto=%RUSTUP_AUTO_INSTALL%) else (>>\"" + calls + "\" echo auto=allowed)\r\n" +
+		"for /L %%i in (1,1,10000) do @rem\r\necho rustc 1.100.1\r\n"
+	writeFakeCompiler(t, bin, "rustc", sh, cmd)
 	where := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env := []string{"PATH=" + os.Getenv("PATH"), "RUSTUP_AUTO_INSTALL=0", "RUSTUP_HOME=" + os.Getenv("RUSTUP_HOME")}
@@ -155,12 +152,20 @@ func TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne(t *testing.T) {
 	if err := installPinned(where, env, now()+30); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(calls); string(got) != "auto=allowed\n" {
+	if got, _ := os.ReadFile(calls); strings.ReplaceAll(string(got), "\r\n", "\n") != "auto=allowed\n" {
 		t.Fatalf("rustup was asked to install %q", got)
 	}
 	const failure = "rustup-fixture: permission denied while renaming the downloaded component"
-	script = "#!/bin/sh\nprintf '%s\\n' '" + strings.Repeat("earlier download progress ", 2048) + failure + "' >&2\nexit 17\n"
-	if err := os.WriteFile(filepath.Join(bin, "rustc"), []byte(script), 0o755); err != nil {
+	sh = "printf '%s\\n' '" + strings.Repeat("earlier download progress ", 2048) + failure + "' >&2\nexit 17\n"
+	cmd = "for /L %%i in (1,1,2048) do @echo earlier download progress 1>&2\r\n" +
+		"echo " + failure + " 1>&2\r\nexit /b 17\r\n"
+	file := filepath.Join(bin, "rustc")
+	body := "#!/bin/sh\n" + sh
+	if runtime.GOOS == "windows" {
+		file = filepath.Join(bin, "rustc.exe.gate-test-tool.cmd")
+		body = "@echo off\r\n" + cmd
+	}
+	if err := os.WriteFile(file, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	failed := t.TempDir()
@@ -180,7 +185,7 @@ func TestTheMachinesCargoConfigurationIsInTheKey(t *testing.T) {
 	cargoHome := t.TempDir()
 	t.Setenv("CARGO_HOME", cargoHome)
 	ensureHome()
-	key := func() string { return digestOf((&Config{}).context(".")) }
+	key := func() string { return digestOf((&Config{}).contextFor(".", "", true)) }
 	none := key()
 	config := filepath.Join(cargoHome, "config.toml")
 	_ = os.WriteFile(config, []byte(blockBegin+"\n[build]\nrustc-wrapper = \"gate-rustc\"\n"+blockEnd+"\n"), 0o644)
@@ -203,7 +208,7 @@ func TestABrokenRecordOfAPassIsNoPass(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	key := cacheKey("check", "x", "true", nil, Extra{Dir: "."})
-	put := func() { cachePut(key, "check", "x", "c", "", 1, "true", nil, Extra{Dir: "."}) }
+	put := func() { cachePut(key, "check", "x", "c", "", 1, "") }
 	if put(); !cacheGet(key) {
 		t.Fatal("a stored pass is not found")
 	}
@@ -234,8 +239,13 @@ func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 	sha := r.commit()
 	ran := filepath.Join(t.TempDir(), "ran-") // a file for each: they run at once, and Windows lets one write at a time
 	says := func(word string) string { return "echo " + word + " >> " + ran + word }
+	fault := filepath.Join(t.TempDir(), "machine-probe-failed")
+	machineCmd := says("machine") + ` && if test -f "` + fault + `"; then exit 9; fi`
+	if runtime.GOOS == "windows" {
+		machineCmd = says("machine") + ` && if exist "` + fault + `" exit /b 9`
+	}
 	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Workspaces: []Workspace{{ID: "app", Dir: "."}, {ID: "tool", Dir: "."}},
-		Checks: []Check{{ID: "release-app", Workspace: "app", Cmd: says("machine"), Reads: []string{"."}}, {ID: "files", Cmd: says("files"), Reads: []string{"."}}}}
+		Checks: []Check{{ID: "release-app", Workspace: "app", Cmd: machineCmd, Reads: []string{"."}}, {ID: "files", Cmd: says("files"), Reads: []string{"."}}}}
 	defer func() { held = nil }()
 	for range 2 {
 		if doc, err := classARun(r.dir, sha, cfg, []string{"app"}, false, "k", t.TempDir(), now()+60); err != nil || doc["status"] != "pass" {
@@ -248,8 +258,36 @@ func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 	if !classAPassed(r.dir, sha, cfg, []string{"app"}, false) { // `gate stored` still tells what passed
 		t.Error("the pass of a release check is not on record")
 	}
+
+	if err := os.WriteFile(fault, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := classARun(r.dir, sha, cfg, []string{"app"}, false, "k", t.TempDir(), now()+60)
+	checked := false
+	for _, row := range objs(doc["checks"]) {
+		if exit, _ := num(row, "exit"); row["id"] == "release-app" && row["status"] == "fail" && exit == 9 {
+			checked = true
+		}
+	}
+	if err != nil || doc["status"] != "fail" || !checked || strings.Count(readText(ran+"machine"), "machine") != 3 {
+		t.Fatalf("did not execute and fail the real machine check with unchanged committed files: %v %v", doc, err)
+	}
+	if classAPassed(r.dir, sha, cfg, []string{"app"}, false) {
+		t.Error("the already-rejected machine property still passes the Class A query")
+	}
+	if !classAPassed(r.dir, sha, cfg, []string{"tool"}, false) {
+		t.Error("the independent ordinary check lost its still-valid result")
+	}
+	if err := os.Remove(fault); err != nil {
+		t.Fatal(err)
+	}
+	if doc, err := classARun(r.dir, sha, cfg, []string{"app"}, false, "k", t.TempDir(), now()+60); err != nil ||
+		doc["status"] != "pass" || !classAPassed(r.dir, sha, cfg, []string{"app"}, false) ||
+		strings.Count(readText(ran+"machine"), "machine") != 4 || strings.Count(readText(ran+"files"), "files") != 1 {
+		t.Errorf("fresh successful machine readiness should restore only its own verdict: %v %v", doc, err)
+	}
 	tree, _ := treeOf(r.dir, sha)
-	_ = writeJSON(resultFile("k", tree, "preflight"), M{"status": "pass", "tree": tree, "named": []string{"app", "tool"}})
+	_ = writeJSON(resultFile("k", tree, "preflight"), M{"schema": "rustright.preflight/1", "status": "pass", "tree": tree, "named": []string{"app", "tool"}})
 	for id, want := range map[string]bool{"app": false, "tool": true} {
 		if got := (&stageRun{repo: r.dir, sha: sha, tree: tree, rkey: "k", cfg: cfg, named: []string{id}, asked: []string{id}}).preflightPassed(); got != want {
 			t.Errorf("a build of %s stands on the stored preflight: %v, want %v", id, got, want)

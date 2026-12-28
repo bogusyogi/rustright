@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -44,7 +45,7 @@ func homeFile() string {
 }
 
 // recordedHome is the home that file names, "" when it names none.
-func recordedHome() string {
+var recordedHome = func() string {
 	c := map[string]string{}
 	raw, _ := os.ReadFile(homeFile())
 	_ = json.Unmarshal(raw, &c)
@@ -52,11 +53,15 @@ func recordedHome() string {
 }
 
 func home() string {
-	path := either(os.Getenv("GATE_HOME") != "", os.Getenv("GATE_HOME"), either(recordedHome() != "", recordedHome(), filepath.Join(either(accountHome() != "", accountHome(), os.TempDir()), ".simple-gate")))
-	if abs, err := filepath.Abs(path); err == nil {
-		return abs
+	path := os.Getenv("GATE_HOME")
+	if path == "" {
+		path = recordedHome()
 	}
-	return path
+	if path == "" {
+		path = filepath.Join(cmp.Or(accountHome(), os.TempDir()), ".simple-gate")
+	}
+	abs, err := filepath.Abs(path)
+	return either(err == nil, abs, path)
 }
 
 func p(parts ...string) string {
@@ -84,10 +89,7 @@ var lastStamp atomic.Int64
 
 // Keep sequential IDs ordered even on coarse Windows clocks.
 func newID() string {
-	stamp := time.Now().UnixNano()
-	if last := lastStamp.Load(); stamp <= last {
-		stamp = last + 1
-	}
+	stamp := max(time.Now().UnixNano(), lastStamp.Load()+1)
 	lastStamp.Store(stamp)
 	return fmt.Sprintf("%020d-%s", stamp, randomHex(3))
 }
@@ -100,7 +102,7 @@ func either[T any](holds bool, yes, no T) T {
 	return no
 }
 
-func readJSONInto(path string, v any) bool {
+func readJSONInto(path string, v any) []byte {
 	var b []byte
 	read := func() error {
 		f, err := openStateFile(path)
@@ -120,17 +122,17 @@ func readJSONInto(path string, v any) bool {
 		time.Sleep(2 * time.Millisecond)
 		err = settled(read)
 	}
-	return err == nil && json.Unmarshal(b, v) == nil
+	return either(err == nil && json.Unmarshal(b, v) == nil, b, nil)
 }
 
-// readJSON returns nil when the file is missing, unreadable or not an object.
-func readJSON(path string) M {
-	var m M
-	if !readJSONInto(path, &m) {
-		return nil
-	}
-	return m
+// readState exposes only complete typed decodes, never the Unmarshal destination on an error.
+func readState[T any](path string) (zero T) {
+	var value T
+	complete := readJSONInto(path, &value) != nil
+	return either(complete, value, zero)
 }
+
+func readJSON(path string) M { return readState[M](path) }
 
 func encodeJSON(v any) []byte {
 	var buf bytes.Buffer
@@ -144,7 +146,7 @@ func encodeJSON(v any) []byte {
 // writeJSON writes a whole file or none of it.
 func writeJSON(path string, v any) error { return writeBytes(path, encodeJSON(v)) }
 
-func writeBytes(path string, raw []byte) error {
+func writeBytes(path string, raw []byte, readback ...func(string) string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -155,6 +157,8 @@ func writeBytes(path string, raw []byte) error {
 	err := settled(func() error { return replaceFile(tmp, path) })
 	if err != nil {
 		_ = os.Remove(tmp)
+	} else if len(readback) > 0 && readback[0](path) != sha256Hex(raw) {
+		err = fmt.Errorf("cannot verify exact persisted receipt %s", path)
 	}
 	return err
 }
@@ -208,21 +212,21 @@ func bookkeeping(line string) bool {
 		strings.Contains(line, " --crate-name ")
 }
 
-// strs is a JSON list of strings as Go has it.
-func strs(v any) (out []string) {
+func jsonItems[T any](v any) (out []T) {
 	items, _ := v.([]any)
 	for _, item := range items {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
+		if value, ok := item.(T); ok {
+			out = append(out, value)
 		}
 	}
 	return out
 }
 
+// strs is a JSON list of strings as Go has it.
+func strs(v any) []string { return jsonItems[string](v) }
+
 func splitLines(text string) []string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.TrimSuffix(text, "\n")
-	if text == "" {
+	if text = strings.TrimSuffix(strings.ReplaceAll(text, "\r\n", "\n"), "\n"); text == "" {
 		return nil
 	}
 	return strings.Split(text, "\n")
@@ -240,12 +244,7 @@ func logPart(path string, from int64, lines, most int) string {
 	end, _ := f.Seek(0, io.SeekEnd)
 	text := make([]byte, max(0, min(end-from, 64000)))
 	n, _ := f.ReadAt(text, end-int64(len(text)))
-	var kept []string
-	for _, line := range splitLines(strings.ToValidUTF8(string(text[:n]), "�")) {
-		if !bookkeeping(line) {
-			kept = append(kept, line)
-		}
-	}
+	kept := slices.DeleteFunc(splitLines(strings.ToValidUTF8(string(text[:n]), "�")), bookkeeping)
 	out := strings.Join(lastN(kept, lines), "\n")
 	return out[max(0, len(out)-most):]
 }
@@ -317,8 +316,6 @@ func realPath(path string) string {
 	if to, err := os.Readlink(abs); err == nil && runtime.GOOS == "windows" && filepath.IsAbs(to) && exists(abs) {
 		return realPath(to)
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return resolved
-	}
-	return abs
+	resolved, err := filepath.EvalSymlinks(abs)
+	return either(err == nil, resolved, abs)
 }

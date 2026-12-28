@@ -178,3 +178,13 @@ func TestALeftoverIsEndedOnlyWhenItsRunIsProvenDead(t *testing.T) {
 		t.Error("the dead run left a record or a lock file")
 	}
 }
+
+// Historical fixture identity probe; production uses its native ownership path.
+func started(pid int) int64 {
+	if _, fields := procStat(pid); len(fields) > 19 {
+		n, _ := strconv.ParseInt(fields[19], 10, 64)
+		return n
+	}
+	t, err := time.Parse("Mon Jan _2 15:04:05 2006", leaderStart(pid))
+	return either(err == nil, t.Unix(), 0)
+}

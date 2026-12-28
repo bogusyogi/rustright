@@ -38,11 +38,24 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		made[owner] = keys
 		return keys, err
 	}
+	var selected []*Check
 	var union []string
-	for _, check := range cfg.Checks {
-		if check.Lint != lint {
+	for i := range cfg.Checks {
+		check := &cfg.Checks[i]
+		if check.Lint != lint || check.Workspace != "" && named != nil && !slices.Contains(named, check.Workspace) {
 			continue
 		}
+		// Cargo's own checks are asked only of a Cargo workspace under that manifest: a Go build was refused for a Cargo.lock whose crates
+		// were not published yet, and no app could compile its Go journeys (ScrapeRight and RightPass, 23 December 2026).
+		if cargos := strings.HasPrefix(check.ID, "lock-") || strings.HasPrefix(check.ID, "fmt-"); named != nil && cargos && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool {
+			return slices.Contains(named, ws.ID) && ws.Kind != "go" && ws.Kind != "node" && ws.touches(check.Dir)
+		}) {
+			continue
+		}
+		if named != nil && check.ofOnePackage() && !cfg.asksPackage(check, named) {
+			continue
+		}
+		selected = append(selected, check)
 		for _, read := range check.Reads {
 			if name := cleanOrDot(read); !slices.Contains(union, name) {
 				union = append(union, name)
@@ -67,21 +80,7 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		}
 		return historyOf(repo, sha, trunkOf(repo))
 	})
-	for i := range cfg.Checks {
-		check := &cfg.Checks[i]
-		if check.Lint != lint || check.Workspace != "" && named != nil && !slices.Contains(named, check.Workspace) {
-			continue
-		}
-		// Cargo's own checks are asked only of a Cargo workspace under that manifest: a Go build was refused for a Cargo.lock whose crates
-		// were not published yet, and no app could compile its Go journeys (ScrapeRight and RightPass, 23 December 2026).
-		if cargos := strings.HasPrefix(check.ID, "lock-") || strings.HasPrefix(check.ID, "fmt-"); named != nil && cargos && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool {
-			return slices.Contains(named, ws.ID) && ws.Kind != "go" && ws.Kind != "node" && ws.touches(check.Dir)
-		}) {
-			continue
-		}
-		if named != nil && check.ofOnePackage() && !cfg.asksPackage(check, named) {
-			continue
-		}
+	for _, check := range selected {
 		item := &planItem{check: check, extra: Extra{Dir: cleanOrDot(check.Dir), Context: cfg.contextOfCheck(check)}}
 		if !check.needsNoSetup() { // a changed npm lockfile had every crate's format checked again
 			if item.extra.Setup, err = setupOf(check); err != nil {
@@ -122,7 +121,6 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 				files = slices.DeleteFunc(files, func(f [2]string) bool {
 					return slices.ContainsFunc(check.Skips, func(skip string) bool { return inside(f[0], skip) })
 				})
-				slices.SortFunc(files, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
 				id = digestOf(files)
 			}
 			item.inputs = append(item.inputs, [2]string{name, id})
@@ -202,15 +200,7 @@ func (c *Check) needsNoSetup() bool {
 
 func classAPassed(repo, sha string, cfg *Config, named []string, lint bool) bool {
 	planned, err := planChecks(repo, sha, cfg, named, lint)
-	if err != nil {
-		return false
-	}
-	for _, item := range planned {
-		if !item.hit {
-			return false
-		}
-	}
-	return len(planned) > 0
+	return err == nil && len(planned) > 0 && !slices.ContainsFunc(planned, func(item *planItem) bool { return !item.hit })
 }
 
 func trunkOf(repo string) string {
@@ -224,7 +214,7 @@ func historyOf(repo, sha, trunk string) (string, error) {
 	if commitExists(repo, sha) {
 		return sha + ":" + trunk, nil
 	}
-	head, err := headOf(repo)
+	head, err := headOf(repo, 0)
 	return sha + ":" + trunk + ":" + head, err
 }
 
@@ -242,6 +232,9 @@ type outcome struct {
 
 // runCheck runs one check in its folder of the checkout. deadline is the request's (G16): a check is never given more time than is left of it.
 func runCheck(repo string, item *planItem, logDir string, env Env, deadline float64) outcome {
+	if now() >= deadline {
+		return outcome{124, 0, true, ""}
+	}
 	check := item.check
 	logPath := filepath.Join(logDir, check.ID+".log")
 	remove(logPath)
@@ -249,11 +242,14 @@ func runCheck(repo string, item *planItem, logDir string, env Env, deadline floa
 	if !isDir(cwd) {
 		return outcome{127, 0, false, logPath}
 	}
-	limit := float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS))
 	if check.Named {
 		env = env.with("GATE_WORKSPACES", item.names)
 	}
-	code, seconds, timedOut := runLogged(check.Cmd, false, cwd, env, logPath, min(limit, max(deadline-now(), 0.001)))
+	limit := min(float64(either(check.TimeoutS > 0, check.TimeoutS, checkTimeoutS)), deadline-now())
+	if limit <= 0 {
+		return outcome{124, 0, true, ""}
+	}
+	code, seconds, timedOut := runLogged(check.Cmd, false, cwd, env, logPath, limit)
 	return outcome{code, seconds, timedOut, logPath}
 }
 
@@ -334,26 +330,27 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		began, ended := make([]time.Time, len(todo)), make([]time.Time, len(todo))
 		var wg sync.WaitGroup
 		for i, item := range todo {
-			wg.Add(1)
-			go func(i int, item *planItem) {
-				defer wg.Done()
+			wg.Go(func() {
 				slots <- struct{}{}
 				defer func() { <-slots }()
-				if item.check.Standard {
+				switch {
+				case now() >= deadline:
+					outcomes[i] = outcome{124, 0, true, ""}
+				case item.check.Standard:
 					outcomes[i] = standardRow(repo, sha, filepath.Join(logDir, item.check.ID+".log"), item.noCargo)
-					return
+				default:
+					began[i] = time.Now()
+					outcomes[i] = runCheck(repo, item, logDir, env, deadline)
+					ended[i] = time.Now()
 				}
-				began[i] = time.Now()
-				outcomes[i] = runCheck(repo, item, logDir, env, deadline)
-				ended[i] = time.Now()
-			}(i, item)
+			})
 		}
 		wg.Wait()
 		// A check may not change the commit's files, and nobody may while the checks read them: no pass is stored then.
 		edited, suspects := map[string][]string{}, []string{}
 		if onDisk {
 			tree, _ := treeOf(repo, sha)
-			changed, err := folderDiffers(repo, tree)
+			changed, err := folderDiffers(repo, tree, 0)
 			if err != nil {
 				return nil, fmt.Errorf("the folder could not be compared with the commit after the checks: %v", err)
 			}
@@ -380,14 +377,10 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		}
 		for i, item := range todo {
 			check, got := item.check, outcomes[i]
-			ran++
-			entry := M{"id": check.ID, "seconds": round3(got.seconds), "log": got.logPath}
+			ran += either(got.logPath != "", 1, 0)
 			passed := got.code == 0 && edited[check.ID] == nil
-			entry["status"] = either(passed, "pass", "fail")
-			if passed {
-				cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, check.Cmd, item.inputs, item.extra)
-			}
-			if files := edited[check.ID]; files != nil {
+			entry := M{"id": check.ID, "seconds": round3(got.seconds), "log": got.logPath, "status": either(passed, "pass", "fail")}
+			if files := edited[check.ID]; files != nil && got.logPath != "" {
 				note := "files changed while the checks of this request ran: " + someOf(files) + "\n" +
 					either(len(suspects) > 0, "Running at that moment: "+strings.Join(suspects, ", ")+".\n", "") +
 					"A check must leave the folder as the commit has it. No pass was stored for a check that ran then or later."
@@ -397,35 +390,30 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 				entry["edited"], entry["reason"] = files, "files-changed"
 				entry["tail"] = note
 			} else if got.code != 0 {
-				entry["exit"] = got.code
-				entry["timed_out"] = got.timedOut
-				entry["tail"] = logTail(got.logPath)
+				stepFailure(entry, got.code, got.timedOut)
+				entry["tail"] = either(got.logPath == "", "the request deadline expired before the check could start", logTail(got.logPath))
 				if got.timedOut {
 					entry["reason"] = "timed-out"
-				} else if toolMissing(got.code, str(entry, "tail")) {
+				} else if str(entry, "reason") == "" && toolMissing(got.code, str(entry, "tail")) {
 					entry["reason"] = "tool-missing"
 				}
+			}
+			if passed {
+				cachePut(item.key, "check", rkey+"/"+check.ID, sha, "", got.seconds, "")
+			} else if check.ofTheMachine() && item.hit && got.code != 0 && got.logPath != "" && !stopping.Load() && str(entry, "reason") == "" && !remove(cachePath(item.key)) && cacheGet(item.key) {
+				entry["reason"], entry["tail"] = "machine-cache-retire-failed", "could not retire the old machine verdict: "+str(entry, "tail")
 			}
 			results[check.ID] = entry
 		}
 	}
-	ordered := make([]M, 0, len(planned))
+	ordered, byStatus := make([]M, 0, len(planned)), map[string]int{}
 	for _, item := range planned {
-		ordered = append(ordered, results[item.check.ID])
-	}
-	cached, failed, skipped := 0, 0, 0
-	for _, row := range ordered {
-		switch row["status"] {
-		case "cached":
-			cached++
-		case "fail":
-			failed++
-		case "not-run":
-			skipped++
-		}
+		row := results[item.check.ID]
+		ordered = append(ordered, row)
+		byStatus[str(row, "status")]++
 	}
 	elapsed := round3(time.Since(started).Seconds())
-	return M{"status": either(!setupOK || failed > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
+	return M{"status": either(!setupOK || byStatus["fail"] > 0, "fail", "pass"), "checks": ordered, "setup": setupReport,
 		"seconds": elapsed,
-		"counts":  M{"total": len(ordered), "cached": cached, "ran": ran, "failed": failed, "skipped": skipped}}, nil
+		"counts":  M{"total": len(ordered), "cached": byStatus["cached"], "ran": ran, "failed": byStatus["fail"], "skipped": byStatus["not-run"]}}, nil
 }

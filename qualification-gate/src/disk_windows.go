@@ -16,8 +16,6 @@ func diskFreeMB(path string) (float64, bool) {
 		return 0, false
 	}
 	var free uint64
-	if r, _, _ := getDiskFree.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&free)), 0, 0); r == 0 {
-		return 0, false
-	}
-	return float64(free) / 1048576.0, true
+	r, _, _ := getDiskFree.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&free)), 0, 0)
+	return either(r != 0, float64(free)/1048576.0, 0), r != 0
 }

@@ -3,12 +3,12 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -16,55 +16,6 @@ import (
 
 // Each Windows job terminates all of its processes on close.
 const exeSuffix = ".exe"
-
-// One snapshot per stand-in invocation. Check the parent birth time live.
-func procOf(pid int) (int, string) {
-	row, ok := processTable()[pid]
-	if !ok {
-		return 0, ""
-	}
-	return olderParent(row.parent, pid), row.name
-}
-
-type processRow struct {
-	parent int
-	name   string
-}
-
-var processTable = sync.OnceValue(func() map[int]processRow {
-	table := map[int]processRow{}
-	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return table
-	}
-	defer syscall.CloseHandle(snap)
-	entry := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
-	for err = syscall.Process32First(snap, &entry); err == nil; err = syscall.Process32Next(snap, &entry) {
-		table[int(entry.ProcessID)] = processRow{int(entry.ParentProcessID), syscall.UTF16ToString(entry.ExeFile[:])}
-	}
-	return table
-})
-
-// Discard a reused parent PID.
-func olderParent(parent, pid int) int {
-	if born := started(parent); born == 0 || born > started(pid) {
-		return 0
-	}
-	return parent
-}
-
-func started(pid int) int64 {
-	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
-	if err != nil {
-		return 0
-	}
-	defer syscall.CloseHandle(h)
-	var created, exited, kernel, user syscall.Filetime
-	if syscall.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
-		return 0
-	}
-	return created.Nanoseconds()
-}
 
 var (
 	k32          = syscall.NewLazyDLL("kernel32.dll")
@@ -75,24 +26,17 @@ var (
 	resumeProc   = syscall.NewLazyDLL("ntdll.dll").NewProc("NtResumeProcess")
 )
 
-type basicLimit struct {
-	PerProcessTime, PerJobTime int64
-	Flags                      uint32
-	MinWS, MaxWS               uintptr
-	Active                     uint32
-	Affinity                   uintptr
-	Priority, Scheduling       uint32
-}
-type ioCounters struct{ Read, Write, Other, ReadBytes, WriteBytes, OtherBytes uint64 }
+// JobObjectExtendedLimitInformation: only LimitFlags is nonzero on Windows 64-bit.
 type extendedLimit struct {
-	Basic                                          basicLimit
-	IO                                             ioCounters
-	ProcessMemory, JobMemory, PeakProcess, PeakJob uintptr
+	_     [2]uint64
+	Flags uint32
+	_     [124]byte
 }
 
-// Compile-time layout check: the build fails if the struct is not 144 bytes.
-var _ [144 - int(unsafe.Sizeof(extendedLimit{}))]byte
-var _ [int(unsafe.Sizeof(extendedLimit{})) - 144]byte
+var _ [144]byte = [unsafe.Sizeof(extendedLimit{})]byte{}
+var _ [16]byte = [unsafe.Offsetof(extendedLimit{}.Flags)]byte{}
+var _ [8]byte = [unsafe.Alignof(extendedLimit{})]byte{}
+var _ [8]byte = [unsafe.Sizeof(uintptr(0))]byte{}
 
 const (
 	createNewProcessGroup  = 0x00000200
@@ -102,21 +46,12 @@ const (
 	createBreakawayFromJob = 0x01000000
 )
 
-func comspec() string {
-	if c := os.Getenv("COMSPEC"); c != "" {
-		return c
-	}
-	return "cmd.exe"
-}
-
 // /s strips the outer wrapper quotes and preserves the command's own quotes.
 func shellCommand(cmd string) *exec.Cmd {
-	c := exec.Command(comspec())
-	c.SysProcAttr = &syscall.SysProcAttr{
-		CmdLine:       `"` + comspec() + `" /d /s /c "` + cmd + `"`,
-		HideWindow:    true,
-		CreationFlags: createNoWindow,
-	}
+	shell := cmp.Or(os.Getenv("COMSPEC"), "cmd.exe")
+	c := exec.Command(shell)
+	quiet(c)
+	c.SysProcAttr.CmdLine = `"` + shell + `" /d /s /c "` + cmd + `"`
 	return c
 }
 
@@ -127,7 +62,9 @@ func quiet(c *exec.Cmd) {
 
 // noConsole is for a program that starts none of its own. Windows starts a second program, the console, beside every one that has a console,
 // and the Dell starts at most 185 programs a second (measured 22 December 2026: git with a console 80 to 137, without 185).
-func noConsole(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000008} } // DETACHED_PROCESS
+func noConsole(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: detachedProcess}
+}
 
 // A variable, so that a test can take the Job Object away.
 var newJob = func() (uintptr, bool) {
@@ -136,7 +73,7 @@ var newJob = func() (uintptr, bool) {
 		return 0, false
 	}
 	var l extendedLimit
-	l.Basic.Flags = 0x2000 // kill on job close
+	l.Flags = 0x2000 // kill on job close
 	// 9 = JobObjectExtendedLimitInformation
 	ok, _, _ := setJob.Call(h, 9, uintptr(unsafe.Pointer(&l)), unsafe.Sizeof(l))
 	if ok == 0 {
@@ -146,10 +83,7 @@ var newJob = func() (uintptr, bool) {
 	return h, true
 }
 
-type procTree struct {
-	job uintptr
-	has bool
-}
+type procTree struct{ job uintptr }
 
 func ownTree(c *exec.Cmd) *procTree {
 	if c.SysProcAttr == nil {
@@ -159,11 +93,11 @@ func ownTree(c *exec.Cmd) *procTree {
 	// without CREATE_NO_WINDOW opens a window of its own (every `rustc -vV` did).
 	c.SysProcAttr.HideWindow = true
 	c.SysProcAttr.CreationFlags |= createNoWindow | createNewProcessGroup | createSuspended // it runs once the job owns it
-	t := &procTree{}
-	if t.job, t.has = newJob(); !t.has {
+	job, ok := newJob()
+	if !ok {
 		c.Err = errors.New("the gate has no Job Object to own this command's process tree")
 	}
-	return t
+	return &procTree{job: job}
 }
 
 // Assign the still-suspended step to its job before any child can start.
@@ -190,18 +124,15 @@ func (t *procTree) start(c *exec.Cmd) error {
 	t.close()
 	_ = c.Process.Kill()
 	_ = c.Wait()
-	if err != nil {
-		return err
-	}
-	return errors.New("the gate could not own this command's process tree")
+	return either[error](err != nil, err, errors.New("the gate could not own this command's process tree"))
 }
 
 func (t *procTree) endAll(c *exec.Cmd, finished bool) { _, _, _ = terminateJob.Call(t.job, 1) }
 
 func (t *procTree) close() {
-	if t.has {
+	if t.job != 0 {
 		_ = syscall.CloseHandle(syscall.Handle(t.job))
-		t.has = false
+		t.job = 0
 	}
 }
 
@@ -217,7 +148,7 @@ func endGroup(pid int) {}
 // a few milliseconds was stopped at its limit of 15 s (24 December 2026), as a compile had been two days before.
 func giveWay(*exec.Cmd) {}
 
-func leaderStart(pid int) string { return "" }
+func leaderStart(pid int, limits ...time.Time) string { return "" }
 
 // stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
 // stopRun asks, as SIGTERM does: Windows has no signal for a process without a console, so the request is a file its run looks for. The run was
@@ -253,22 +184,10 @@ func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	if err != nil {
 		c, err = start(flags)
 	}
-	if err != nil {
-		return nil, err
-	}
-	gone := make(chan struct{})
-	go func() { _ = c.Wait(); close(gone) }()
-	return gone, nil
+	return detachedDone(c, err)
 }
 
-// OsLock opens the file with no sharing; Windows releases it if we die.
-type OsLock struct {
-	path string
-	last bool // it goes behind everyone who waits, whenever its run came
-	h    syscall.Handle
-	held bool
-	lockFault
-}
+type lockHandle = syscall.Handle
 
 func (l *OsLock) acquire() bool {
 	_ = os.MkdirAll(filepath.Dir(l.path), 0o755)
@@ -287,15 +206,16 @@ func (l *OsLock) acquire() bool {
 	if err != nil {
 		return false
 	}
-	l.h, l.held = h, true
+	l.handle = h
 	return true
 }
 
-func (l *OsLock) release() {
-	if l.held {
-		_ = syscall.CloseHandle(l.h)
-		l.held = false
-	}
+func closeLock(h lockHandle) { _ = syscall.CloseHandle(h) }
+
+// A no-sharing Windows ticket must be closed before deletion.
+func (l *OsLock) discardTicket() {
+	l.release()
+	_ = os.Remove(l.path)
 }
 
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt} }

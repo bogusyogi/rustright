@@ -271,7 +271,40 @@ func main() {
 					break
 				}
 			}
+			_, noDefaultWorkflow := os.Stat(filepath.Join(selfDir, "gh-no-default-workflow"))
 			switch {
+			case strings.Contains(endpoint, "/git/ref/heads/"):
+				branch := strings.SplitN(endpoint, "/git/ref/heads/", 2)
+				head, err := os.ReadFile(filepath.Join(selfDir, "gh-"+branch[1]+"-head"))
+				if err == nil {
+					if strings.TrimSpace(string(head)) == "missing" {
+						fmt.Fprintln(os.Stderr, "gh: HTTP 404")
+						os.Exit(1)
+					}
+					fmt.Println(strings.TrimSpace(string(head)))
+					return
+				}
+				if _, err := os.Stat(filepath.Join(selfDir, "gh-unpushed")); err == nil {
+					fmt.Fprintln(os.Stderr, "gh: HTTP 404")
+					os.Exit(1)
+				}
+				// By default this fixture's fake upstream follows its own local refs.
+				for _, ref := range []string{"refs/remotes/origin/" + branch[1], "HEAD"} {
+					if sha, err := exec.Command("git", "rev-parse", "--verify", ref).Output(); err == nil {
+						fmt.Print(string(sha))
+						return
+					}
+				}
+				fmt.Fprintln(os.Stderr, "mock gh: upstream branch was not configured")
+				os.Exit(1)
+			// With no ref query the Contents API reads the public repository's default branch.
+			case strings.Contains(endpoint, "/contents/.github/workflows/"), strings.HasSuffix(endpoint, "/dispatches") && noDefaultWorkflow == nil:
+				if noDefaultWorkflow == nil {
+					fmt.Fprintln(os.Stderr, "gh: workflow is not on the default branch (HTTP 404)")
+					os.Exit(1)
+				}
+				fmt.Println("file")
+				return
 			case strings.HasSuffix(endpoint, "/dispatches"): // REST dispatch, API 2026-03-10: names the run it started
 				if _, err := os.Stat(filepath.Join(selfDir, "gh-dispatch-fails")); err == nil {
 					fmt.Fprintln(os.Stderr, "gh: HTTP 502 (the run may or may not have started)")
@@ -301,7 +334,7 @@ func main() {
 				if slices.Contains(os.Args, "-i") {
 					fmt.Print("HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 4000\r\n\r\n")
 				}
-				said, err := os.ReadFile(filepath.Join(selfDir, "gh-run-"+filepath.Base(endpoint)))
+				said, err := os.ReadFile(filepath.Join(selfDir, "gh-run-"+filepath.Base(strings.TrimSuffix(endpoint, "/attempts/1"))))
 				if err != nil {
 					said, err = os.ReadFile(filepath.Join(selfDir, "gh-run"))
 				}
@@ -310,6 +343,9 @@ func main() {
 					os.Exit(1)
 				}
 				fmt.Print(string(said))
+				if diagnostic, err := os.ReadFile(filepath.Join(selfDir, "gh-run-stderr")); err == nil {
+					fmt.Fprint(os.Stderr, string(diagnostic))
+				}
 				return
 			case strings.HasSuffix(endpoint, "/git/commits"): // the binding's record commit; --jq .sha
 				fmt.Println("c0ffee0000000000000000000000000000000001")
@@ -451,6 +487,24 @@ func main() {
 		_ = os.WriteFile(filepath.Join("node_modules", ".pnpm-workspace-state-v1.json"), []byte(fmt.Sprintf(`{"lastValidatedTimestamp":%d}`, time.Now().UnixNano())), 0o644)
 		appendEvent(args[0], map[string]any{"kind": "check", "label": args[1]})
 		return
+	case "pack-mode":
+		dir := os.Getenv("GATE_TARGET_DIR")
+		product := filepath.Join(dir, "artifact")
+		if args[0] == "change" && os.Chmod(product, 0o755) != nil {
+			os.Exit(1)
+		}
+		info, err := os.Stat(product)
+		if err != nil || os.WriteFile(filepath.Join(dir, "archive"), []byte(fmt.Sprint(info.Mode().Perm()&0o111 != 0)), 0o644) != nil {
+			os.Exit(1)
+		}
+		return
+	case "made-from":
+		// Copy the fixture producer's next bytes without changing its command.
+		data, err := os.ReadFile(args[1])
+		if err != nil || os.WriteFile(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0]), data, 0o644) != nil {
+			os.Exit(1)
+		}
+		return
 	case "made":
 		// made <name> <text>: writes a file into the step's build folder
 		if err := os.WriteFile(filepath.Join(os.Getenv("GATE_TARGET_DIR"), args[0]), []byte(args[1]), 0o644); err != nil {
@@ -499,6 +553,20 @@ func main() {
 			if raw, _ := os.ReadFile(f); strings.Contains(string(raw), "BAD") {
 				os.Exit(1)
 			}
+		}
+		return
+	case "cargo-runner-record":
+		if len(args) < 2 {
+			os.Exit(2)
+		}
+		appendEvent(args[0], map[string]any{"kind": "cargo-runner", "argv": args[1:]})
+		c := exec.Command(args[1], args[2:]...)
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		if err := c.Run(); err != nil {
+			if exited, ok := err.(*exec.ExitError); ok && exited.ExitCode() > 0 {
+				os.Exit(exited.ExitCode())
+			}
+			os.Exit(1)
 		}
 		return
 	case "run":
@@ -672,6 +740,15 @@ func main() {
 		}
 		_ = os.MkdirAll(filepath.Dir(args[0]), 0o755)
 		if err := os.WriteFile(args[0], []byte(args[1]), 0o644); err != nil {
+			os.Exit(1)
+		}
+	case "approved-revision":
+		// The test command does not mention GATE_COMMIT. Its executable reads the selected revision.
+		want, err := os.ReadFile(args[0])
+		selected := os.Getenv("GATE_COMMIT")
+		appendEvent(args[1], map[string]any{"kind": "approved-revision", "commit": selected})
+		if err != nil || selected == "" || selected != string(want) {
+			fmt.Printf("selected revision %s did not pass the fixture\n", selected)
 			os.Exit(1)
 		}
 	case "env":

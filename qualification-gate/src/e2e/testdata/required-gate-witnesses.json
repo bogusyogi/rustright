@@ -1,0 +1,1246 @@
+{
+  "L0": [
+    "Keep the owner decision attached to the request. No additional gate prompt.",
+    "TestJourneyRunsFromAnotherTerminal > no command waits for somebody to type; TestJourneyChecksAndTheirAnswers > checks run beside each other with the environment they name"
+  ],
+  "L1": [
+    "An isolated candidate can qualify with its own supported parser. It cannot replace the active pin on failure.",
+    "TestJourneyOneMachineManyProfiles > Gate installs, is replaced while it runs, and says what it is"
+  ],
+  "L100": [
+    "Busy must remain distinguishable from unavailable without a whole-store scan.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L101": [
+    "Verify that release-only tools and credentials are unnecessary for preflight and compile.",
+    "TestJourneyNormalDay > a source edit is built, tested and packaged"
+  ],
+  "L102": [
+    "Apply platform selection to the plan before work. Reject foreign compile jobs.",
+    "TestJourneyRefusals > work of another system is left out"
+  ],
+  "L103": [
+    "Reject unknown revisions and unsupported flags before work begins.",
+    "TestJourneyRefusals > help, and a verb or flag Gate does not know"
+  ],
+  "L104": [
+    "Use real buildable capability fixtures independent of any named app. Product QA stays with each product.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L105": [
+    "Name all independent cheap failures before the first compiler or dispatch. Verify with multiple seeded errors.",
+    "TestJourneyRefusals > every cheap failure is named at once and nothing compiles"
+  ],
+  "L106": [
+    "Keep a single qualification result per candidate with all applicable consumers.",
+    "TestJourneyWhatIsStored > builds of the same files add up to one record"
+  ],
+  "L107": [
+    "A mandatory missing or red check blocks promotion.",
+    "TestJourneyRefusals > every cheap failure is named at once and nothing compiles"
+  ],
+  "L109": [
+    "Verify selected commit, route, environment and evidence before marking the run qualified.",
+    "TestJourneyCI > remote starts the workflow and gives its conclusion; TestJourneyCI > the run starts on the branch that holds the commit"
+  ],
+  "L11": [
+    "Reject unapproved local cache and engine paths. Keep isolated candidate homes in CI only.",
+    "TestJourneyWhatABuildStepIsGiven > the machine's folder, cores and priority, whatever the caller says"
+  ],
+  "L110": [
+    "Require the actual diff and matching result before closing a claim.",
+    "TestJourneyWhatIsStored > an answer is for the files on disk and no others"
+  ],
+  "L111": [
+    "Name the unreadable record and its phase. Keep corrupt active state distinct from stale state.",
+    "TestJourneyRunsFromAnotherTerminal > a record that cannot be read is named"
+  ],
+  "L112": [
+    "Coalesce compatible units and account for necessary waits. Only one host compile may own shared intermediates.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L113": [
+    "Write success under a live runner lock. Both wait and CI must withhold completion until release.",
+    "TestJourneyRunsFromAnotherTerminal > its id comes at once, and its record tells how it went"
+  ],
+  "L114": [
+    "Overlap reading and replacement. A transient read failure cannot turn a live job into unknown.",
+    "TestAFileBeingReplacedIsStillRead"
+  ],
+  "L115": [
+    "At every queue handoff, a returned job ID must resolve to a queued, running or terminal record.",
+    "TestJourneyRunsFromAnotherTerminal > its id comes at once, and its record tells how it went"
+  ],
+  "L116": [
+    "Force a write failure. Preserve state through recovery, release dead ownership and avoid an invented pass.",
+    "TestJourneyWhatIsStored > a result that cannot be written is no pass"
+  ],
+  "L117": [
+    "Reuse a parent ID on Windows. Do not follow or terminate the unrelated replacement.",
+    "TestAParentIdTakenByALaterProcessIsNotFollowed"
+  ],
+  "L118": [
+    "Edit one product. Rerun only its producer and affected dependents.",
+    "TestJourneyChangesInAnAppOfManyCrates > a preflight is asked for by crate"
+  ],
+  "L119": [
+    "Retain build reports and split debug information on an unchanged repeat. Require zero extra builds.",
+    "TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L120": [
+    "Read a cached checkout then trim. Preserve the recently used checkout and retire the inactive control.",
+    "TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L121": [
+    "Check literal HEAD and tags on the managed copy. Changed refs invalidate relevant consumers while the unchanged copy remains warm.",
+    "TestJourneyWhatIsStored > only what reads a tag or a named variable runs again for it"
+  ],
+  "L122": [
+    "Hold A, queue B, check C. B still completes exactly once after A.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L123": [
+    "Reject non-finite or excessive local values. Preserve the separate hosted-runner policy.",
+    "TestJourneyWhatABuildStepIsGiven > the machine's folder, cores and priority, whatever the caller says"
+  ],
+  "L124": [
+    "The old token pool has gone. Cancel an active tool and require the next eligible job to acquire the lane.",
+    "TestJourneyManyProjectsInOneLine > a build that is cancelled or killed gives its place to the next"
+  ],
+  "L125": [
+    "Cause an edit in one check. Name it without rerunning all checks.",
+    "TestJourneyChecksAndTheirAnswers > a check that edits is named and its neighbour keeps its pass"
+  ],
+  "L126": [
+    "Change only a downstream package command. Do not rerun unchanged tests.",
+    "TestJourneyWhatIsStored > packaging takes the stored build and never follows a failure"
+  ],
+  "L127": [
+    "Retain a valid parent output inside the repository. Refuse one that escapes.",
+    "TestASetupOutputMayBeAboveItsFolderButNotOutsideTheRepository"
+  ],
+  "L128": [
+    "Keep distinct final targets and one shared Cargo intermediate directory. A second workspace reuses compatible units.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L129": [
+    "Trace the exact output path and declared owner before assigning cause.",
+    "TestJourneyWhatIsStored > an output that was not made, or was made again, is no pass"
+  ],
+  "L130": [
+    "Hold effective inputs constant, change installation path and verify actual repeat work. A contrary report does not prove a regression.",
+    "TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L131": [
+    "Compare compiler unit identities in build and verification. Count a duplicate only for equal inputs and matching scope.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L132": [
+    "Enforce the reviewed content exception, reject edits to that file and separately measure the induced rebuilds.",
+    "TestStandardRepositoryRules"
+  ],
+  "L133": [
+    "Record keys, restored bytes and reuse at the consumer. A nominal restore without compatible units cannot count as warm.",
+    "TestJourneyOneMachineManyProfiles > what one profile compiled another uses; TestJourneyNormalDay > a push from another profile finds the pass"
+  ],
+  "L134": [
+    "Change a profile in a nested manifest and require a named preflight refusal.",
+    "TestJourneyTheStandard > a nested manifest with another profile"
+  ],
+  "L135": [
+    "Save A, restore A and produce B. A fresh runner must be able to restore B.",
+    "TestJourneyWhatIsStored > two workspaces with one setup"
+  ],
+  "L136": [
+    "Compare two equivalent hosted requests. Verify real compiler reuse at the selected paths.",
+    "TestJourneyOneMachineManyProfiles > what one profile compiled another uses; TestJourneyNormalDay > a push from another profile finds the pass"
+  ],
+  "L137": [
+    "Reject an unjustified whole-repository read. An unrelated edit must preserve unaffected work.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L138": [
+    "Remove a setup read or product. Require the standard to identify the missing declaration before work.",
+    "TestJourneyTheStandard > a setup output nobody declared"
+  ],
+  "L139": [
+    "A Rust test spawning a compiler is refused outside the compile lane. Verify normal prebuilt tests still run.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler"
+  ],
+  "L143": [
+    "Emit or retain sufficient evidence to separate fresh units from compiler invocations.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L144": [
+    "Measure compatible repeated Go work under the actual toolchain. Preserve Go caches independently of Rust targets.",
+    "TestJourneyGoAndWeb > it builds, stores and tests while another project compiles Rust"
+  ],
+  "L146": [
+    "Run the packaged launcher on a real generated capability fixture. Never infer product readiness from engine-only tests.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L147": [
+    "Provide two gate homes. Stand-ins may reach the selected native tool once and must not recurse.",
+    "TestJourneyAwkwardCrates > a preflight compiles nothing, however the compile is spelled"
+  ],
+  "L148": [
+    "Change boot or group-leader identity. Cleanup must leave unrelated processes alone.",
+    "TestJourneyRunsFromAnotherTerminal > clearing up after a dead run leaves other processes alone"
+  ],
+  "L149": [
+    "Exercise wide commands, response files, doctests and generated build records through the same packaged command.",
+    "TestJourneyAwkwardCrates > generated code and a command line of 32767 characters; TestJourneyAwkwardCrates > a preflight compiles nothing, however the compile is spelled"
+  ],
+  "L150": [
+    "Request an allowed missing toolchain concurrently. Require one complete install and no hidden installation from a step.",
+    "TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne"
+  ],
+  "L151": [
+    "Exit success and failure paths and verify every harness-owned temporary program is removed.",
+    "TestJourneyOneMachineManyProfiles > programs left by a test run that died are removed"
+  ],
+  "L152": [
+    "Update the tool between requests and invalidate affected keys. A failed nested probe blocks the request.",
+    "TestJourneyChecksAndTheirAnswers > a check is asked again when what it reads has changed"
+  ],
+  "L153": [
+    "Run a wide graph including doctests. Verify real response file handling without narrowing arguments.",
+    "TestJourneyAwkwardCrates > generated code and a command line of 32767 characters"
+  ],
+  "L154": [
+    "Run the pinned standard on generated outputs before invoking app actions. Fail drift by field.",
+    "TestJourneyTheStandard > an app that keeps every rule, in any spelling Cargo reads; TestJourneyTheStandard > each broken rule is named"
+  ],
+  "L155": [
+    "Report missing host libraries before scheduling relevant native work. Distinguish environment from source failure.",
+    "TestJourneyAwkwardCrates > a library or a file the machine withholds is the machine's fault"
+  ],
+  "L156": [
+    "Track placement separately. No success or gate-defect diagnosis follows from an unavailable runner.",
+    "TestJourneyCI > remote starts the workflow and gives its conclusion; TestJourneyCI > the run starts on the branch that holds the commit"
+  ],
+  "L157": [
+    "Remove one discovered dependency at a time. Name the missing read and invalidate only dependent work.",
+    "TestJourneyChangesInAnAppOfManyCrates > a document nobody compiles builds nothing; TestJourneyChangesInAnAppOfManyCrates > an included file rebuilds the crate that reads it"
+  ],
+  "L158": [
+    "Remove a needed executable. Require a named refusal before any work starts.",
+    "TestJourneyRefusals > a missing program is named before any work"
+  ],
+  "L159": [
+    "Permit a clean non-Rust project. Discover nested Rust projects and validate their actual configuration.",
+    "TestJourneyGoAndWeb > Rust nested in it is found and held to the Rust rules"
+  ],
+  "L160": [
+    "Change the effective linker on an otherwise warm request. Gate-owned configuration alone must not invalidate work.",
+    "TestTheMachinesCargoConfigurationIsInTheKey"
+  ],
+  "L161": [
+    "Make the selected public workflow unavailable. Refuse both CI routes before local compilation or dispatch.",
+    "TestJourneyCI > a workflow Gate cannot start is refused before anything runs"
+  ],
+  "L162": [
+    "Remove a sidecar, change a variable or hardcode a target. Each breach must produce its own rule.",
+    "TestStandardRepositoryRules"
+  ],
+  "L163": [
+    "Run an unnamed invocation with the wrong profile. Require the same refusal as the named form.",
+    "TestJourneyRefusals > a compile outside the release profile or the one build folder"
+  ],
+  "L164": [
+    "Change a product while retaining its marker. Invalidate that setup and all affected steps.",
+    "TestJourneyWhatIsStored > a setup product changed behind Gate's back is made again"
+  ],
+  "L165": [
+    "Resolve the existing aliased parent. Allow a missing child inside the root and reject an escaping child.",
+    "TestJourneyWhatABuildStepIsGiven > a build below an alias of its folder; TestJourneyWhatIsStored > an output that was not made, or was made again, is no pass"
+  ],
+  "L166": [
+    "Verify the control works and require the seeded rule before declaring a catch.",
+    "TestJourneyTheStandard > an app that keeps every rule, in any spelling Cargo reads; TestJourneyTheStandard > each broken rule is named"
+  ],
+  "L167": [
+    "Require the intended rule and negative control independently. A different failed check cannot count.",
+    "TestStandardRepositoryRules"
+  ],
+  "L168": [
+    "Use the selected base explicitly without relying on origin/main. Refuse invalid waivers.",
+    "TestJourneyChecksAndTheirAnswers > hidden files, line endings and new files are what is on disk"
+  ],
+  "L169": [
+    "Read verified stored outputs and required outcomes for this candidate. Keep release signing separate.",
+    "TestJourneyNormalDay > a test record with a hole in it is no pass"
+  ],
+  "L170": [
+    "Exercise all four public routes. Reject selectors that cannot match the requested scope.",
+    "TestJourneyRefusals > a workspace nobody named, or named wrongly"
+  ],
+  "L171": [
+    "Require an actual web build, the expected output and a failure that propagates to the launcher.",
+    "TestJourneyWhatIsStored > an output that was not made, or was made again, is no pass"
+  ],
+  "L172": [
+    "Exit the parent while the child remains. A new owner must acquire the lock once safe.",
+    "TestJourneyNormalDay > a source edit is built, tested and packaged"
+  ],
+  "L174": [
+    "Require the exact bound hosted conclusion on both CI routes. Pending, cancellation and another revision cannot pass.",
+    "TestJourneyCI > remote starts the workflow and gives its conclusion; TestJourneyCI > ci checks, builds and tests here and then goes to GitHub"
+  ],
+  "L175": [
+    "Validate every command, including wrapped forms. Reject unauthorized folder changes and destructive cache operations before execution.",
+    "TestJourneyRefusals > a compile outside the release profile or the one build folder"
+  ],
+  "L176": [
+    "Invalidate the earlier result when a later step changes its output, including matching-size changes.",
+    "TestJourneyWhatIsStored > a stored file that was changed, swapped or lost; TestJourneyWhatIsStored > an output that was not made, or was made again, is no pass"
+  ],
+  "L178": [
+    "Use the candidate parser in isolation. Accept a valid Go module without a Rust build step and refuse an invalid shape.",
+    "TestJourneyGoAndWeb > it builds, stores and tests while another project compiles Rust"
+  ],
+  "L179": [
+    "Observe an accepted ID immediately through all handoffs. Never report it missing.",
+    "TestJourneyRunsFromAnotherTerminal > its id comes at once, and its record tells how it went"
+  ],
+  "L180": [
+    "Accept a valid pinned standard declaration and separately reject malformed ordinary commands.",
+    "TestJourneyRefusals > a step list Gate cannot use"
+  ],
+  "L181": [
+    "Accept diagnostic-only text. Reject a real lookup even on a mixed line.",
+    "TestJourneyTheStandard > a message is not a lookup, and a lookup beside it is"
+  ],
+  "L182": [
+    "Retire the old exception. Reject push and pull-request triggers, including on main.",
+    "TestJourneyCI > a workflow Gate cannot start is refused before anything runs"
+  ],
+  "L183": [
+    "Accept exactly the reviewed content. A one-byte edit must restore refusal.",
+    "TestJourneyTheStandard > the build script exception is for the reviewed bytes only"
+  ],
+  "L184": [
+    "Use exact rendered commands for both host targets. A missing target or profile must still fail.",
+    "TestJourneyRefusals > work of another system is left out"
+  ],
+  "L185": [
+    "An edit to a global planner input must select all impacted proof or refuse with an explicit reason. Never report empty success.",
+    "TestJourneyWhatIsStored > only what reads a tag or a named variable runs again for it; TestJourneyRefusals > work of another system is left out"
+  ],
+  "L186": [
+    "Pass actual stored build through the packaged compile reader. Accept build and stronger package, refuse weaker check.",
+    "TestJourneyWhatIsStored > checked, built and tested are told apart"
+  ],
+  "L187": [
+    "Resolve and hash the actual stored file from the package working directory. Reject stale neighboring archives.",
+    "TestJourneyWhatIsStored > a stored file that was changed, swapped or lost; TestJourneyWhatIsStored > an output that was not made, or was made again, is no pass"
+  ],
+  "L188": [
+    "Keep archive bytes intact and fail a mandatory test with no outputs. A stored pass, consumer or promotion must not survive.",
+    "TestJourneyWhatIsStored > an answer is for the files on disk and no others"
+  ],
+  "L189": [
+    "Cache the actual shared intermediate directory and verify fresh-unit reuse on another runner.",
+    "TestJourneyOneMachineManyProfiles > a runner that lost its own folder still uses the shared one"
+  ],
+  "L19": [
+    "Kill the runner and require the next ordinary request to proceed without reboot.",
+    "TestJourneyWhileABuildRuns > a build that was killed does not block the next"
+  ],
+  "L190": [
+    "Render the real workflow. Alter or remove the pinned floor and require a refusal before app code runs.",
+    "TestJourneyTheStandard > an app that keeps every rule, in any spelling Cargo reads; TestJourneyTheStandard > each broken rule is named"
+  ],
+  "L191": [
+    "Require native job bounds and an admitted critical path within the request policy. Do not add a second watcher.",
+    "TestJourneyCI > a workflow Gate cannot start is refused before anything runs"
+  ],
+  "L192": [
+    "Remove the extractor used by the real package path. Report the missing tool before execution.",
+    "TestJourneyRefusals > a missing program is named before any work"
+  ],
+  "L193": [
+    "Start both real consumers against an allowed missing pin. Exactly one installer owns it.",
+    "TestAPinnedToolchainIsInstalledOnceAndNoStepInstallsOne"
+  ],
+  "L194": [
+    "Exercise the same accepted and escaping paths in each native caller, including nonexistent children.",
+    "TestJourneyWhatABuildStepIsGiven > a build below an alias of its folder; TestJourneyWhatIsStored > an output that was not made, or was made again, is no pass"
+  ],
+  "L195": [
+    "Expire the last private output after a shared hit. Preserve its checkout and remove the idle control.",
+    "TestJourneyOneMachineManyProfiles > a runner that lost its own folder still uses the shared one"
+  ],
+  "L196": [
+    "Count actual child starts across no-op repeats and edited files. Per-file Git queries must stay absent.",
+    "TestJourneyChecksAndTheirAnswers > git is not asked more often when there are more files"
+  ],
+  "L197": [
+    "Use interval union, disclose unknown time and keep diagnostic comparison off the mandatory build path.",
+    "TestJourneyChecksAndTheirAnswers > checks run beside each other with the environment they name"
+  ],
+  "L198": [
+    "Make explicit dispatch the only hosted trigger. Validate the generated and committed workflows.",
+    "TestJourneyCI > a workflow Gate cannot start is refused before anything runs"
+  ],
+  "L199": [
+    "Require the exact operation and failure before making a claim about lock maintenance.",
+    "TestJourneyRefusals > help, and a verb or flag Gate does not know"
+  ],
+  "L20": [
+    "A busy service stays observable without scanning all past results.",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name; TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L200": [
+    "Resolve locked dependencies offline. Add a member without refreshing the lock, require a red preflight and verify recovery after refresh.",
+    "TestJourneyChangesInAnAppOfManyCrates > a new crate needs the lock refreshed"
+  ],
+  "L201": [
+    "Fail just a Go test. Preserve nonzero CLI and job results while keeping Go QA outside the Rust compile lane.",
+    "TestJourneyGoAndWeb > a failing Go test is named, for the caller and in the run"
+  ],
+  "L202": [
+    "Observe progress while the job is held. On failure retain the reason and step, with machine-readable output intact.",
+    "TestJourneyWhatABuildStepIsGiven > a long step says it is running, and its failure keeps the step"
+  ],
+  "L203": [
+    "Cancel during trim. Preserve valid products, release the waiter and allow the next eligible request to proceed.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L204": [
+    "After green preflight require blank, duplicate and unknown workspace requests to exit 2. Verify digest on a valid request.",
+    "TestJourneyRefusals > a workspace nobody named, or named wrongly"
+  ],
+  "L206": [
+    "Exercise the actual unpacked launcher with pinned host placement on both runners. Reject disallowed overrides.",
+    "TestJourneyOneMachineManyProfiles > its own place is fixed and the build folder takes no override"
+  ],
+  "L207": [
+    "Compare pre- and post-generation semantics, including custom actions, and require an idempotent second render.",
+    "TestJourneyCI > ci checks, builds and tests here and then goes to GitHub"
+  ],
+  "L208": [
+    "Verify the exact archive, trusted run and both native outcomes before upload. Missing evidence, repacking or a changed commit must fail.",
+    "TestJourneyWhatIsStored > a package is stored whole or not at all"
+  ],
+  "L21": [
+    "Require the run interval when making a timing claim.",
+    "TestJourneyRunsFromAnotherTerminal > its id comes at once, and its record tells how it went"
+  ],
+  "L211": [
+    "Qualify the pair in hosted CI first. Installation and product QA follow.",
+    "TestJourneyCI > remote starts the workflow and gives its conclusion; TestJourneyCI > the run starts on the branch that holds the commit"
+  ],
+  "L212": [
+    "Preserve the failed main run and bounded step diagnostics. A different green commit cannot explain or clear it.",
+    "TestJourneyWhatIsStored > an answer is for the files on disk and no others"
+  ],
+  "L213": [
+    "Retain terminal workspace, step and bounded output after successful preflight, including cache hits.",
+    "TestJourneyWhatABuildStepIsGiven > a failure after a stored preflight shows its step and the end of its output"
+  ],
+  "L214": [
+    "Overlap real reader and replacement. The writer succeeds and a new read sees the replacement.",
+    "TestJourneyChecksAndTheirAnswers > a check is asked again when what it reads has changed"
+  ],
+  "L215": [
+    "One build folder per machine, whatever the profile",
+    "TestJourneyOneMachineManyProfiles > every profile reads the account's record and builds in its folder; TestTheBuildFolderIsFixedWhateverTheProfile"
+  ],
+  "L216": [
+    "One compile at a time per machine, whatever the profile",
+    "TestTheCompileLaneIsTheMachinesWhateverTheHome; TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L217": [
+    "The limit counts work only",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line"
+  ],
+  "L218": [
+    "Cargo sees one resolved path for its folder",
+    "TestTheBuildFolderIsFixedWhateverTheProfile"
+  ],
+  "L219": [
+    "A pass counts whoever asks",
+    "TestJourneyOneMachineManyProfiles > every profile reads the account's record and builds in its folder; TestJourneyOneMachineManyProfiles > what one profile compiled another uses; TestJourneyNormalDay > a push from another profile finds the pass"
+  ],
+  "L22": [
+    "Compare final process arguments for the exact route against an independent fixture.",
+    "TestJourneyChangesInAnAppOfManyCrates > the first build hands Cargo the exact commands"
+  ],
+  "L220": [
+    "The answer agrees with itself",
+    "TestJourneyWhatIsStored > builds of the same files add up to one record; TestStoredBuildStatusTellsFailedFromNeverRun"
+  ],
+  "L221": [
+    "Preflight never waits for a build, and any number run together",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L222": [
+    "Order of arrival",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L223": [
+    "A second build of the same kind is refused at once and names the first",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L224": [
+    "gate cancel stops it, and the same build may then be asked for again",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L225": [
+    "It says all three",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L226": [
+    "Each step is named with its log as it starts, and a long one says it still runs",
+    "TestJourneyWhatABuildStepIsGiven > a long step says it is running, and its failure keeps the step"
+  ],
+  "L227": [
+    "Status knows a run by its run id and its job id",
+    "TestJourneyWhatABuildStepIsGiven > a long step says it is running, and its failure keeps the step"
+  ],
+  "L228": [
+    "Builds run in the folder itself, hold it, and store no pass if it changed",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name; TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L229": [
+    "What is built is the commit, and a folder that differs is refused",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name; TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L23": [
+    "Require a good control and one named failure for each changed rule. Reject a setup failure as a catch.",
+    "TestJourneyTheStandard > an app that keeps every rule, in any spelling Cargo reads; TestJourneyTheStandard > each broken rule is named"
+  ],
+  "L230": [
+    "A build sees the ignored files of its folder",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name; TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L231": [
+    "Builds are refused in a worktree and point to the main checkout",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name; TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L232": [
+    "Every build of the commit counts",
+    "TestJourneyWhatIsStored > builds of the same files add up to one record"
+  ],
+  "L233": [
+    "A package build says at its start what the release still needs",
+    "TestJourneyWhatIsStored > builds of the same files add up to one record"
+  ],
+  "L234": [
+    "A step gets one PATH, the caller's",
+    "TestJourneyChecksAndTheirAnswers > checks run beside each other with the environment they name"
+  ],
+  "L235": [
+    "Go suites get 55 minutes",
+    "TestJourneyGoAndWeb > a Go project is held to Go's steps and no Rust rule"
+  ],
+  "L236": [
+    "It is named as the machine's fault, exit 2",
+    "TestJourneyChecksAndTheirAnswers > a failure, a limit and a missing tool are told apart"
+  ],
+  "L237": [
+    "gate fetch fills pnpm's store from the committed lock",
+    "TestJourneyGoAndWeb > a web project installs offline from what fetch brought"
+  ],
+  "L238": [
+    "It names both limits and says waiting is not counted",
+    "TestJourneyChecksAndTheirAnswers > a failure, a limit and a missing tool are told apart"
+  ],
+  "L239": [
+    "A dead ticket holds up nobody",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L24": [
+    "Use actual compile lease intervals. On one host two compile workloads must never overlap.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L240": [
+    "Steps run at the caller's priority",
+    "TestJourneyWhatABuildStepIsGiven > the machine's folder, cores and priority, whatever the caller says"
+  ],
+  "L241": [
+    "It is hardcoded: no flag, variable or record moves it",
+    "TestJourneyWhatABuildStepIsGiven > the machine's folder, cores and priority, whatever the caller says; TestTheBuildFolderIsFixedWhateverTheProfile"
+  ],
+  "L242": [
+    "Gate's own build fails when a listed failure has no test",
+    "TestEveryFailureOnTheListHasItsTest"
+  ],
+  "L243": [
+    "A step's key holds no Gate version, so an upgrade alone voids nothing",
+    "TestTheKeyHasNoGateVersionHostOrTimeInIt"
+  ],
+  "L244": [
+    "The same commit and workspace is answered from the stored pass",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L245": [
+    "One compile at a time, while checks and tests of others overlap it",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L246": [
+    "A step past its limit is ended and the turn passes on",
+    "TestScopeOnlyTheTimeCapStopsAStep; TestJourneyManyProjectsInOneLine > a build that is cancelled or killed gives its place to the next"
+  ],
+  "L25": [
+    "Count Git invocations across project sizes and reject per-path fan-out.",
+    "TestJourneyChecksAndTheirAnswers > git is not asked more often when there are more files"
+  ],
+  "L26": [
+    "Change only launcher paths and ephemeral variables. Compatible sidecar work must stay warm.",
+    "TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L27": [
+    "Correct L24. Count lease owners and trace parentage separately from children.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L28": [
+    "Separate process count from latency and isolate host contention before attribution.",
+    "TestJourneyChecksAndTheirAnswers > git is not asked more often when there are more files"
+  ],
+  "L280": [
+    "Every step of an app has the same deployment target",
+    "TestJourneyAwkwardCrates > an app's own compile and the steps beside it share their crates"
+  ],
+  "L288": [
+    "All parts of a build keep the place of the build",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L290": [
+    "A write the system refuses is reported as a fault of the machine",
+    "TestJourneyAwkwardCrates > a library or a file the machine withholds is the machine's fault"
+  ],
+  "L292": [
+    "Both times are recorded for every build, and Adrian is told the moment a limit is passed",
+    "TestABuildPastALimitIsFlaggedWhileItRuns; TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L293": [
+    "Only a workspace that can compile Rust takes the compile lane",
+    "TestJourneyGoAndWeb > it builds, stores and tests while another project compiles Rust"
+  ],
+  "L294": [
+    "A preflight waits for no build, and one over 2 minutes is flagged",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged; TestABuildPastALimitIsFlaggedWhileItRuns"
+  ],
+  "L295": [
+    "A compile Gate did not start is refused on the whole machine",
+    "TestJourneyAwkwardCrates > a compile outside Gate is refused on the whole machine"
+  ],
+  "L296": [
+    "A preflight is asked for by name and checks only the crates named",
+    "TestJourneyChangesInAnAppOfManyCrates > a preflight is asked for by crate; TestJourneyChangesInAnAppOfManyCrates > a crate with a fault fails when it is named"
+  ],
+  "L297": [
+    "A compile inside a test step is refused as it starts; the build step has built everything",
+    "TestJourneyAwkwardCrates > a test step may not compile, and one with nothing to compile runs"
+  ],
+  "L299": [
+    "A build compiles all its parts in one turn, then runs their tests outside the line",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L3": [
+    "Review the changed scope and candidate. Avoid encoding review loops in the binary.",
+    "TestJourneyChecksAndTheirAnswers > a check is asked again when what it reads has changed; TestJourneyChecksAndTheirAnswers > hidden files, line endings and new files are what is on disk"
+  ],
+  "L30": [
+    "Collect independent failures in one candidate qualification.",
+    "TestJourneyWhatIsStored > builds of the same files add up to one record; TestJourneyRefusals > every cheap failure is named at once and nothing compiles"
+  ],
+  "L300": [
+    "Files under .legion/ are no change of the checkout",
+    "TestJourneyChecksAndTheirAnswers > hidden files, line endings and new files are what is on disk"
+  ],
+  "L301": [
+    "They open Class B, outside the line, and no build with a lint error joins it",
+    "TestJourneyGoAndWeb > a lint is no part of preflight, and stops a build before it compiles, with no line in the step list"
+  ],
+  "L302": [
+    "One build names the lint errors of every part",
+    "TestJourneyChangesInAnAppOfManyCrates > one build names the lint errors of every part, and compiles none of them"
+  ],
+  "L303": [
+    "The first part that does not compile ends the build and gives the line back",
+    "TestJourneyManyProjectsInOneLine > after a part fails the build gives the line back to one who waits, and goes on while nobody does"
+  ],
+  "L305": [
+    "A linked folder is known by the one path it leads to",
+    "TestARealPathNotMadeYetResolvesThroughTheFoldersAboveIt"
+  ],
+  "L307": [
+    "A run is of the files on disk, committed or not, and its pass is found again when those files are committed. Only a package, a push check and CI ask for a commit",
+    "TestJourneyNormalDay > preflight checks files nobody committed; TestJourneyNormalDay > committing the same files keeps their pass; TestJourneyNormalDay > a package waits for the commit"
+  ],
+  "L308": [
+    "A test's notices go to a stand-in",
+    "TestJourneyAwkwardCrates > a library or a file the machine withholds is the machine's fault"
+  ],
+  "L309": [
+    "The files on disk are read as they are, whatever git last noted of their size and time",
+    "TestJourneyChecksAndTheirAnswers > hidden files, line endings and new files are what is on disk"
+  ],
+  "L31": [
+    "Run the actual command from a nested directory and require the selected manifest and executable.",
+    "TestJourneyWhatABuildStepIsGiven > a build from a folder inside the project, with spaces in its name"
+  ],
+  "L310": [
+    "gate standard and the preflight's standard check read the same files: those on disk",
+    "TestJourneyTheStandard > each broken rule is named"
+  ],
+  "L311": [
+    "No block: the build ends, names the files that changed and stores no pass",
+    "TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L312": [
+    "An edit never stops a build, and the next one has every edit in it",
+    "TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass; TestJourneyChangesInAnAppOfManyCrates > files edited while Cargo compiles are in the next build"
+  ],
+  "L313": [
+    "Gate puts nothing in an agent's settings",
+    "TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L314": [
+    "It keeps its place, and checks and builds the files as they are when its turn comes",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line"
+  ],
+  "L315": [
+    "It is recorded as cancelled, blames nobody and leaves what is stored",
+    "TestJourneyWhileABuildRuns > a build is cancelled from another terminal and says so once"
+  ],
+  "L316": [
+    "Only a setup that could not fetch or did not get to run is the machine's",
+    "TestJourneyWhatIsStored > a setup command that fails for its code is no fault of the machine"
+  ],
+  "L317": [
+    "The builds a test starts keep the place of the run that tests",
+    "TestJourneyManyProjectsInOneLine > a build a test starts keeps the place of the run that tests"
+  ],
+  "L318": [
+    "A repository that also has CI is built here like any other",
+    "TestJourneyRefusals > a repository that also has CI is built here like any other"
+  ],
+  "L319": [
+    "The setting is read as part of the command, and the tests the build made are run",
+    "TestJourneyAwkwardCrates > a test command with a setting in front runs the tests the build made"
+  ],
+  "L320": [
+    "The same files keep their time",
+    "TestJourneyWhatIsStored > web files a part in another folder builds again keep their time while they are the same"
+  ],
+  "L323": [
+    "It is asked of the part that builds the app, and of no other",
+    "TestJourneyGoAndWeb > the release check is asked of the part that builds the app, and of no other"
+  ],
+  "L324": [
+    "The result says that its tests were not run",
+    "TestJourneyChangesInAnAppOfManyCrates > a passing build says that an end-to-end crate's tests were not run"
+  ],
+  "L325": [
+    "One command lints the crates that share a folder, setup and toolchain, and each is told its own errors",
+    "TestJourneyChangesInAnAppOfManyCrates > the first build hands Cargo the exact commands; TestJourneyChangesInAnAppOfManyCrates > one build names the lint errors of every part, and compiles none of them"
+  ],
+  "L327": [
+    "A crate gets a test compile and a test run only if it can have a test, and whatever looks like a test counts",
+    "TestJourneyChangesInAnAppOfManyCrates > a crate without a test is not compiled a second time for tests"
+  ],
+  "L329": [
+    "A build goes on after a failed part while no other build waits for the compile lane, and says whether its list of errors is complete",
+    "TestJourneyManyProjectsInOneLine > after a part fails the build gives the line back to one who waits, and goes on while nobody does"
+  ],
+  "L33": [
+    "Change declared dependency inputs on the selected commit and verify every reader sees the new plan.",
+    "TestJourneyChangesInAnAppOfManyCrates > a dependency rebuilds what depends on it"
+  ],
+  "L330": [
+    "A repository is built only in the folder of its own name in the workspace; every other copy is refused by name, and no variable or link leads round it",
+    "TestJourneyOneFolderToBuildIn > a clone elsewhere, a second one beside the first and one with no origin are refused by name, and may still be checked; TestJourneyOneFolderToBuildIn > no link and no variable leads round it"
+  ],
+  "L331": [
+    "Tests on Windows run at the priority of the build",
+    "TestJourneyManyProjectsInOneLine > tests run at a lower priority than compiles, and on Windows, which would starve them, at the same"
+  ],
+  "L332": [
+    "No build starts while the build disk is away; a hosted runner uses its account folder",
+    "TestAMachineWithoutItsDiskBuildsNothing"
+  ],
+  "L333": [
+    "A lock that cannot be opened or taken for such a reason is named after 10 seconds, as a fault of the machine",
+    "TestALockThatCannotBeOpenedIsNamedAndNotWaitedFor; TestALockThatADiskDoesNotGiveIsNamed"
+  ],
+  "L334": [
+    "Time in either line is waiting",
+    "TestTheWaitBehindABuildOfTheSameRepositoryIsNoWork"
+  ],
+  "L335": [
+    "A named test program that was not built is no pass",
+    "TestATestProgramNamedAndNotBuiltIsNoPass"
+  ],
+  "L336": [
+    "Every build of the app asks its release check again",
+    "TestWhatAReleaseAsksOfTheMachineIsAskedAgain"
+  ],
+  "L337": [
+    "A package is linted for a workspace that reads it, and for every one that touches it when none reads it. The shared lint is asked for every one that touches its package",
+    "TestACrateIsAskedOnlyTheLintsOfThePackagesItReads"
+  ],
+  "L338": [
+    "A journeys.toml that cannot be read is refused by name",
+    "TestAJourneyListThatCannotBeReadIsRefused"
+  ],
+  "L339": [
+    "Whatever names Cargo in a build step takes its turn in the line, and gives it back before its tests",
+    "TestJourneyGoAndWeb > a web part that names Cargo in a step takes its turn in the compile line, and gives it back before its tests"
+  ],
+  "L340": [
+    "The build after a killed one takes out what that one left half made",
+    "TestJourneyManyProjectsInOneLine > a build that is cancelled or killed gives its place to the next"
+  ],
+  "L341": [
+    "Only the workspaces that read a package are stopped by its lint or its lockfile",
+    "TestJourneyGoAndWeb > an error in one package, or its lock out of date, stops only the workspaces that read it"
+  ],
+  "L342": [
+    "gate build of a repository without a workspace runs its lints, and preflight says that they are left. One whose workspaces are all another system's is still refused",
+    "TestJourneyGoAndWeb > a repository with lints and no workspace is linted by a build"
+  ],
+  "L343": [
+    "A run in the foreground leaves its end on record",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name"
+  ],
+  "L344": [
+    "A cancel answers once the run is gone, and kills one that does not answer",
+    "TestJourneyRunsFromAnotherTerminal > a build in the foreground that does not answer is ended before its cancel says so"
+  ],
+  "L345": [
+    "A detached build that names no commit builds the files as they are when its turn comes",
+    "TestJourneyWhileABuildRuns > a detached build whose files change while it waits builds them as they are then"
+  ],
+  "L346": [
+    "gate remote waits for no local build",
+    "TestJourneyCI > remote compiles nothing, and waits for no build of its repository"
+  ],
+  "L347": [
+    "One command lints the crates that name no features, and after an error asks again for the clean ones together. A crate with an error, or with features, is judged by its own command",
+    "TestJourneyManyCratesAreLintedTogether"
+  ],
+  "L348": [
+    "A build reads the step list once",
+    "TestJourneyManyCratesAreLintedTogether > the step list is read once, however many crates a build has"
+  ],
+  "L349": [
+    "Each crate is built and tested by its own command, with its own features",
+    "TestJourneyACrateIsBuiltAndTestedWithItsOwnFeatures"
+  ],
+  "L350": [
+    "Go has 60 s to answer; one that does not is named as silent, and no other question is asked",
+    "TestAGoThatDoesNotAnswerIsNotAnotherVersion"
+  ],
+  "L351": [
+    "A run keeps the history its checks were asked about, and gate stored judges a pass by the trunk recorded with it",
+    "TestJourneyTheTrunkMovesUnderABuild"
+  ],
+  "L352": [
+    "The reader reads both",
+    "TestTOMLReaderNumbersAndLongStrings"
+  ],
+  "L353": [
+    "The packages of one set of files are read once in a run and other files are read anew",
+    "TestMembersAreReadFromTheCommitsManifests"
+  ],
+  "L354": [
+    "Where the repository allows it, tests run beside the compiles of other tests, never before their own compile, and a part that builds alone waits for them",
+    "TestJourneyRunsFromAnotherTerminal"
+  ],
+  "L355": [
+    "They run once, with --locked, and a pass stored before that is not taken for it",
+    "TestJourneyDoctestsRunOnce; TestTestExeOnlyTestBuildsThatMayHoldALibraryAreKeyedAnew"
+  ],
+  "L356": [
+    "A step that failed in the last build of these files, a lint too, is no stored pass",
+    "TestJourneyGoAndWeb > a lint is no part of preflight, and stops a build before it compiles, with no line in the step list; TestJourneyGoAndWeb > a repository with lints and no workspace is linted by a build"
+  ],
+  "L357": [
+    "A held file is tried again for 10 seconds, and then the test fails with its path and error",
+    "TestAHeldFileIsLetGoOrItsErrorIsSaid; TestAFileWindowsHoldsIsRemovedOnceItIsClosed"
+  ],
+  "L358": [
+    "Only a second run of the same commit is refused, and each commit keeps its own receipt, also when two commits have the same files",
+    "TestJourneyRemoteRunsSideBySide"
+  ],
+  "L359": [
+    "Each program that failed is named at the end with its raw status and its own last lines, a timeout told apart from an exit",
+    "TestAFailedStepNamesEachProgram; TestJourneyFailedTestProgramsAreNamed"
+  ],
+  "L36": [
+    "The pinned standard must run before app code. A changed checker invalidates cached preflight.",
+    "TestJourneyRefusals > every cheap failure is named at once and nothing compiles; TestJourneyTheStandard > a pass of an older Gate's rules is asked again"
+  ],
+  "L360": [
+    "A limit is waited out for the time GitHub names, a refusal for want of a right is not, the run is sent once and stays named, and a cancelled wait asks nothing more",
+    "TestJourneyAWatchedRunOutlastsALimit; TestALimitIsToldFromARefusal"
+  ],
+  "L361": [
+    "One lock file is fetched once and every workspace has its row; a failure is tried once more and never counts as covered, and after a timeout the rest read not-run",
+    "TestPackagesOfOneLockAreFetchedOnce; TestCratesOfOneLockShareAPassAndNoFailure"
+  ],
+  "L38": [
+    "Use the lease and process start identity. An unrelated shell must not hold up a release.",
+    "TestJourneyRunsFromAnotherTerminal > a live process that is no gate holds nothing"
+  ],
+  "L39": [
+    "Keep holds limited to their stated scope.",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name; TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L4": [
+    "Each limit needs a decision or measurement and a named owner.",
+    "TestScopeSize; TestScopeSettings"
+  ],
+  "L40": [
+    "Exercise the real internal release path after compile. Reject unsupported public stages before executing anything.",
+    "TestJourneyRefusals > help, and a verb or flag Gate does not know; TestJourneyNormalDay > a source edit is built, tested and packaged"
+  ],
+  "L41": [
+    "Inspect the complete generated command list, including signing hooks, before compilation.",
+    "TestJourneyRefusals > every cheap failure is named at once and nothing compiles"
+  ],
+  "L42": [
+    "Read verified target path and digest after cold and warm runs, then exercise the actual packaging recipe.",
+    "TestJourneyWhatIsStored > packaging takes the stored build and never follows a failure"
+  ],
+  "L47": [
+    "Exercise actual release prerequisites for the product. A preflight pass makes no claim about release readiness.",
+    "TestJourneyNormalDay > preflight checks files nobody committed"
+  ],
+  "L48": [
+    "Require the expected executable observation on that platform. Zero applicable tests cannot satisfy a required case.",
+    "TestJourneyRefusals > work of another system is left out"
+  ],
+  "L52": [
+    "Prevent helper writes to live QA data outside the gate.",
+    "TestJourneyChecksAndTheirAnswers > a check that edits is named and its neighbour keeps its pass; TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name; TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L53": [
+    "Changing the selected tree or moving HEAD must stop the result from being admitted.",
+    "TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L54": [
+    "Check repository workflow separately from execution.",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name; TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "L57": [
+    "Keep the actual invocation and reason. Exercise a supported clippy command and verify no extra build.",
+    "TestJourneyChangesInAnAppOfManyCrates > a lint names its command and its reason"
+  ],
+  "L58": [
+    "Report the specific failed rule and observable effect.",
+    "TestJourneyTheStandard > an app that keeps every rule, in any spelling Cargo reads; TestJourneyTheStandard > each broken rule is named"
+  ],
+  "L59": [
+    "Run each host's actual commands and require process evidence, native targets and matching tool versions.",
+    "TestJourneyRefusals > work of another system is left out"
+  ],
+  "L6": [
+    "Reject invalid flags and stale generated inputs together, before a compiler starts.",
+    "TestJourneyRefusals > help, and a verb or flag Gate does not know; TestJourneyNormalDay > a package waits for the commit"
+  ],
+  "L60": [
+    "Distinguish missing preflight coverage from execution order using the actual trace.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L66": [
+    "Replace broad holds with one compile lease. While a test runs, an independent compile can start.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L67": [
+    "One active compile workload per host is intentional. Group compatible units and reject duplicate compiles, preserving Cargo parallelism.",
+    "TestJourneyWhatABuildStepIsGiven > the machine's folder, cores and priority, whatever the caller says"
+  ],
+  "L69": [
+    "Use the queue, preserve accepted job identities and account for contention within one deadline.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L7": [
+    "Run preflight once outside the compile lane. A failure submits zero builds.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L71": [
+    "Compare equivalent compatible units through generated app and package plans. Require one compilation per compatible unit.",
+    "TestJourneyNormalDay > a source edit is built, tested and packaged"
+  ],
+  "L74": [
+    "Remove the blanket wait. Preflight and independent testing may proceed during a compile.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L75": [
+    "Queue a different commit while the first owns the workspace. The next job runs once after release.",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name"
+  ],
+  "L76": [
+    "Use L75 for the executable requirement.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "L77": [
+    "Do not recommend promotion while an applicable mandatory failure is unresolved.",
+    "TestJourneyNormalDay > a test record with a hole in it is no pass"
+  ],
+  "L79": [
+    "Only actual release blockers may require intervention.",
+    "TestJourneyRunsFromAnotherTerminal > no command waits for somebody to type; TestJourneyChecksAndTheirAnswers > checks run beside each other with the environment they name"
+  ],
+  "L8": [
+    "Cite current revision and run evidence before reporting failure.",
+    "TestJourneyWhatIsStored > an answer is for the files on disk and no others"
+  ],
+  "L81": [
+    "Record cache owner and key before attributing invalidation.",
+    "TestJourneyChecksAndTheirAnswers > a check is asked again when what it reads has changed"
+  ],
+  "L82": [
+    "Reject an invalid scope before work. A valid path with spaces must resolve unchanged.",
+    "TestJourneyWhatABuildStepIsGiven > a build from a folder inside the project, with spaces in its name; TestJourneyRefusals > a workspace nobody named, or named wrongly"
+  ],
+  "L83": [
+    "Test the selected package metadata before expensive work. Isolate checkout and QA ownership at L50 and L53.",
+    "TestJourneyRefusals > every cheap failure is named at once and nothing compiles; TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name"
+  ],
+  "L84": [
+    "Warm the build, repeat the identical request and require zero avoidable compiler invocations.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "L85": [
+    "Observe console windows on Windows, including child commands. Headless process flags alone cannot prove interactive behavior.",
+    "TestEveryCommandTheGateOwnsOrQuietsOpensNoWindow"
+  ],
+  "L86": [
+    "Verify compatible units stay warm and required tests consume the declared binary. Different unit identities must explain any rebuild.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler"
+  ],
+  "L87": [
+    "Attribute elapsed time to non-overlapping waits and active work. Report unknown spans explicitly.",
+    "TestJourneyWhatABuildStepIsGiven > the machine's folder, cores and priority, whatever the caller says"
+  ],
+  "L89": [
+    "Collect independent failures before rebuilding the candidate.",
+    "TestJourneyWhatIsStored > builds of the same files add up to one record; TestJourneyRefusals > every cheap failure is named at once and nothing compiles"
+  ],
+  "L9": [
+    "Compare actual binary to the selected pin before any command except identity lookup.",
+    "TestJourneyOneMachineManyProfiles > Gate installs, is replaced while it runs, and says what it is"
+  ],
+  "L90": [
+    "Execute applicable non-compiling contract tests before packing. A failing unit must prevent publication.",
+    "TestJourneyWhatIsStored > packaging takes the stored build and never follows a failure"
+  ],
+  "L91": [
+    "The managed preflight route must exercise applicable fast checks without packing or taking the Rust compile lane.",
+    "TestJourneyNormalDay > preflight checks files nobody committed"
+  ],
+  "L92": [
+    "Use the complete expected case set for release. Track blocked cases as unmeasured.",
+    "TestJourneyWhatIsStored > builds of the same files add up to one record; TestJourneyRefusals > every cheap failure is named at once and nothing compiles"
+  ],
+  "L93": [
+    "Run the current issue and contract check against the pending range with Git history. Ignore trunk commits already judged.",
+    "TestJourneyChecksAndTheirAnswers > a check is asked again when what it reads has changed"
+  ],
+  "L94": [
+    "Use a safe miss to recompute and explain the changed input. Never trust a stale hit.",
+    "TestJourneyChecksAndTheirAnswers > a check is asked again when what it reads has changed"
+  ],
+  "L95": [
+    "Hold both unchanged reuse and changed-input invalidation as separate controls.",
+    "TestJourneyChecksAndTheirAnswers > a check is asked again when what it reads has changed; TestJourneyChecksAndTheirAnswers > hidden files, line endings and new files are what is on disk"
+  ],
+  "L96": [
+    "Measure ready-but-idle intervals separately from necessary queueing. Preserve the whole-request deadline.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line"
+  ],
+  "L97": [
+    "Introduce a failing fast check and require that no package command starts.",
+    "TestJourneyWhatIsStored > packaging takes the stored build and never follows a failure"
+  ],
+  "L98": [
+    "Cancel mid-run. Require one durable result, reason, attribution where available and successor progress.",
+    "TestJourneyRunsFromAnotherTerminal > cancelling ends the run once, with its reason"
+  ],
+  "L99": [
+    "Use a separately pinned candidate test before adoption. Check both valid and invalid new declarations.",
+    "TestJourneyRefusals > a step list Gate cannot use"
+  ],
+  "LR10-1": [
+    "One managed entry: Hash and observe the executable actually launched. A compatibility alias may only locate the same implementation.; Real producer and consumer agree: Actual stored reply, stage, source, resolved file and independent digest through the real reader.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyOneMachineManyProfiles > Gate installs, is replaced while it runs, and says what it is"
+  ],
+  "LR10-2": [
+    "Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.; One managed entry: Hash and observe the executable actually launched. A compatibility alias may only locate the same implementation.",
+    "TestJourneyWhatIsStored > a package is stored whole or not at all"
+  ],
+  "LR10-3": [
+    "One commit per request: Git tree/object identities and independently hashed source/output content before and after.",
+    "TestJourneyChecksAndTheirAnswers > a check is asked again when what it reads has changed"
+  ],
+  "LR10-4": [
+    "A busy service is still alive: Actual lock/boot/process identity, successful next request and record-specific diagnostics.; Crash-safe ownership: Real OS identities, process exits, locks, durable result and successor output.",
+    "TestJourneyManyProjectsInOneLine > a build that is cancelled or killed gives its place to the next"
+  ],
+  "LR10-5": [
+    "Route by capability: Real output execution and named tests for each selected capability, with discovered manifest paths retained.; Stage-specific policy: Separate stage prerequisites, actual process starts and artifact-stage identity.; Real tool invocation shapes: Actual resolved tool/argv, response-file bytes, compiler work and named diagnostics.",
+    "TestJourneyRefusals > work of another system is left out"
+  ],
+  "LR10-6": [
+    "All static failures on first request: Compare the independently enumerated prerequisite set and real command-start ledger.; Finish the requested scope: Set equality between selected manifest cases and terminal outcomes, with blocked/skipped states distinct from pass.; Real tool invocation shapes: Actual resolved tool/argv, response-file bytes, compiler work and named diagnostics.; Admission before publication: Stage DAG and explicit transformation hashes through actual public/private provider adapters with sending disabled.",
+    "TestJourneyRefusals > every cheap failure is named at once and nothing compiles"
+  ],
+  "LR10-9": [
+    "One managed entry: Hash and observe the executable actually launched. A compatibility alias may only locate the same implementation.; No alternative build route: Observe real compiler children, authority refusal and output paths, not only a wrapper return value.",
+    "TestJourneyAwkwardCrates > a test step may not compile, and one with nothing to compile runs"
+  ],
+  "LR12-err3": [
+    "A busy service is still alive: Actual lock/boot/process identity, successful next request and record-specific diagnostics.; Crash-safe ownership: Real OS identities, process exits, locks, durable result and successor output.",
+    "TestJourneyManyProjectsInOneLine > a build that is cancelled or killed gives its place to the next"
+  ],
+  "LR16.3-b1": [
+    "All static failures on first request: Compare the independently enumerated prerequisite set and real command-start ledger.; One managed entry: Hash and observe the executable actually launched. A compatibility alias may only locate the same implementation.; Admission before publication: Stage DAG and explicit transformation hashes through actual public/private provider adapters with sending disabled.",
+    "TestJourneyCI > a workflow Gate cannot start is refused before anything runs"
+  ],
+  "LR16.3-b2": [
+    "Evidence before claims: Compare actual identities and scope; never transfer an old green result by test name alone.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyWhatIsStored > checked, built and tested are told apart"
+  ],
+  "LR16.3-b4": [
+    "Explicit CI only: Generated workflow semantics, real route process/QA ledgers and actual GitHub request identities.; Admission before publication: Stage DAG and explicit transformation hashes through actual public/private provider adapters with sending disabled.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyNormalDay > a test record with a hole in it is no pass"
+  ],
+  "LR17A-1": [
+    "Finish the requested scope: Set equality between selected manifest cases and terminal outcomes, with blocked/skipped states distinct from pass.; One commit per request: Git tree/object identities and independently hashed source/output content before and after.; Deadline spans the full request: Original monotonic start, remaining-budget transitions, process ledger and terminal record.",
+    "TestJourneyRefusals > every cheap failure is named at once and nothing compiles"
+  ],
+  "LR17A-3": [
+    "A busy service is still alive: Actual lock/boot/process identity, successful next request and record-specific diagnostics.; Crash-safe ownership: Real OS identities, process exits, locks, durable result and successor output.; One commit per request: Git tree/object identities and independently hashed source/output content before and after.; One managed entry: Hash and observe the executable actually launched. A compatibility alias may only locate the same implementation.",
+    "TestJourneyManyProjectsInOneLine > a build that is cancelled or killed gives its place to the next"
+  ],
+  "LR17A-4": [
+    "Evidence before claims: Compare actual identities and scope; never transfer an old green result by test name alone.; Stable reuse across repeats: Count actual work excluding tool version/identity probes; compare verified outputs and effective inputs.; Compatible units compiled once: Actual Cargo unit identities/artifact events and compiler ancestry, with shared BUILD_BUILD_DIR and private TARGET_DIR paths.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyWhatIsStored > checked, built and tested are told apart"
+  ],
+  "LR17A-5": [
+    "One fault per negative control: Check successful baseline, named assertion, single mutation identity, expected cause and nonzero selected-case count.; One commit per request: Git tree/object identities and independently hashed source/output content before and after.; Setup owns its products: Resolve actual owned paths and independently hash products and unchanged committed source.; Bind outputs to the producer: Independent SHA-256 and resolved-path/source identity plus zero producer starts during admission.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name; TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "LR17A-6": [
+    "Route by capability: Real output execution and named tests for each selected capability, with discovered manifest paths retained.; Declare real reads and writes: Independently known read graph, observed command starts and actual output bytes.; Tool identity is an input: Hash actual tools/configuration independently and observe affected work, not declared version text alone.",
+    "TestJourneyTheStandard > an app that keeps every rule, in any spelling Cargo reads"
+  ],
+  "LR17A-9": [
+    "Changing code cannot erase its test: Independently hash candidate and test sources and compare the complete required case set.; Evidence before claims: Compare actual identities and scope; never transfer an old green result by test name alone.; No alternative build route: Observe real compiler children, authority refusal and output paths, not only a wrapper return value.",
+    "TestJourneyAwkwardCrates > a preflight compiles nothing, however the compile is spelled"
+  ],
+  "LR17B-1": [
+    "Stable reuse across repeats: Count actual work excluding tool version/identity probes; compare verified outputs and effective inputs.; Bound repeated helper work: Delegating Git/tool observation with operation purposes; no invented universal timing threshold.; Parallel checks within measured limits: Monotonic process spans, configured policy and actual admission/resource evidence.; Separate waiting from work: Independent interval-union calculation, wall clock, actual process ancestry and explicit uncovered interval.",
+    "TestJourneyRunsFromAnotherTerminal > its id comes at once, and its record tells how it went"
+  ],
+  "LR19N-1": [
+    "Stable reuse across repeats: Count actual work excluding tool version/identity probes; compare verified outputs and effective inputs.; Tool identity is an input: Hash actual tools/configuration independently and observe affected work, not declared version text alone.; A busy service is still alive: Actual lock/boot/process identity, successful next request and record-specific diagnostics.; Real tool invocation shapes: Actual resolved tool/argv, response-file bytes, compiler work and named diagnostics.",
+    "TestJourneyNormalDay > preflight checks files nobody committed; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "LR19N-2": [
+    "Stable reuse across repeats: Count actual work excluding tool version/identity probes; compare verified outputs and effective inputs.; Minimal invalidation: Independent content digests and exact producer/dependent start set.; Only successful required steps count: Independently verified archive digest plus exact required outcome IDs/statuses and each admission result.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyWhatIsStored > a stored file that was changed, swapped or lost"
+  ],
+  "LR19N-3": [
+    "Stable reuse across repeats: Count actual work excluding tool version/identity probes; compare verified outputs and effective inputs.; Minimal invalidation: Independent content digests and exact producer/dependent start set.; Only successful required steps count: Independently verified archive digest plus exact required outcome IDs/statuses and each admission result.",
+    "TestJourneyChecksAndTheirAnswers > a check is asked again when what it reads has changed; TestJourneyChecksAndTheirAnswers > hidden files, line endings and new files are what is on disk"
+  ],
+  "LR19N-4": [
+    "One commit per request: Git tree/object identities and independently hashed source/output content before and after.; Deadline spans the full request: Original monotonic start, remaining-budget transitions, process ledger and terminal record.; A job ID always resolves: Synchronized actual file reader/writer and returned-ID observations, not a delay-based race guess.; Crash-safe ownership: Real OS identities, process exits, locks, durable result and successor output.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyOneMachineManyProfiles > Gate installs, is replaced while it runs, and says what it is"
+  ],
+  "LR19N-5": [
+    "Decisions stay settled: Review the action and dated instructions; binary output cannot prove agent compliance.; Finish the requested scope: Set equality between selected manifest cases and terminal outcomes, with blocked/skipped states distinct from pass.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyNormalDay > preflight checks files nobody committed; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "LR19N-6": [
+    "Stable reuse across repeats: Count actual work excluding tool version/identity probes; compare verified outputs and effective inputs.; Minimal invalidation: Independent content digests and exact producer/dependent start set.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "LR2-11": [
+    "One managed entry: Hash and observe the executable actually launched. A compatibility alias may only locate the same implementation.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyTheStandard > an app that keeps every rule, in any spelling Cargo reads; TestJourneyTheStandard > each broken rule is named"
+  ],
+  "LR2-2": [
+    "Finish the requested scope: Set equality between selected manifest cases and terminal outcomes, with blocked/skipped states distinct from pass.; Only successful required steps count: Independently verified archive digest plus exact required outcome IDs/statuses and each admission result.",
+    "TestJourneyNormalDay > a test record with a hole in it is no pass"
+  ],
+  "LR2-3": [
+    "One commit per request: Git tree/object identities and independently hashed source/output content before and after.; Finish the requested scope: Set equality between selected manifest cases and terminal outcomes, with blocked/skipped states distinct from pass.; Deadline spans the full request: Original monotonic start, remaining-budget transitions, process ledger and terminal record.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line"
+  ],
+  "LR2-4": [
+    "Parallel checks within measured limits: Monotonic process spans, configured policy and actual admission/resource evidence.; Separate waiting from work: Independent interval-union calculation, wall clock, actual process ancestry and explicit uncovered interval.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "LR2-5": [
+    "Stable reuse across repeats: Count actual work excluding tool version/identity probes; compare verified outputs and effective inputs.; Compatible units compiled once: Actual Cargo unit identities/artifact events and compiler ancestry, with shared BUILD_BUILD_DIR and private TARGET_DIR paths.; Separate waiting from work: Independent interval-union calculation, wall clock, actual process ancestry and explicit uncovered interval.",
+    "TestJourneyNormalDay > a build compiles once and its tests need no compiler; TestJourneyNormalDay > nothing changed and nothing is built again"
+  ],
+  "LR2-8": [
+    "Evidence before claims: Compare actual identities and scope; never transfer an old green result by test name alone.; Save and restore the real cache: Actual hosted cache IDs/keys/sizes, distinct runner IDs, restored file hashes and real compiler units.; Separate waiting from work: Independent interval-union calculation, wall clock, actual process ancestry and explicit uncovered interval.",
+    "TestJourneyOneMachineManyProfiles > what one profile compiled another uses; TestJourneyNormalDay > a push from another profile finds the pass"
+  ],
+  "RRG-DIRTY-HISTORY-HEAD": [
+    "Checks that read history bind the selected object and canonical trunk plus actual HEAD for a dirty tree. File-only reuse is unchanged.",
+    "TestDirtyTreeHistoryCheckCacheBindsSourceHead"
+  ],
+  "S12.4-1": [
+    "One commit per request: Git tree/object identities and independently hashed source/output content before and after.; All static failures on first request: Compare the independently enumerated prerequisite set and real command-start ledger.; Admission before publication: Stage DAG and explicit transformation hashes through actual public/private provider adapters with sending disabled.",
+    "TestJourneyWhileABuildRuns > its folder is held, a worktree is not, and the same build is refused by name; TestJourneyWhileABuildRuns > an edit does not stop a build: it ends and names the files and stores no pass"
+  ],
+  "S12.4-2": [
+    "One invocation contract: Observe actual argv, selected Git commit/tree, returned scope and independent process/dispatch counters.; Real producer and consumer agree: Actual stored reply, stage, source, resolved file and independent digest through the real reader.",
+    "TestJourneyChecksAndTheirAnswers > a check is asked again when what it reads has changed"
+  ],
+  "S12.4-5": [
+    "One managed entry: Hash and observe the executable actually launched. A compatibility alias may only locate the same implementation.; Declare real reads and writes: Independently known read graph, observed command starts and actual output bytes.",
+    "TestJourneyAwkwardCrates > Gate's block in Cargo's config is its own and nothing else"
+  ],
+  "S12.4-6": [
+    "Finish the requested scope: Set equality between selected manifest cases and terminal outcomes, with blocked/skipped states distinct from pass.; Stage-specific policy: Separate stage prerequisites, actual process starts and artifact-stage identity.; Tests release compile capacity: Test start/finish spans, independent producer progress and actual child compiler refusal.",
+    "TestJourneyWhatIsStored > builds of the same files add up to one record"
+  ],
+  "S12.4-8": [
+    "Trim only what is idle: Observed use-pin ownership, actual directory contents and successor completion.; Crash-safe ownership: Real OS identities, process exits, locks, durable result and successor output.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyNormalDay > a source edit is built, tested and packaged"
+  ],
+  "S7.4-11": [
+    "One fault per negative control: Check successful baseline, named assertion, single mutation identity, expected cause and nonzero selected-case count.; Evidence before claims: Compare actual identities and scope; never transfer an old green result by test name alone.; Diagnose the first failing step: Read progress before completion and independent stderr/exit evidence without issuing a second request.",
+    "TestJourneyWhatIsStored > an answer is for the files on disk and no others"
+  ],
+  "S7.4-12": [
+    "One fault per negative control: Check successful baseline, named assertion, single mutation identity, expected cause and nonzero selected-case count.; Evidence before claims: Compare actual identities and scope; never transfer an old green result by test name alone.; Finish the requested scope: Set equality between selected manifest cases and terminal outcomes, with blocked/skipped states distinct from pass.",
+    "TestJourneyWhatIsStored > a stored file that was changed, swapped or lost"
+  ],
+  "S7.4-2": [
+    "Evidence before claims: Compare actual identities and scope; never transfer an old green result by test name alone.",
+    "TestJourneyWhatIsStored > an output that was not made, or was made again, is no pass"
+  ],
+  "S7.4-3": [
+    "One definition per requirement: Compare stable requirement and assertion IDs against the independently reviewed catalogue, not gate-generated expected values.; Finish the requested scope: Set equality between selected manifest cases and terminal outcomes, with blocked/skipped states distinct from pass.",
+    "TestJourneyWhatIsStored > builds of the same files add up to one record; TestJourneyRefusals > every cheap failure is named at once and nothing compiles"
+  ],
+  "S7.4-4": [
+    "Admission before publication: Stage DAG and explicit transformation hashes through actual public/private provider adapters with sending disabled.; Promote only identical tested bytes: Original archive hashes, unpacked file hashes and actual platform/run identities, including Linux if shipped.",
+    "TestJourneyRefusals > work of another system is left out"
+  ],
+  "S7.4-5": [
+    "Pinned standard before app code: Independent process order and checker digest plus zero downstream start counters.; Tests release compile capacity: Test start/finish spans, independent producer progress and actual child compiler refusal.; Explicit CI only: Generated workflow semantics, real route process/QA ledgers and actual GitHub request identities.",
+    "TestJourneyManyProjectsInOneLine > a whole line of builds, checks beside them, and tests outside the line; TestJourneyManyProjectsInOneLine > the wait is kept apart from the work, and Adrian's limits are flagged"
+  ],
+  "S7.4-6": [
+    "One definition per requirement: Compare stable requirement and assertion IDs against the independently reviewed catalogue, not gate-generated expected values.; One fault per negative control: Check successful baseline, named assertion, single mutation identity, expected cause and nonzero selected-case count.",
+    "TestEveryFailureOnTheListHasItsTest"
+  ],
+  "S7.4-8": [
+    "Decisions stay settled: Review the action and dated instructions; binary output cannot prove agent compliance.; Finish the requested scope: Set equality between selected manifest cases and terminal outcomes, with blocked/skipped states distinct from pass.; Diagnose the first failing step: Read progress before completion and independent stderr/exit evidence without issuing a second request.",
+    "TestJourneyRefusals > help, and a verb or flag Gate does not know"
+  ]
+}

@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestShellPreservesQuotedCommandAndArguments(t *testing.T) {
@@ -83,18 +85,67 @@ func TestACommandThatCannotBePutInItsJobIsEndedAtOnce(t *testing.T) {
 	}
 }
 
+// Historical L117 walk, retained only as the original Windows PID-reuse fixture.
+// Live production ownership is the kernel Job path checked below.
+// One snapshot per stand-in invocation. Check the parent birth time live.
+func procOf(pid int) (int, string) {
+	row, ok := processTable()[pid]
+	if !ok {
+		return 0, ""
+	}
+	return olderParent(row.parent, pid), row.name
+}
+
+type processRow struct {
+	parent int
+	name   string
+}
+
+var processTable = sync.OnceValue(func() map[int]processRow {
+	table := map[int]processRow{}
+	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return table
+	}
+	defer syscall.CloseHandle(snap)
+	entry := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
+	for err = syscall.Process32First(snap, &entry); err == nil; err = syscall.Process32Next(snap, &entry) {
+		table[int(entry.ProcessID)] = processRow{int(entry.ParentProcessID), syscall.UTF16ToString(entry.ExeFile[:])}
+	}
+	return table
+})
+
+// Discard a reused parent PID.
+func olderParent(parent, pid int) int {
+	born := started(parent)
+	return either(born != 0 && born <= started(pid), parent, 0)
+}
+
 // 9 December 2026. The walk up the process tree followed the parent id
 // Windows recorded when a process started. That id is given to a new process
 // once the parent ends, so a process outside a step could seem to be inside
 // it. A parent is now believed only if it still runs and started first.
+const windowsJobMemberFixture = "GATE_TEST_WINDOWS_JOB_MEMBER"
+
 func TestAParentIdTakenByALaterProcessIsNotFollowed(t *testing.T) {
+	if ready := os.Getenv(windowsJobMemberFixture); ready != "" {
+		if err := os.WriteFile(ready, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
+			if exists(ready + ".release") {
+				return
+			}
+		}
+		t.Fatal("no release for Job membership fixture child")
+	}
 	if got := olderParent(os.Getppid(), os.Getpid()); got != os.Getppid() {
 		t.Fatalf("the real parent was not followed: %d", got)
 	}
 	if parent, _ := procOf(os.Getpid()); parent != os.Getppid() {
 		t.Fatalf("procOf gave parent %d, not %d", parent, os.Getppid())
 	}
-	later := exec.Command("cmd.exe", "/d", "/c", "ping -n 30 127.0.0.1 >nul")
+	later := fixtureCommand("cmd.exe", "/d", "/c", "ping -n 30 127.0.0.1 >nul")
 	if err := later.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +157,80 @@ func TestAParentIdTakenByALaterProcessIsNotFollowed(t *testing.T) {
 	_ = later.Wait()
 	if got := olderParent(later.Process.Pid, os.Getpid()); got != 0 {
 		t.Fatalf("a parent that has ended was followed: %d", got)
+	}
+	t.Run("live Job owns only its admitted process", testWindowsJobTerminationLeavesLaterProcessRunning)
+}
+
+func testWindowsJobTerminationLeavesLaterProcessRunning(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := func(name string) (*exec.Cmd, string) {
+		ready := filepath.Join(t.TempDir(), name)
+		c := exec.Command(self, "-test.run=^TestAParentIdTakenByALaterProcessIsNotFollowed$")
+		c.Env = append(os.Environ(), windowsJobMemberFixture+"="+ready)
+		return c, ready
+	}
+	awaitReady := func(c *exec.Cmd, ready string) <-chan error {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- c.Wait(); close(done) }()
+		t.Cleanup(func() {
+			_ = c.Process.Kill()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Errorf("fixture child %s did not end", ready)
+			}
+		})
+		for end := time.Now().Add(10 * time.Second); !exists(ready) && time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
+		}
+		if !exists(ready) {
+			t.Fatalf("fixture child %s never reached its ready marker", ready)
+		}
+		return done
+	}
+
+	owned, ownedReady := command("owned")
+	tree := ownTree(owned)
+	defer tree.close()
+	if err := tree.start(owned); err != nil {
+		t.Fatal(err)
+	}
+	ownedDone := awaitReady(owned, ownedReady)
+
+	other, otherReady := command("unrelated")
+	quiet(other)
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	otherDone := awaitReady(other, otherReady)
+
+	tree.endAll(owned, false)
+	select {
+	case err := <-ownedDone:
+		if err == nil {
+			t.Fatal("owned process did not end due to Job termination")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the active Job termination path left its own process alive")
+	}
+	select {
+	case err := <-otherDone:
+		t.Fatalf("Job termination touched an independently launched later process: %v", err)
+	default:
+	}
+	if err := os.WriteFile(otherReady+".release", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-otherDone:
+		if err != nil {
+			t.Fatalf("unrelated process did not survive long enough to exit normally: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("unrelated process did not respond to its own release")
 	}
 }
 
@@ -130,6 +255,7 @@ func TestEveryCommandTheGateOwnsOrQuietsOpensNoWindow(t *testing.T) {
 	for name, build := range map[string]func() *exec.Cmd{
 		"owned tree": func() *exec.Cmd { c := exec.Command("rustc", "-vV"); ownTree(c); return c },
 		"quiet":      func() *exec.Cmd { c := exec.Command("git", "--version"); quiet(c); return c },
+		"fixture":    func() *exec.Cmd { return fixtureCommand("git", "--version") },
 		"shell":      func() *exec.Cmd { return shellCommand("echo hi") },
 	} {
 		a := build().SysProcAttr
@@ -137,4 +263,18 @@ func TestEveryCommandTheGateOwnsOrQuietsOpensNoWindow(t *testing.T) {
 			t.Errorf("%s: would open a console window: %+v", name, a)
 		}
 	}
+}
+
+// Historical fixture identity probe; production uses its native ownership path.
+func started(pid int) int64 {
+	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+	if err != nil {
+		return 0
+	}
+	defer syscall.CloseHandle(h)
+	var created, exited, kernel, user syscall.Filetime
+	if syscall.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+		return 0
+	}
+	return created.Nanoseconds()
 }

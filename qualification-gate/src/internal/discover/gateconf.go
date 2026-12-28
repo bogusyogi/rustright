@@ -197,12 +197,7 @@ func parseGateConfig(src string) (*gateConfig, error) {
 		seen[c.ID] = append(seen[c.ID], c.Systems)
 		cfg.checks = append(cfg.checks, c)
 	}
-	spaces := map[string]any{}
-	if top["workspace"] != nil {
-		if spaces = r.table(top["workspace"], "workspace must be written [workspace.<id>]"); spaces == nil {
-			spaces = map[string]any{}
-		}
-	}
+	spaces := r.table(top["workspace"], "workspace must be written [workspace.<id>]")
 	for _, id := range sortedKeys(spaces) {
 		item := r.table(spaces[id], "[workspace."+id+"] must be a table")
 		cfg.ws[id] = parseWorkspaceConf(r, id, item)

@@ -65,6 +65,7 @@ func tripwireMain(args []string) int {
 		prog, rest = realTool(either(slices.Contains(line, "-"), "rustc", "rustdoc")), args
 	}
 	cmd := exec.Command(prog, rest...)
+	quiet(cmd)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() >= 0 {
@@ -90,11 +91,13 @@ func expanded(args []string) (out []string) {
 
 // realTool is the first program of that name on PATH that is not a gate home's shim (<home>/bin/native).
 func realTool(name string) string {
-	exts := either(exeSuffix != "", []string{".exe", ".cmd", ".bat"}, []string{""})
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+	exts := either(exeSuffix != "", []string{".exe"}, []string{""})
+	for _, dir := range slices.DeleteFunc(filepath.SplitList(os.Getenv("PATH")), gateShimPath) {
 		for _, ext := range exts {
-			if st, err := os.Stat(filepath.Join(dir, name+ext)); err == nil && !st.IsDir() && !strings.HasSuffix(filepath.ToSlash(dir), "/bin/native") {
-				return filepath.Join(dir, name+ext)
+			prog := filepath.Join(dir, name+ext)
+			if st, err := os.Stat(prog); filepath.Dir(prog) != "." && err == nil && !st.IsDir() {
+				absolute, err := filepath.Abs(prog)
+				return either(err == nil, absolute, prog)
 			}
 		}
 	}
@@ -121,10 +124,7 @@ func cargoConfig() string {
 
 func readText(path string) string {
 	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return string(b)
+	return either(err == nil, string(b), "")
 }
 
 func cmdStandin(args []string) int {

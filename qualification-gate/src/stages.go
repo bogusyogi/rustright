@@ -13,35 +13,38 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
+const testReceiptSchema = "rustright.test/1"
+
 // resultFile is where a stage leaves its answer for a set of files, by the id git gives them (their tree): committed later, they keep it.
 func resultFile(rkey, tree, name string) string { return p("results", rkey, tree, name+".json") }
 
 // resultDigest is the digest of a stage's result file, the next stage's proof of what it stands on ("" when there is none).
 func resultDigest(rkey, tree, name string) string {
-	raw, err := os.ReadFile(resultFile(rkey, tree, name))
-	return either(err == nil, sha256Hex(raw), "")
+	return fileDigest(resultFile(rkey, tree, name))
 }
 
 // stageRun is what Stage 1 settles about a commit.
 type stageRun struct {
-	repo, sha, tree, rkey, source string
-	trunk                         string // origin/main when the checks were asked, for a list whose checks read history
-	cfg                           *Config
-	classA                        M
-	preflight                     M
-	named                         []string // the workspaces whose checks stand behind this run: those asked for, and those these files passed for before
-	asked                         []string // the workspaces asked for, and no others
-	hostFault                     bool     // every failed check failed for want of a program on this machine
-	began, waited                 float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
-	tries                         int      // those times
-	inLineBefore                  int64    // of the time in the compile line, what waited counts already
+	nodePackages     *nodePackageSet // manifest identities for this run's source tree
+	preflightReceipt string          // exact admitted bytes, kept with the build instead of the mutable latest slot
+
+	repo, sha, tree, rkey, source, preflightDigest string
+	trunk                                          string // origin/main when the checks were asked, for a list whose checks read history
+	cfg                                            *Config
+	classA                                         M
+	preflight                                      M
+	named                                          []string // the workspaces whose checks stand behind this run: those asked for, and those these files passed for before
+	asked                                          []string // the workspaces asked for, and no others
+	hostFault                                      bool     // every failed check failed for want of a program on this machine
+	began, waited                                  float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
+	tries                                          int      // those times
+	inLineBefore                                   int64    // of the time in the compile line, what waited counts already
 }
 
 // refusal is a request the stages cannot start: a usage or precondition fault, exit 2.
@@ -50,14 +53,16 @@ type refusal struct{ text string }
 func (r refusal) Error() string { return r.text }
 
 // openRun finds the repository, the commit and the step list in force.
+func beginRun(a *parsed) (*stageRun, error) {
+	ensureHome()
+	watchStopSignals()
+	return openRun(a)
+}
+
 func openRun(a *parsed) (*stageRun, error) {
-	repo, err := repoFromArgs(a.pos)
+	repo, sha, err := requestedCommit(a)
 	if err != nil {
-		return nil, refusal{fmt.Sprintf("not a git repository: %v", err)}
-	}
-	sha, err := filesAsked(repo, a.one("commit", ""))
-	if err != nil {
-		return nil, refusal{fmt.Sprintf("no such commit: %v", err)}
+		return nil, err
 	}
 	run := &stageRun{repo: repo, sha: sha}
 	if run.tree, err = treeOf(repo, sha); err != nil {
@@ -86,15 +91,16 @@ func (r *stageRun) holdHistory() (err error) {
 
 // preflightPassed is a stored Stage 1 pass for this commit and tree that every check still stands on.
 func (r *stageRun) preflightPassed() bool {
-	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) {
-		return false // the machine is asked anew by every build that asks for the app
-	}
-	if r.holdHistory() != nil {
+	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) || r.holdHistory() != nil { // machine checks are always asked anew
 		return false
 	}
-	doc := readJSON(resultFile(r.rkey, r.tree, "preflight"))
-	return str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
-		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named, false)
+	var doc M
+	if raw := readJSONInto(resultFile(r.rkey, r.tree, "preflight"), &doc); raw != nil && str(doc, "schema") == "rustright.preflight/1" && str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
+		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named, false) {
+		r.preflightDigest, r.preflightReceipt = sha256Hex(raw), string(raw)
+		return true
+	}
+	return false
 }
 
 // runWorkspace runs one workspace of the commit in this process, and answers with what it did. A fault in it is a
@@ -125,7 +131,7 @@ func (r *stageRun) runPreflight() error {
 	logDir := p("logs", "checks", r.rkey, r.sha[:12])
 	// What this commit was already asked for, and passed, stays asked: its checks are stored. A set that failed is not carried over, or a
 	// fault in one workspace would refuse every workspace asked for after it on the same commit (OD-31).
-	if before := readJSON(resultFile(r.rkey, r.tree, "preflight")); str(before, "tree") == r.tree && str(before, "status") == "pass" {
+	if before := readJSON(resultFile(r.rkey, r.tree, "preflight")); str(before, "schema") == "rustright.preflight/1" && str(before, "tree") == r.tree && str(before, "status") == "pass" {
 		for _, id := range strs(before["named"]) {
 			if !slices.Contains(r.named, id) && r.cfg.workspace(id) != nil {
 				r.named, r.cfg.carried = append(r.named, id), append(r.cfg.carried, id)
@@ -156,40 +162,29 @@ func (r *stageRun) runPreflight() error {
 		"commit": r.sha, "tree": r.tree, "steps_from": either(r.source == "commit: native-manifests", "native", strings.TrimPrefix(r.source, "commit: ")), "recorded_at": time.Now().UTC().Format(time.RFC3339)}); err != nil {
 		return refusal{"could not write snapshot.json: " + err.Error()}
 	}
-	if err := writeJSON(resultFile(r.rkey, r.tree, "preflight"), r.preflight); err != nil {
+	raw := encodeJSON(r.preflight)
+	if err := writeBytes(resultFile(r.rkey, r.tree, "preflight"), raw, fileDigest); err != nil {
 		return refusal{"could not write preflight.json: " + err.Error()}
 	}
+	r.preflightDigest, r.preflightReceipt = sha256Hex(raw), string(raw)
 	return nil
 }
 
 // refused prints why a stage did not start, and is exit 2.
 func refused(a *parsed, err error) int {
-	if a.flag["json"] {
-		printJSON(M{"status": "refused", "error": err.Error()})
-	} else {
-		eprint("refused: " + err.Error())
-	}
+	a.show(M{"status": "refused", "error": err.Error()}, func(reply M) {
+		eprint("refused: " + str(reply, "error"))
+	})
 	return exitUsage
 }
 
 // cmdPreflight is `gate preflight [repo] [--commit SHA] [--dry-run] [--json]`: Stage 0 and 1, here, never through
 // a service. --dry-run prints the step list the commit resolves to and touches no home.
-func cmdPreflight(args []string) int {
-	a, err := parseArgs(args, []string{"commit", "workspace"}, []string{"dry-run", "json", "detach"})
-	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate preflight [repo] [--commit SHA] --workspace ID... [--dry-run] [--detach] [--json]")
-		return exitUsage
-	}
-	if a.flag["detach"] {
-		return detachRun("preflight", a, args)
-	}
+func cmdPreflight(a *parsed) int {
 	if a.flag["dry-run"] {
 		return inspectSteps(a)
 	}
-	ensureHome()
-	watchStopSignals()
-	endOnStop = true
-	run, err := openRun(a)
+	run, err := beginRun(a)
 	if err != nil {
 		return refused(a, err)
 	}
@@ -220,19 +215,13 @@ func (r *stageRun) preflightInTurn(must bool) (bool, error) {
 	return err == nil && r.preflight["status"] == "pass", err
 }
 
-// lockBuilds is one build at a time of the repository's Rust, and of each of its Go workspaces: each has an outputs folder of its own. A build of
-// Go alone waits only for one that builds the same workspace. The locks are taken in one order, so two builds never wait for each other.
-func (r *stageRun) lockBuilds(selected []*Workspace, rust bool) (func(), error) {
-	var paths []string
-	for _, ws := range selected {
-		if ws.Kind == "go" {
-			paths = append(paths, p("builds", r.rkey, "go-"+ws.ID+".lock"))
-		}
-	}
-	slices.Sort(paths)
-	if rust {
-		paths = append([]string{p("builds", r.rkey, "stage.lock")}, paths...)
-	}
+// The repository locks cover shared outputs through the test & result phases.
+// Cargo still takes the account's single compile lane for every Rust compile.
+func (r *stageRun) lockBuilds(selected []*Workspace) (func(), error) {
+	asked := now() // repository contention counts as waiting, not working (build and ci)
+	r.began = either(r.began == 0, asked, r.began)
+	defer func() { r.waited += now() - asked }()
+	paths := r.buildLockPaths(selected)
 	var held []func()
 	release := func() {
 		for _, free := range held {
@@ -250,37 +239,23 @@ func (r *stageRun) lockBuilds(selected []*Workspace, rust bool) (func(), error) 
 	return release, nil
 }
 
-// needsRust is whether a build takes the lock of its repository's Rust: one of Go workspaces alone does not.
-func needsRust(selected []*Workspace) bool {
-	return slices.ContainsFunc(selected, func(ws *Workspace) bool { return ws.Kind != "go" })
-}
-
 // lockRepo is one run at a time for what the lock names: the builds and tests of a repository share its outputs
 // folders. A run waits for the one before it, and stops waiting when it is told to stop.
 func (r *stageRun) lockRepo(path, what string) (func(), error) {
 	lock := &OsLock{path: path}
-	try, leave := lock.inTurn(what)
-	defer leave()
-	for ; !try(); time.Sleep(100 * time.Millisecond) {
-		if stopping.Load() {
-			return nil, refusal{"cancelled while it waited for " + what}
-		}
-		if err := lock.lasting(); err != nil {
-			return nil, refusal{err.Error()}
-		}
+	if why := takeJobLock(lock, nil, what, 100*time.Millisecond, true); why != "" {
+		return nil, refusal{why}
 	}
 	return lock.release, nil
 }
 
 func (r *stageRun) reportPreflight(a *parsed) int {
-	if a.flag["json"] {
-		printJSON(r.preflight)
-	} else {
+	a.show(r.preflight, func(M) {
 		printRun(M{"commit": r.sha, "repo": r.repo, "steps_from": r.source, "class_a": r.classA, "status": either(r.preflight["status"] == "pass", "", "fail")})
 		if r.lintsAlone() {
 			eprint("the web lints and type checks are no part of preflight: gate build runs them")
 		}
-	}
+	})
 	if r.hostFault { // Node was not on PATH, and 80 checks were reported as broken code (RightPass, 22 December 2026)
 		eprint("tool-missing: a program these checks start is not on PATH here. This says nothing about the code.")
 		return exitUsage
@@ -290,42 +265,35 @@ func (r *stageRun) reportPreflight(a *parsed) int {
 
 // cmdBuild is `gate build [repo] [--commit SHA] --workspace ID... [--to package] [--json]`: Stages 1 to 3 here.
 // It exits 0 only when preflight.json, build.json and test.json all say pass.
-func cmdBuild(args []string) int {
-	a, err := parseArgs(args, []string{"commit", "workspace", "to"}, []string{"json", "detach"})
-	if to := a.one("to", "build"); err != nil || len(a.pos) > 1 || to != "build" && to != "package" {
-		eprint("usage: gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]")
-		return exitUsage
-	}
-	if a.flag["detach"] {
-		return detachRun("build", a, args)
-	}
-	ensureHome()
-	watchStopSignals()
-	endOnStop = true
-	run, err := openRun(a)
+func cmdBuild(a *parsed) int {
+	run, err := beginRun(a)
 	if err != nil {
 		return refused(a, err)
 	}
 	if err := notBuiltHere(run.repo); err != nil {
 		return refused(a, err)
 	}
-	if why := needsCommit(run.repo, run.sha, "a package"); why != "" && a.one("to", "build") == "package" {
-		return refused(a, refusal{why})
+	to := a.one("to", "build")
+	if to == "package" {
+		if why := needsCommit(run.repo, run.sha, "a package"); why != "" {
+			return refused(a, refusal{why})
+		}
 	}
-	holdFolder("build", run.repo, run.sha)
-	defer func() { held.leave() }()
+	defer holdFolder("build", run.repo, run.sha).leave()
 	selected, err := run.selected(a.val["workspace"], false)
 	if err != nil {
 		return refused(a, err)
 	}
-	if run.lintsAlone() && a.one("to", "build") == "build" {
+	if run.lintsAlone() && to == "build" {
 		return run.lintAlone(a)
 	}
 	if len(selected) == 0 {
 		return refused(a, refusal{"no workspace of this commit builds on this system, so nothing would be built"})
 	}
-	if rest := run.notStoredBeside(selected); a.one("to", "build") == "package" && len(rest) > 0 {
-		eprint("a release of this commit also needs, not named here and with no stored pass: " + strings.Join(rest, ", "))
+	if to == "package" {
+		if rest := run.notStoredBeside(selected); len(rest) > 0 {
+			eprint("a release of this commit also needs, not named here and with no stored pass: " + strings.Join(rest, ", "))
+		}
 	}
 	unclaim, err := held.claimBuild(run.rkey, selected)
 	if err != nil {
@@ -340,23 +308,20 @@ func cmdBuild(args []string) int {
 		pass, err := run.preflightInTurn(false)
 		// A build of Go alone waits for no build of its repository, and none waits for it: its tests stood behind Rust compiles (Adrian, 23 December 2026).
 		if err == nil && pass && release == nil {
-			asked := now() // waiting behind a build of the same repository is waiting in line: it was in neither figure, so never flagged
-			run.began = either(run.began == 0, asked, run.began)
-			release, err = run.lockBuilds(selected, needsRust(selected))
-			if run.waited += now() - asked; err == nil {
+			if release, err = run.lockBuilds(selected); err == nil {
 				defer release()
 			}
 		}
 		why := ""
 		if err == nil && pass {
-			if code, doc = run.buildAndTest(a.one("to", "build"), selected, !a.flag["json"]); doc != nil {
+			if code, doc = run.buildAndTest(to, selected, !a.flag["json"]); doc != nil {
 				break
 			}
 			why = "moved"
 		} else if run.tries < 3 && !stopping.Load() {
 			why = folderProblem(run.repo, run.sha)
 		}
-		if why == "" || a.one("commit", "") != "" && !pinned || a.one("to", "build") == "package" { // it is asked for one commit, and no other files will do
+		if why == "" || a.one("commit", "") != "" && !pinned || to == "package" { // it is asked for one commit, and no other files will do
 			if err == nil && pass {
 				err = refusal{folderProblem(run.repo, run.sha)}
 			}
@@ -377,9 +342,7 @@ func cmdBuild(args []string) int {
 		next.began, next.waited, next.tries = run.began, run.waited, run.tries+1
 		run, held.rec["commit"] = next, next.sha
 	}
-	if a.flag["json"] {
-		printJSON(doc)
-	}
+	a.show(doc, nil)
 	return code
 }
 
@@ -397,11 +360,9 @@ func (r *stageRun) lintAlone(a *parsed) int {
 	}
 	steps, ok := r.lint(now()+stepTimeoutS, !a.flag["json"])
 	status := either(ok, "pass", "fail")
-	if a.flag["json"] {
-		printJSON(M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps})
-	} else {
+	a.show(M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps}, func(M) {
 		fmt.Println("lints: " + status + ". This repository has no workspace, so nothing was compiled")
-	}
+	})
 	return either(ok, exitOK, exitFailed)
 }
 
@@ -416,10 +377,6 @@ func (r *stageRun) notStoredBeside(selected []*Workspace) (rest []string) {
 		}
 	}
 	return rest
-}
-
-func buildsInOnePlace(worktree, main string) refusal {
-	return refusal{fmt.Sprintf("worktree: builds run only in the main checkout %s. Merge this branch there, build it there, then remove this worktree: git worktree remove %s. gate preflight runs here", main, worktree)}
 }
 
 // selected is the named workspaces in output order; naming none is refused, except for gate remote (every: CI runs all).
@@ -450,10 +407,20 @@ func (r *stageRun) selected(only []string, every bool) ([]*Workspace, error) {
 		}
 		out, r.named, r.asked = append(out, ws), append(r.named, ws.ID), append(r.asked, ws.ID)
 	}
-	sort.SliceStable(out, func(i, j int) bool { // a workspace comes after the ones whose outputs it takes
-		return slices.ContainsFunc(out[j].Inputs, func(in WorkspaceInput) bool { return in.Workspace == out[i].ID })
-	})
+	for i := 0; i < len(out); i++ {
+		for n := i + 1; n < len(out) && len(out[i].Inputs) > 0; n++ { // declared producers cannot themselves consume inputs
+			if producer := out[n]; slices.ContainsFunc(out[i].Inputs, func(in WorkspaceInput) bool { return in.Workspace == producer.ID }) {
+				copy(out[i+1:n+1], out[i:n])
+				out[i], i = producer, i+1
+			}
+		}
+	}
 	return out, nil
+}
+
+func compileQueueWaits(queue string) bool {
+	waiting, _ := os.ReadDir(queue)
+	return slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(queue, w.Name()), true) })
 }
 
 // buildAndTest runs each workspace as the runner runs a job, in this process: Stage 2 of every one that compiles Rust in one turn of
@@ -484,11 +451,20 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		next func() (M, bool)
 		done M
 	}
-	parts, jobs, list := make([]part, len(selected)), make([]M, len(selected)), readOnce(r.repo, r.sha)
+	dirtyAnchor := ""
+	if r.sha == r.tree && slices.ContainsFunc(selected, func(ws *Workspace) bool { return len(ws.Tests) > 0 }) {
+		if rows := checkoutLog(r.repo, "-1"); len(rows) == 1 {
+			dirtyAnchor = sha256Hex([]byte(rows[0]))
+		} else if status, err := gitRunUntil(r.repo, nil, "", now()+3, "status", "--porcelain=v2", "--branch", "--untracked-files=no"); err == nil && strings.HasPrefix(status, "# branch.oid (initial)\n") {
+			dirtyAnchor = "unborn" // Git, not an empty or missing reflog, established there was no HEAD commit
+		}
+	}
+	parts, jobs := make([]part, len(selected)), make([]M, len(selected))
+	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.named, " ")
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
-			"steps_digest": r.cfg.digest(), "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": strings.Join(r.named, " "), "history": r.cfg.history}
+			"steps_digest": stepDigest, "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": named, "history": r.cfg.history, "dirty_anchor": dirtyAnchor}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
@@ -500,7 +476,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			parts[i].done = M{"status": "fail", "steps": lints, "reason": "a lint failed, so nothing was compiled"}
 		}
 	}
-	r.lintTogether(to, selected, jobs)
+	r.lintTogether(to, either(ok, selected, nil), jobs)
 	// after is the part that failed first, once the build gives the line back: a build that cannot pass went on compiling while others waited,
 	// 123 minutes in one night (Adrian, 23 December 2026). While nobody waits it goes on, so one round names every part's errors: ViewRight
 	// needed three rounds for four (23 December 2026). On GitHub, which has no line, it goes on.
@@ -512,7 +488,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	// Each crate is a workspace and its tests take no lock, yet they ran one after another (Adrian, 23 December 2026). Where the repository says
 	// so, parts with only tests left run side by side, the first of them beside the compiles of the other parts' tests: a test of 20 s stood
-	// after them all (RightKit, 25 December 2026). One that builds here (node, go, a package) runs alone, after every one of these.
+	// after them all (RightKit, 25 December 2026). Finish those tests before starting a separate set of Go or Node workers.
 	ran, tests, budget := make([]chan struct{}, len(selected)), make(chan int, len(selected)), budgetNow()
 	var testers sync.WaitGroup
 	tester := func() {
@@ -533,7 +509,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	noMore := sync.OnceFunc(func() { close(tests) })
 	defer testers.Wait() // before the parts are stopped
 	defer noMore()
-	if r.cfg.Parallel && to == "build" {
+	if ok && r.cfg.Parallel && to == "build" {
 		noCargoDir() // made once first: a test could run a half-written stand-in
 		if budget > 1 {
 			tester()
@@ -541,7 +517,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	for turn, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
 		broken := ""
-		if turn == 2 && r.cfg.Parallel && to == "build" { // the longest tests first: one of 18 s was compiled last and ran alone (RightKit, 25 December 2026)
+		if ok && turn == 2 && r.cfg.Parallel && to == "build" { // the longest tests first: one of 18 s was compiled last and ran alone (RightKit, 25 December 2026)
 			long := make([]float64, len(selected))
 			for i, ws := range selected {
 				for _, step := range ws.Tests {
@@ -555,7 +531,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
 				continue
 			}
-			if after == "" && first != "" && othersWait() {
+			if after == "" && first != "" && compileQueueWaits(laneLock().path+".queue") {
 				after = first
 			}
 			part.job["after"], part.job["deadline"] = after, deadline
@@ -572,7 +548,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 				}
 			}
 			if !linting && !onGitHub() && len(linted) == 0 && ok {
-				first = broken
+				first = cmp.Or(first, broken)
 			}
 			if turn == 2 && part.done == nil && r.cfg.Parallel && to == "build" {
 				ran[i], part.job["in_line"] = make(chan struct{}), inLineS()
@@ -603,11 +579,43 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		part := &parts[i]
 		if ran[i] != nil {
 			<-ran[i] // answered for and printed in the order they were named
-		} else {
+		} else if part.done == nil {
 			testers.Wait()
-			part.job["after"], part.job["deadline"] = after, deadline
-			finish(part)
-			deadline, _ = num(part.job, "deadline")
+			width := 1
+			if ok && r.cfg.Parallel && to == "build" && after == "" {
+				width = r.packageWidth(selected[i:], budget)
+			}
+			if width == 1 {
+				part.job["after"], part.job["deadline"] = after, deadline
+				finish(part)
+				deadline, _ = num(part.job, "deadline")
+			} else {
+				wave := parts[i : i+width]
+				for j := range wave {
+					w := &wave[j]
+					w.job["after"], w.job["deadline"], w.job["workers"] = after, deadline, budget/width
+					w.done, _ = w.next()
+					if str(w.done, "status") == "moved" {
+						r.waited = deadline - began - stepTimeoutS
+						return exitUsage, nil
+					}
+				}
+				var group sync.WaitGroup
+				for j := range wave {
+					w := &wave[j]
+					if w.done == nil && r.exclusiveNodeTests(selected[i+j]) {
+						// Resume through the build pause only. The tests
+						// below still run once, in the requested order.
+						group.Go(func() { w.done, _ = w.next() })
+					} else {
+						group.Go(func() { finish(w) })
+					}
+				}
+				group.Wait()
+				for j := range wave {
+					finish(&wave[j])
+				}
+			}
 		}
 		leaveLane()
 		result := part.done
@@ -647,18 +655,18 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		var written func()
 		if written, err = r.lockRepo(p("builds", r.rkey, "results.lock"), "another build's results to be written"); err == nil {
 			defer written()
-		}
-	}
-	r.keepEarlier(build, test)
-	if err == nil && status != "cancelled" {
-		err = writeJSON(resultFile(r.rkey, r.tree, "build"), build)
-		test["build_digest"] = resultDigest(r.rkey, r.tree, "build")
-		if err2 := writeJSON(resultFile(r.rkey, r.tree, "test"), test); err == nil {
-			err = err2
+			r.keepEarlier(build, test)
+			raw := encodeJSON(build)
+			if err = writeBytes(resultFile(r.rkey, r.tree, "build"), raw, fileDigest); err == nil {
+				test["build_digest"] = sha256Hex(raw)
+				err = writeBytes(resultFile(r.rkey, r.tree, "test"), encodeJSON(test), fileDigest)
+			}
 		}
 	}
 	code = either(status == "pass", exitOK, either(status == "changed", exitChanged, max(code, exitFailed)))
-	if err != nil { // a result nobody can read back is no pass (L116)
+	if err != nil && strings.HasPrefix(err.Error(), "cancelled while it waited for ") {
+		status, code, machine = "cancelled", exitFailed, ""
+	} else if err != nil { // a result nobody can read back is no pass (L116)
 		eprint("the result of this build could not be written, so it is no pass: " + err.Error())
 		status, code = "fail", exitUsage
 	}
@@ -702,7 +710,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	if machine != "" {
 		tellAdrian(flagsOf(M{"repo": r.repo, "commit": r.sha, "machine_fault": machine})[0])
 	}
-	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "edited": changed, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
+	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree, "status": status, "edited": changed, "preflight_digest": r.preflightDigest,
 		"build_digest": resultDigest(r.rkey, r.tree, "build"), "test_digest": resultDigest(r.rkey, r.tree, "test"), "build": build, "test": test}
 }
 
@@ -836,36 +844,67 @@ func tellPulse(flag string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, helper, "chat", "send", "watchdog", "--stdin")
+	quiet(cmd)
 	cmd.Stdin = strings.NewReader(flag)
 	_ = cmd.Run()
 }
 
-// keepEarlier puts into this run's records the workspaces that an earlier build of the same commit made and this one did not name. Each
-// build wrote over the last, so the crates of the first of two builds could not be published (MailRight, 22 December 2026).
+// Receipt comparisons must not install an unrequested workspace's toolchain.
+func (r *stageRun) receiptContext(ws *Workspace) string {
+	cfg := r.cfg
+	if cfg == nil {
+		return ""
+	}
+	if !cfg.probeOnly {
+		cfg = &Config{probeOnly: true, repo: cfg.repo, sha: cfg.sha, deadline: cfg.deadline, Workspaces: cfg.Workspaces, Env: cfg.Env, Fingerprints: cfg.Fingerprints}
+	}
+	ctx := cfg.workspaceContext(ws)
+	cfg.ctxMu.Lock()
+	defer cfg.ctxMu.Unlock()
+	if cfg.ctxFor[contextKey(cleanOrDot(ws.Dir), ws.Kind, true)].err != nil {
+		return ""
+	}
+	return digestOf(ctx)
+}
+
+// keepEarlier carries unnamed workspaces only from a linked pair, read under results.lock.
 func (r *stageRun) keepEarlier(build, test M) {
 	wasBuild, wasTest := readJSON(resultFile(r.rkey, r.tree, "build")), readJSON(resultFile(r.rkey, r.tree, "test"))
-	if str(wasBuild, "tree") != r.tree || str(wasTest, "tree") != r.tree {
+	roster := map[string][2]int{} // unique count and highest canonical ordinal per donor workspace
+	if storedBuildStatus(wasBuild, r.tree, "") == "missing" || r.sha == "" || str(wasBuild, "commit") != r.sha || str(wasTest, "commit") != r.sha ||
+		str(wasBuild, "run_id") == "" || str(wasBuild, "preflight_digest") == "" ||
+		linkedTestsStatus(wasTest, r.tree, resultDigest(r.rkey, r.tree, "build"), nil, roster) != "pass" { // shape/link only; never a donor test verdict
 		return
 	}
 	mine := build["workspaces"].(M)
 	earlier, _ := wasBuild["workspaces"].(M)
-	kept := map[string]bool{}
+	kept, receipts := map[string]bool{}, M{}
 	for id, space := range earlier {
-		if mine[id] == nil {
-			mine[id], kept[id] = space, true
-			if was, _ := space.(M); str(was, "status") != "pass" {
-				build["status"] = "fail"
-			}
+		was, _ := space.(M)
+		ws := r.cfg.workspace(id)
+		if ws == nil || mine[id] != nil || was == nil || roster[id] != [2]int{len(ws.Tests), len(ws.Tests)} {
+			continue
+		}
+		digest, _, valid := verifiedPreflight(wasBuild, id, r.tree)
+		if !valid || str(was, "context_digest") == "" || str(was, "context_digest") != r.receiptContext(ws) {
+			continue
+		}
+		_, receipt := admittedPreflight(wasBuild, id)
+		delete(was, "preflight_digest")
+		if digest != str(build, "preflight_digest") {
+			was["preflight_digest"], receipts[digest], build["preflight_receipts"] = digest, receipt, receipts
+		}
+		mine[id], kept[id] = was, true
+		if str(was, "status") != "pass" {
+			build["status"] = "fail"
 		}
 	}
-	outcomes, pass := test["outcomes"].([]M), 0
+	outcomes, pass := test["outcomes"].([]M), test["counts"].(M)["pass"].(int) // testDoc just measured the selected rows
 	for _, row := range objs(wasTest["outcomes"]) {
 		if kept[str(row, "workspace")] {
 			outcomes = append(outcomes, row)
+			pass += either(str(row, "status") == "pass", 1, 0)
 		}
-	}
-	for _, row := range outcomes {
-		pass += either(str(row, "status") == "pass", 1, 0)
 	}
 	test["outcomes"], test["counts"] = outcomes, M{"pass": pass, "fail": len(outcomes) - pass, "total": len(outcomes)}
 	test["status"] = either(pass == len(outcomes), "pass", "fail")
@@ -882,25 +921,30 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 			if strings.HasPrefix(str(step, "name"), "test:") {
 				continue
 			}
-			row := M{"name": step["name"], "status": stageStatus(str(step, "status")), "seconds": step["seconds"], "folder": "", "sha256": M{}}
+			sums, found := step["sha256"]
+			row := M{"name": step["name"], "status": stageStatus(str(step, "status")), "seconds": step["seconds"], "folder": either(found, str(step, "artifacts"), ""), "sha256": either[any](found, sums, M{})}
 			if stopped(step) { // a step that never started has no log to look in
 				row["reason"], row["tail"] = str(step, "reason"), str(step, "tail")
-			}
-			if sums, found := step["sha256"]; found {
-				row["sha256"], row["folder"] = sums, str(step, "artifacts")
 			}
 			ok = ok && row["status"] == "pass"
 			steps = append(steps, row)
 		}
 		ok = ok && str(result, "status") == "pass"
-		space := M{"kind": either(ws.Kind == "", "cargo", ws.Kind), "status": either(ok, "pass", "fail"), "steps": steps}
+		// Bind the exact context that keyed the executed steps. Probing
+		// again could relabel an earlier build after an environment change.
+		identity := str(result, "toolchain")
+		if identity == "" {
+			identity = r.receiptContext(ws)
+		}
+		space := M{"kind": either(ws.Kind == "", "cargo", ws.Kind), "status": either(ok, "pass", "fail"), "steps": steps,
+			"context_digest": identity}
 		if reason := str(result, "reason"); reason != "" {
 			space["reason"] = reason
 		}
 		spaces[ws.ID], all = space, all && ok
 	}
-	return M{"schema": "rustright.build/1", "commit": r.sha, "tree": r.tree, "preflight_digest": resultDigest(r.rkey, r.tree, "preflight"),
-		"status": either(all, "pass", "fail"), "workspaces": spaces}
+	return M{"schema": "rustright.build/1", "run_id": newID(), "commit": r.sha, "tree": r.tree, "preflight_digest": r.preflightDigest,
+		"preflight_receipt": r.preflightReceipt, "status": either(all, "pass", "fail"), "workspaces": spaces}
 }
 
 // testDoc is test.json: one outcome for every test the step list requires of the selected workspaces, so that a test
@@ -914,178 +958,146 @@ func (r *stageRun) testDoc(selected []*Workspace, results map[string]M) M {
 		}
 		for n := range ws.steps("test") {
 			name := stepName("test", n)
-			status, seconds, log := "missing", 0.0, ""
-			if step, found := ran[name]; found {
-				status = stageStatus(str(step, "status"))
-				seconds, _ = num(step, "seconds")
-				log = str(step, "log")
-			}
+			step, found := ran[name]
+			status := either(found, stageStatus(str(step, "status")), "missing")
+			seconds, _ := num(step, "seconds")
 			pass += either(status == "pass", 1, 0)
-			outcomes = append(outcomes, M{"workspace": ws.ID, "name": name, "status": status, "seconds": seconds, "log": log})
+			outcomes = append(outcomes, M{"workspace": ws.ID, "name": name, "status": status, "seconds": seconds, "log": str(step, "log"), "key": str(step, "key")})
 		}
 	}
-	return M{"schema": "rustright.test/1", "commit": r.sha, "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
+	return M{"schema": testReceiptSchema, "commit": r.sha, "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
 		"outcomes": outcomes, "counts": M{"pass": pass, "fail": len(outcomes) - pass, "total": len(outcomes)}}
-}
-
-// cmdRemote is `gate remote [repo] [--commit SHA] [--detach] [--json]`: Stage 1 here and nothing compiled, then the
-// commit's CI workflow started on GitHub and watched to its conclusion.
-func cmdRemote(args []string) int {
-	a, err := parseArgs(args, []string{"commit"}, []string{"json", "detach"})
-	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate remote [repo] [--commit SHA] [--detach] [--json]")
-		return exitUsage
-	}
-	if a.flag["detach"] {
-		return detachRun("remote", a, args)
-	}
-	return runCI(a, "remote")
-}
-
-// cmdCI is `gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]`: Stages 1 to 4, here. The local compile
-// and tests are of the named workspaces only; CI itself is dispatched for the whole commit.
-func cmdCI(args []string) int {
-	a, err := parseArgs(args, []string{"commit", "workspace"}, []string{"json", "detach"})
-	if err != nil || len(a.pos) > 1 {
-		eprint("usage: gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]")
-		return exitUsage
-	}
-	if a.flag["detach"] {
-		return detachRun("ci", a, args)
-	}
-	return runCI(a, "ci")
 }
 
 // runCI is the two verbs that end in CI. A repository CI cannot be started on is refused before anything runs (OD-04):
 // not a public GitHub repository, no workflow the gate can start, or a commit not yet pushed.
 func runCI(a *parsed, route string) int {
-	ensureHome()
-	watchStopSignals()
-	endOnStop = true
-	run, err := openRun(a)
+	run, err := beginRun(a)
 	if err != nil {
 		return refused(a, err)
 	}
-	if err := notBuiltHere(run.repo); err != nil && route == "ci" {
-		return refused(a, err)
+	if route == "ci" {
+		if err := notBuiltHere(run.repo); err != nil {
+			return refused(a, err)
+		}
 	}
-	holdFolder(route, run.repo, run.sha)
-	defer func() { held.leave() }()
+	defer holdFolder(route, run.repo, run.sha).leave()
 	selected, err := run.selected(a.val["workspace"], route == "remote") // remote takes no --workspace: CI runs every workspace
 	if err != nil {
 		return refused(a, err)
 	}
-	if why := either(needsCommit(run.repo, run.sha, "CI") != "", needsCommit(run.repo, run.sha, "CI"), ciStartable(run.repo, run.sha)); why != "" {
+	if why := needsCommit(run.repo, run.sha, "CI"); why != "" {
 		return refused(a, refusal{why})
 	}
-	slug, why := remoteSource(run.repo, run.sha)
-	if why != "" {
+	if why := run.ciStartable(); why != "" {
 		return refused(a, refusal{why})
 	}
+	ref := run.dispatchRef()
 	unclaim, err := held.claimBuild(run.rkey, selected)
 	if err != nil {
 		return refused(a, err)
 	}
 	defer unclaim()
+	slug, why := remoteSource(run.repo, run.sha, ref, "")
+	if why != "" {
+		return refused(a, refusal{why})
+	}
+	if kind, err := ghRun("api", "repos/"+slug+"/contents/.github/workflows/"+run.cfg.CI.Workflow, "--jq", ".type"); err != nil || kind != "file" {
+		return refused(a, refusal{"cannot verify " + run.cfg.CI.Workflow + " on GitHub's default branch, as workflow dispatch requires"})
+	}
 	if pass, err := run.preflightInTurn(false); err != nil {
 		return refused(a, err)
 	} else if !pass {
 		return run.reportPreflight(a)
 	}
-	release := func() {} // remote compiles nothing here, and waits for nobody who does
-	if route == "ci" {
-		if release, err = run.lockBuilds(selected, needsRust(selected)); err != nil {
+	defer leaveLane()
+	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": run.preflightDigest}
+	if route == "ci" { // remote compiles nothing here, and waits for nobody who does
+		release, err := run.lockBuilds(selected)
+		if err != nil {
 			return refused(a, err)
 		}
-	}
-	defer leaveLane()
-	out := M{"commit": run.sha, "tree": run.tree, "preflight_digest": resultDigest(run.rkey, run.tree, "preflight")}
-	if route == "ci" {
 		code, doc := run.buildAndTest("build", selected, !a.flag["json"])
+		release() // the copy is free again while GitHub runs the workflow
 		if doc == nil {
-			release()
 			return refused(a, refusal{folderProblem(run.repo, run.sha)})
 		}
 		out["build_digest"], out["test_digest"] = doc["build_digest"], doc["test_digest"]
 		if code != exitOK {
-			release()
-			out["status"] = either(code == exitChanged, "changed", either(code == exitFailed, "fail", "refused"))
-			if a.flag["json"] {
-				printJSON(out)
-			}
+			out["status"] = either(code == exitChanged || doc["status"] == "cancelled", str(doc, "status"), either(code == exitFailed, "fail", "refused"))
+			a.show(out, nil)
 			return code
 		}
 	}
-	release() // the copy is free again while GitHub runs the workflow
-	code, ci := run.dispatchAndWatch(route, slug)
+	code, ci := run.dispatchAndWatch(route, slug, ref, out)
 	out["status"], out["ci"] = either(code == exitOK, "pass", either(code == exitFailed, "fail", "refused")), ci
-	if a.flag["json"] {
-		printJSON(out)
-	} else if why := str(ci, "error"); why != "" {
-		fmt.Println("CI: " + why)
-	} else {
-		fmt.Printf("CI: %v %v  %v\n", ci["status"], ci["conclusion"], ci["url"])
-	}
+	a.show(out, func(M) {
+		details := fmt.Sprintf("%v %v  %v", ci["status"], ci["conclusion"], ci["url"])
+		fmt.Println("CI: " + cmp.Or(str(ci, "error"), details))
+	})
 	return code
 }
 
-// ciExit is the exit code of a workflow's conclusion: a success is 0, a failure 1, and any other end 2.
-func ciExit(conclusion string) int {
-	return either(conclusion == "success", exitOK, either(conclusion == "failure", exitFailed, exitUsage))
-}
-
-// dispatchAndWatch starts the workflow, with no record of the start left on GitHub, and watches its run until GitHub says it is completed. A transient fault of gh is never held
-// against the commit: nothing is kept that a second try would find in its way. It writes ci-<commit>.json, since commits can share a tree, and exits 0 for a success, 1 for a failure, 2 for any other end.
-func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
+// dispatchAndWatch starts and watches one workflow attempt and stores its final result by commit, not tree alone.
+func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M) {
 	sent := M{}
 	stop := func(format string, a ...any) (int, M) { // a run that was sent stays named, whatever ended the watch
 		sent["status"], sent["error"] = "refused", fmt.Sprintf(format, a...)
 		return exitUsage, sent
 	}
-	wf, ref, err := dispatchWorkflow(r.repo, r.sha)
-	if err != nil {
-		return stop("%v", err)
-	}
-	if _, why := remoteSource(r.repo, r.sha); why != "" { // visibility is read again, as late as it can be
+	wf := r.cfg.CI.Workflow                                          // Admission already checked the selected commit's config.
+	if _, why := remoteSource(r.repo, r.sha, ref, slug); why != "" { // prove the already admitted destination again
 		return stop("%s", why)
+	} else if stopping.Load() {
+		return stop("the gate was told to stop before dispatch; no hosted run was started")
 	}
-	id := newID()
-	answer, code, answered := ghDispatch(slug, wf, ref, id, r.sha, r.tree)
+	sent["request_id"] = newID()
+	answer, code, answered := ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
+		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
+		"-f", "inputs[request_id]="+str(sent, "request_id"), "-f", "inputs[expected_sha]="+r.sha, "-f", "inputs[expected_tree]="+r.tree)
 	var started struct {
 		ID int64 `json:"workflow_run_id"`
 	}
 	switch {
 	case !answered:
-		return stop("the CI dispatch timed out, and whether GitHub started a run is unknown: ask again")
+		return stop("the CI dispatch %s, and whether GitHub started a run is unknown: verify request %s before retrying", either(stopping.Load(), "was interrupted", "timed out"), sent["request_id"])
 	case code != 0:
-		return stop("gh ended with an error, and whether GitHub started a run is unknown: ask again\n%s", answer)
+		return stop("gh ended with an error, and whether GitHub started a run is unknown: verify request %s before retrying\n%s", sent["request_id"], answer)
 	case json.Unmarshal([]byte(answer), &started) != nil || started.ID <= 0:
-		return stop("GitHub's dispatch answer names no workflow run, so there is none to watch")
+		return stop("GitHub's dispatch answer names no workflow run; it may still have started: verify request %s before retrying", sent["request_id"])
 	}
 	url := fmt.Sprintf("https://github.com/%s/actions/runs/%d", slug, started.ID)
 	deadline := time.Now().Add(6 * time.Hour)
-	sent["workflow_run_id"], sent["url"] = started.ID, url
+	sent["workflow_run_id"], sent["workflow_run_attempt"], sent["url"] = started.ID, 1, url
 	failures, limits := 0, 0
-	for delay := time.Second; ; delay = min(delay*2, 15*time.Second) {
+	for delay := time.Second; !stopping.Load() && time.Now().Before(deadline); delay = min(delay*2, 15*time.Second) {
 		pause := delay
-		out, code, ok := ghCall(30*time.Second, "api", "-i", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d", slug, started.ID),
+		out, code, ok := ghCall(30*time.Second, "api", "-i", "-H", "X-GitHub-Api-Version: "+ghAPIVersion, fmt.Sprintf("repos/%s/actions/runs/%d/attempts/1", slug, started.ID),
 			"--jq", `.status + " " + .head_sha + " " + (.conclusion // "")`)
-		_, said, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
+		if stopping.Load() || !time.Now().Before(deadline) {
+			break // a watch already stopped cannot certify a late reply
+		}
+		headers, said, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
 		if f := strings.Fields(said); ok && code == 0 && len(f) >= 2 {
 			failures, limits = 0, 0
-			if f[0] == "completed" && f[1] != r.sha {
+			switch {
+			case f[1] != r.sha && (f[0] == "completed" || len(f[1]) == len(r.sha) && strings.Trim(f[1], "0123456789abcdef") == ""):
 				return stop("the run at %s is of commit %s, not of %s: it says nothing about this commit", url, f[1], r.sha)
-			}
-			if f[0] == "completed" {
-				conclusion := either(len(f) > 2, f[2], "")
-				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": id, "workflow": wf,
-					"workflow_run_id": started.ID, "url": url, "status": "completed", "conclusion": conclusion}
+			case f[0] == "completed" && len(f) < 3:
+				return stop("the completed run at %s reports no conclusion", url)
+			case f[0] == "completed":
+				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": sent["request_id"], "workflow": wf,
+					"workflow_run_id": started.ID, "workflow_run_attempt": 1, "url": url, "status": "completed", "conclusion": f[2]}
+				ci["preflight_digest"] = r.preflightDigest
+				if len(local) != 0 && route == "ci" {
+					ci["build_digest"], ci["test_digest"] = local[0]["build_digest"], local[0]["test_digest"]
+				}
 				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
 					return stop("could not write the receipt: %v", err)
 				}
-				return ciExit(conclusion), ci
+				return either(f[2] == "success", exitOK, either(f[2] == "failure", exitFailed, exitUsage)), ci
 			}
-		} else if wait, is := limited(out, time.Now(), limits); is { // no fault of the run's, and it is never sent again
+		} else if wait, is := limited(headers, said, time.Now(), limits); is { // no fault of the run's, and it is never sent again
 			pause, limits = min(wait, time.Until(deadline)), limits+1
 			eprint(fmt.Sprintf("GitHub limits requests: the next look is at %s, and the run goes on at %s", time.Now().Add(pause).Format("15:04:05"), url))
 		} else if failures++; failures >= 5 {
@@ -1093,8 +1105,6 @@ func (r *stageRun) dispatchAndWatch(route, slug string) (int, M) {
 		}
 		for end := time.Now().Add(pause); time.Now().Before(end) && !stopping.Load(); time.Sleep(100 * time.Millisecond) {
 		}
-		if stopping.Load() || time.Now().After(deadline) { // after the wait: a run that was cancelled in it is not looked at again
-			return stop("stopped watching run %d before it completed; the run goes on at %s", started.ID, url)
-		}
 	}
+	return stop("stopped watching run %d before a completion was recorded; the run is at %s", started.ID, url)
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -18,7 +17,7 @@ func initFetchRepo(t *testing.T, files map[string]string) string {
 	repo := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()
-		c := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		c := fixtureCommand("git", append([]string{"-C", repo}, args...)...)
 		if out, err := c.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -65,12 +64,45 @@ func captureFetchJSON(t *testing.T, args ...string) (int, M) {
 
 func writeFakeTool(t *testing.T, dir, name, shBody, cmdBody string) string {
 	t.Helper()
+	return writeFakeNativeTool(t, dir, name, shBody, cmdBody, false)
+}
+
+// writeFakeCompiler opts these compiler fixtures into the native launcher on Windows.
+func writeFakeCompiler(t *testing.T, dir, name, shBody, cmdBody string) string {
+	t.Helper()
+	return writeFakeNativeTool(t, dir, name, shBody, cmdBody, true)
+}
+
+func writeFakeNativeTool(t *testing.T, dir, name, shBody, cmdBody string, native bool) string {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		full := filepath.Join(dir, name+".cmd")
 		if err := os.WriteFile(full, []byte("@echo off\r\n"+cmdBody), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		return full
+		if !native && name != "cargo" && name != "go" {
+			return full
+		}
+		// Gate selects native executables for these tools. Use the test
+		// executable as a native launcher for this fixture's script.
+		launcher := filepath.Join(dir, name+".exe")
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Link(self, launcher); err != nil && !os.IsExist(err) {
+			raw, readErr := os.ReadFile(self)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if err = os.WriteFile(launcher, raw, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = os.Rename(full, launcher+".gate-test-tool.cmd"); err != nil {
+			t.Fatal(err)
+		}
+		return launcher
 	}
 	full := filepath.Join(dir, name)
 	if err := os.WriteFile(full, []byte("#!/bin/sh\n"+shBody), 0o755); err != nil {
@@ -201,18 +233,6 @@ exit 0
 `,
 		"if \"%~1\"==\"env\" if \"%~2\"==\"GOVERSION\" (echo go1.27.5& exit /b 0)\r\nexit /b 0\r\n")
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if runtime.GOOS == "windows" {
-		// fetchGoBin checks go.exe on Windows; mirror the stub name so isFile matches.
-		wantBin = filepath.Join(tcBinDir, "go.exe")
-		if err := os.WriteFile(wantBin, []byte("stub"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if _, why := fetchGoBin("go1.99.0", Env{"PATH": os.Getenv("PATH")}, now()+15); !strings.Contains(why, "go1.99.0") {
-			t.Fatalf("expected mismatch error for missing toolchain, got %q", why)
-		}
-		return
-	}
-
 	got, why := fetchGoBin("go1.27.5", Env{"PATH": os.Getenv("PATH")}, now()+15)
 	if why != "" || got != wantBin {
 		t.Fatalf("expected cached toolchain %q, got %q (why=%q)", wantBin, got, why)
@@ -284,6 +304,12 @@ func TestPackagesOfOneLockAreFetchedOnce(t *testing.T) {
 		code, reply := captureFetchJSON(t, append([]string{repo}, args...)...)
 		var each []string
 		for _, row := range objs(reply["workspaces"]) {
+			if str(row, "status") == "timeout" && row["log"] != nil {
+				tail := str(row, "tail")
+				if !strings.Contains(tail, "wall-clock cap") || strings.Contains(tail, "3600 s of work") {
+					t.Errorf("timeout diagnostics for this two-second fetch must name the wall-clock cap without claiming the request had its default hour: %q", tail)
+				}
+			}
 			why := either(row["log"] == nil, str(row, "reason")+str(row, "tail"), "") // a real fetch has a log, and its end is no reason
 			each = append(each, str(row, "workspace")+" "+str(row, "status")+either(why != "", ": "+why, ""))
 		}
@@ -355,7 +381,7 @@ func TestCratesOfOneLockShareAPassAndNoFailure(t *testing.T) {
 	} {
 		var asked, got []string
 		left := c.fails
-		reply, code := forEach("", "", crates, M{"status": "pass"}, func(ws *Workspace) (M, int) {
+		reply, code := forEach("", "", "fetch", crates, M{"status": "pass"}, now()+30, func(ws *Workspace, _ string) (M, int) {
 			asked = append(asked, ws.ID)
 			if ws.Dir == "." && left > 0 {
 				left--

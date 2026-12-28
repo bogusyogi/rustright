@@ -7,10 +7,10 @@ package discover
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -140,11 +140,8 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		}
 	}
 	doc := document{Checks: append([]outCheck{{ID: "standard", Standard: true}}, checks...), Workspaces: workspaces,
-		Fingerprints: cfg.fingerprints, Env: cfg.env, Setup: cfg.setup, LintSetup: f.installs, Parallel: cfg.parallelTests}
+		Fingerprints: cfg.fingerprints, Env: cfg.env, Setup: cfg.setup, LintSetup: f.installs, Parallel: cfg.parallelTests, CI: cfg.ci}
 	doc.Checks = append(doc.Checks, cfg.checks...)
-	if cfg.ci != nil {
-		doc.CI = cfg.ci
-	}
 	out, err := json.Marshal(doc)
 	if err != nil {
 		return "", "", false, err
@@ -155,21 +152,14 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 func (f *finder) committed(p string) bool { return f.files[p] || f.dirs[p] }
 
 func (f *finder) ignored(dir string) bool {
-	for _, seg := range strings.Split(dir, "/") {
-		if ignored[seg] {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(strings.Split(dir, "/"), func(seg string) bool { return ignored[seg] })
 }
 
 func (f *finder) excluded(dir, id string) bool {
-	for _, ex := range f.cfg.exclude {
-		if ex = strings.Trim(path.Clean(ex), "/"); ex == id || ex == dir || ex != "." && strings.HasPrefix(dir, ex+"/") {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(f.cfg.exclude, func(ex string) bool {
+		ex = strings.Trim(path.Clean(ex), "/")
+		return ex == id || ex == dir || ex != "." && strings.HasPrefix(dir, ex+"/")
+	})
 }
 
 func (f *finder) unique(id string) string {
@@ -247,43 +237,34 @@ func tomlText(text string) string {
 }
 
 // owner is the crate a file belongs to: the nearest folder above it with a manifest.
-func (f *finder) owner(file string) string {
+func (f *finder) owner(file string) string { return f.manifestOwner(file, "Cargo.toml", "-") }
+
+func (f *finder) manifestOwner(file, manifest, fallback string) string {
 	for d := path.Dir(file); ; d = path.Dir(d) {
-		if f.files[path.Join(d, "Cargo.toml")] {
+		if f.files[path.Join(d, manifest)] {
 			return d
 		}
 		if d == "." {
-			return "-"
+			return fallback
 		}
 	}
 }
 
 // relative is the path from folder from to target, both from the repository's root.
 func relative(from, to string) string {
-	a, b := strings.Split(from, "/"), strings.Split(to, "/")
-	if from == "." {
-		a = nil
-	}
-	if to == "." {
-		b = nil
-	}
+	partsOf := func(p string) []string { return either(p == ".", nil, strings.Split(p, "/")) }
+	a, b := partsOf(from), partsOf(to)
 	n := 0
 	for n < len(a) && n < len(b) && a[n] == b[n] {
 		n++
 	}
-	parts := append([]string{}, b[n:]...)
-	for i := n; i < len(a); i++ {
-		parts = append([]string{".."}, parts...)
-	}
-	if len(parts) == 0 {
-		return "."
-	}
-	return strings.Join(parts, "/")
+	parts := append(slices.Repeat([]string{".."}, len(a)-n), b[n:]...)
+	return either(len(parts) == 0, ".", strings.Join(parts, "/"))
 }
 
 // collapse sorts reads, drops a duplicate and a path under another read, and refuses the whole repository.
 func collapse(reads []string) []string {
-	sort.Strings(reads)
+	slices.Sort(reads)
 	var out []string
 	for _, r := range slices.Compact(reads) {
 		if r == "" || r == "." || slices.ContainsFunc(out, func(o string) bool { return strings.HasPrefix(r, o+"/") }) {
@@ -295,21 +276,22 @@ func collapse(reads []string) []string {
 }
 
 func (f *finder) build() ([]outWS, []outCheck, error) {
-	var roots []string
+	var roots, mods []string
 	for name := range f.files {
-		dir := path.Dir(name)
-		if path.Base(name) == "Cargo.lock" && f.files[path.Join(dir, "Cargo.toml")] && !f.ignored(dir) &&
+		dir, base := path.Dir(name), path.Base(name)
+		if f.cfg.includeGo && base == "go.mod" {
+			mods = append(mods, dir)
+		} else if base == "Cargo.lock" && f.files[path.Join(dir, "Cargo.toml")] && !f.ignored(dir) &&
 			rustRoot.MatchString(tomlText(f.read(path.Join(dir, "Cargo.toml")))) {
 			roots = append(roots, dir)
 		}
 	}
-	sort.Strings(roots)
+	slices.Sort(roots)
 	type auto struct {
 		ws    outWS
 		crate string // a discovered crate's folder; ws.Dir is its Cargo workspace's
 	}
 	autos := map[string]*auto{}
-	var order []string
 	byDir := map[string]string{}
 	crates := map[string][]string{} // a Cargo workspace with no package of its own: the ids of its crates
 	for _, dir := range roots {
@@ -328,17 +310,10 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 				crates[cargoID(dir)] = append(crates[cargoID(dir)], id)
 			}
 			autos[id] = &auto{ws: outWS{ID: id, Dir: dir}, crate: crate[0]}
-			order = append(order, id)
 		}
 	}
 	if f.cfg.includeGo {
-		var mods []string
-		for name := range f.files {
-			if path.Base(name) == "go.mod" {
-				mods = append(mods, path.Dir(name))
-			}
-		}
-		sort.Strings(mods)
+		slices.Sort(mods)
 		for _, dir := range mods {
 			if f.ignored(dir) || !f.hasGoTests(dir) {
 				continue
@@ -359,7 +334,6 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 				continue // go.mod names no exact patch version, and .gate.toml pins none
 			}
 			autos[id] = &auto{ws: ws}
-			order = append(order, id)
 		}
 	}
 	for _, id := range sortedKeys(f.cfg.ws) {
@@ -387,13 +361,11 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		}
 		f.used[id] = true
 		autos[id] = &auto{ws: outWS{ID: id, Dir: path.Clean(over.dir), Kind: either(over.kind != "", over.kind, "cargo")}}
-		order = append(order, id)
 	}
-	sort.Strings(order)
-	var workspaces []outWS
+	workspaces := []outWS{}
 	var checks []outCheck
 	lockOf, systemsOf := map[string][]string{}, map[string][]string{}
-	for _, id := range order {
+	for _, id := range sortedKeys(autos) {
 		a := autos[id]
 		over := f.cfg.ws[id]
 		if over == nil {
@@ -409,10 +381,8 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 			}
 		}
 		switch a.ws.Kind {
-		case "go":
-			err = f.goWorkspace(&a.ws, over)
-		case "node":
-			err = f.nodeWorkspace(&a.ws, over)
+		case "go", "node":
+			err = f.scriptWorkspace(&a.ws, over)
 		default:
 			a.ws.Kind = ""
 			var fmtReads, lockReads []string
@@ -442,17 +412,11 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 	checks = append(checks, f.releaseChecks()...)
 	lints, installs := f.lintChecks()
 	checks, f.installs = append(checks, lints...), installs
-	if workspaces == nil {
-		workspaces = []outWS{}
-	}
 	return workspaces, checks, f.unread
 }
 
 func dirOf(dir string) string {
-	if dir == "." {
-		return ""
-	}
-	return dir
+	return either(dir == ".", "", dir)
 }
 
 func either[T any](ok bool, a, b T) T {
@@ -463,11 +427,8 @@ func either[T any](ok bool, a, b T) T {
 }
 
 func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.AppendSeq(make([]string, 0, len(m)), maps.Keys(m))
+	slices.Sort(keys)
 	return keys
 }
 
@@ -477,29 +438,16 @@ func stage(over *wsConf, name string, found []any) []any {
 	if set, ok := over.set[name]; ok {
 		steps = set
 	}
-	steps = append(slices.Clone(steps), over.extra[name]...)
-	if steps == nil {
-		steps = []any{}
-	}
-	return steps
+	return append(append([]any{}, steps...), over.extra[name]...)
 }
 
 func (f *finder) hasGoTests(dir string) bool {
-	for name := range f.files {
-		if strings.HasSuffix(name, "_test.go") && (dir == "." || strings.HasPrefix(name, dir+"/")) && !f.ignored(path.Dir(name)) && f.goOwner(name) == dir {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(f.all, func(name string) bool {
+		return strings.HasSuffix(name, "_test.go") && (dir == "." || strings.HasPrefix(name, dir+"/")) && !f.ignored(path.Dir(name)) && f.goOwner(name) == dir
+	})
 }
 
-func (f *finder) goOwner(file string) string {
-	for d := path.Dir(file); ; d = path.Dir(d) {
-		if f.files[path.Join(d, "go.mod")] || d == "." {
-			return d
-		}
-	}
-}
+func (f *finder) goOwner(file string) string { return f.manifestOwner(file, "go.mod", ".") }
 
 // topLevel is the committed entries directly inside dir that a Go or frontend build may read.
 func (f *finder) topLevel(dir string, skip func(name string) bool) []string {
@@ -520,41 +468,35 @@ func (f *finder) topLevel(dir string, skip func(name string) bool) []string {
 	return sortedKeys(seen)
 }
 
-func (f *finder) goWorkspace(ws *outWS, over *wsConf) error {
-	if over.toolchain != "" {
-		ws.Toolchain = over.toolchain
-	}
-	if !regexp.MustCompile(`^go1\.\d+\.\d+$`).MatchString(ws.Toolchain) {
-		return fmt.Errorf("a Go workspace pins its toolchain exactly: 'toolchain = \"go1.X.Y\"'")
+func (f *finder) scriptWorkspace(ws *outWS, over *wsConf) error {
+	isGo := ws.Kind == "go"
+	var defaults []any
+	if isGo {
+		if over.toolchain != "" {
+			ws.Toolchain = over.toolchain
+		}
+		if !regexp.MustCompile(`^go1\.\d+\.\d+$`).MatchString(ws.Toolchain) {
+			return fmt.Errorf("a Go workspace pins its toolchain exactly: 'toolchain = \"go1.X.Y\"'")
+		}
+		defaults = []any{"go vet ./...", "go test -count=1 -timeout=55m ./..."}
 	}
 	var reads []string
 	if ws.Dir != "." {
 		reads = []string{ws.Dir}
-	} else {
+	} else if isGo {
 		reads = f.topLevel(".", func(n string) bool {
 			return strings.HasPrefix(n, ".") || n == "docs" || n == "target" || n == "node_modules" || strings.HasSuffix(n, ".md")
 		})
 	}
-	reads = collapse(append(reads, over.extraReads...))
-	if len(reads) == 0 {
-		return fmt.Errorf("it names nothing to read")
-	}
-	ws.Reads = reads
-	ws.Setup, ws.B, ws.Package = stage(over, "setup", nil), stage(over, "b", nil), stage(over, "package", nil)
-	ws.Build = stage(over, "build", nil)
-	ws.Tests = stage(over, "tests", []any{"go vet ./...", "go test -count=1 -timeout=55m ./..."})
-	return nil
-}
-
-func (f *finder) nodeWorkspace(ws *outWS, over *wsConf) error {
-	reads := over.extraReads
-	if ws.Dir != "." {
-		reads = append(reads, ws.Dir)
+	if isGo {
+		reads = append(reads, over.extraReads...)
+	} else {
+		reads = append(over.extraReads, reads...)
 	}
 	if ws.Reads = collapse(reads); len(ws.Reads) == 0 {
-		return fmt.Errorf("a Node workspace at the repository's root names its 'extra_reads'")
+		return fmt.Errorf("%s", either(isGo, "it names nothing to read", "a Node workspace at the repository's root names its 'extra_reads'"))
 	}
 	ws.Setup, ws.B, ws.Build = stage(over, "setup", nil), stage(over, "b", nil), stage(over, "build", nil)
-	ws.Package, ws.Tests = stage(over, "package", nil), stage(over, "tests", nil)
+	ws.Package, ws.Tests = stage(over, "package", nil), stage(over, "tests", defaults)
 	return nil
 }

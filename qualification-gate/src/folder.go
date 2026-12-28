@@ -4,22 +4,19 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
 
 // folderKey names a checkout: worktrees of one repository share its key, and each keeps its own setup marks.
 func folderKey(root string) string {
-	sum := sha256.Sum256([]byte(realPath(root)))
-	return hex.EncodeToString(sum[:])[:12]
+	return sha256Hex([]byte(realPath(root)))[:12]
 }
 
 // mainFolder is the repository's main checkout when root is a worktree beside it, else "". Adrian, 22 December 2026: worktrees
@@ -50,7 +47,7 @@ func notBuiltHere(root string) error {
 		return refusal{err.Error()}
 	}
 	if main := mainFolder(root); main != "" {
-		return buildsInOnePlace(root, main)
+		return refusal{fmt.Sprintf("worktree: builds run only in the main checkout %s. Merge this branch there, build it there, then remove this worktree: git worktree remove %s. gate preflight runs here", main, root)}
 	}
 	home := either(reposRoot != "", reposRoot, map[string]string{"darwin": "/Volumes/D/claude", "windows": `D:\Claude`}[runtime.GOOS])
 	workspace, err := os.Stat(home)
@@ -87,68 +84,52 @@ func (w *Workspace) setupOwner() string { return digestOf([]any{cleanOrDot(w.Dir
 
 // folderDiffers is every file of the checkout that is not as the tree has it: changed, missing, hidden from git, or one git would add. The
 // gate's own staged inputs are not counted, nor Legion's notes, which no step reads. only limits it to some paths.
-func folderDiffers(root, tree string, only ...string) ([]string, error) {
+func folderDiffers(root, tree string, deadline float64, only ...string) ([]string, error) {
+	run := func(args ...string) (string, error) { return gitRunUntil(root, nil, "", deadline, args...) }
 	var hidden string
 	var hiddenErr error
 	listed := make(chan struct{})
 	go func() { // beside the other question: a build asks this many times
 		defer close(listed)
-		// The answer is in git's index file, so it stands while that file does.
-		own, _ := gitLine(root, "rev-parse", "--absolute-git-dir")
-		index, err := os.Stat(filepath.Join(filepath.FromSlash(own), "index"))
-		key := ""
-		if err == nil {
-			key = fmt.Sprint("hidden", root, only, index.ModTime().UnixNano(), index.Size())
-			if known, ok := fixedAnswers.Load(key); ok {
-				hidden = known.(string)
-				return
-			}
-		}
-		if hidden, hiddenErr = git(root, append([]string{"ls-files", "-v", "-z", "--"}, only...)...); hiddenErr == nil && key != "" {
-			fixedAnswers.Store(key, hidden)
-		}
+		hidden, hiddenErr = run(append([]string{"ls-files", "-v", "-z", "--"}, only...)...)
 	}()
 	args := []string{"--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--no-renames", "--untracked-files=all", "--"}
-	out, err := git(root, append(append(args, only...), notCounted...)...)
+	out, err := run(append(append(args, only...), notCounted...)...)
 	if <-listed; err != nil || hiddenErr != nil {
 		return nil, either(err != nil, err, hiddenErr)
 	}
-	found, at := map[string]bool{}, "HEAD"
+	found, at := map[string]struct{}{}, "HEAD"
 	for _, row := range strings.Split(out, "\x00") {
 		if oid, ok := strings.CutPrefix(row, "# branch.oid "); ok {
 			at = oid
 		} else if before, ok := map[string]int{"1 ": 8, "u ": 10, "? ": 1}[row[:min(len(row), 2)]]; ok { // the path comes after so many fields
-			found[strings.SplitN(row, " ", before+1)[before]] = true
+			found[strings.SplitN(row, " ", before+1)[before]] = struct{}{}
 		}
 	}
 	// git's status leaves out a file it was told to hide (a sparse checkout, assume-unchanged), though a build finds it missing or edited.
 	for _, name := range hiddenIn(hidden) {
-		found[name] = true
+		found[name] = struct{}{}
 	}
 	// The run may be of other files than HEAD's: ones not committed, or a commit made or amended since with the same files.
-	if head, err := treeOf(root, at); err != nil || head != tree {
+	head, err := run("rev-parse", at+"^{tree}")
+	if head = strings.TrimSpace(head); err != nil || head != tree {
 		if err != nil || len(found) > 0 {
-			if head, err = diskTree(root); err != nil {
+			if head, err = diskTree(root, deadline); err != nil {
 				return nil, err
 			}
 			clear(found)
 		}
-		out, err := git(root, append([]string{"diff-tree", "-r", "-z", "--name-only", "--no-renames", tree, head, "--"}, only...)...)
+		out, err := run(append([]string{"diff-tree", "-r", "-z", "--name-only", "--no-renames", tree, head, "--"}, only...)...)
 		if err != nil {
 			return nil, err
 		}
 		for _, name := range strings.Split(out, "\x00") {
-			found[name] = name != ""
+			if name != "" {
+				found[name] = struct{}{}
+			}
 		}
 	}
-	var files []string
-	for name, differs := range found {
-		if differs {
-			files = append(files, name)
-		}
-	}
-	sort.Strings(files)
-	return files, nil
+	return slices.Sorted(maps.Keys(found)), nil
 }
 
 func someOf(files []string) string {
@@ -161,13 +142,13 @@ func folderProblem(root, sha string) string {
 	if err != nil {
 		return "could not read the commit: " + err.Error()
 	}
-	files, err := folderDiffers(root, tree)
+	files, err := folderDiffers(root, tree, 0)
 	if err != nil {
 		return "could not compare " + root + " with the commit: " + err.Error()
 	} else if len(files) == 0 {
 		return ""
 	}
-	if head, _ := headOf(root); head != sha && commitExists(root, sha) {
+	if head, _ := headOf(root, 0); head != sha && commitExists(root, sha) {
 		return fmt.Sprintf("folder-moved: %s is at %s, not at %s: check that commit out, or run the gate again for the one that is there", root, short(head), short(sha))
 	}
 	return fmt.Sprintf("folder-changed: %s changed in %s after this run was asked for: run the gate again", someOf(files), root)
@@ -237,16 +218,21 @@ func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release fun
 	for _, ws := range selected {
 		ids = append(ids, ws.ID)
 	}
-	for _, rec := range liveRuns("asked") {
-		theirs, _ := rec["workspaces"].([]any)
-		same := slices.ContainsFunc(theirs, func(id any) bool { return slices.Contains(ids, id) })
-		if str(h.rec, "route") == "remote" { // it compiles nothing here, so only the same commit is the same run
-			same = str(rec, "commit") == str(h.rec, "commit")
-		}
-		if str(rec, "repo_key") != rkey || str(rec, "route") != str(h.rec, "route") || !same {
+	for _, rec := range liveRuns("asked", true) {
+		repo, route := str(rec, "repo_key"), str(rec, "route")
+		if repo != "" && repo != rkey || route != "" && route != str(h.rec, "route") {
 			continue
 		}
-		id := str(rec, "run_id")
+		theirs, listed := rec["workspaces"].([]any)
+		commit, id := str(rec, "commit"), str(rec, "run_id")
+		if repo == "" || route == "" || id == "" || route == "remote" && commit == "" ||
+			route != "remote" && (!listed || slices.ContainsFunc(theirs, func(v any) bool { name, _ := v.(string); return name == "" })) {
+			return nil, refusal{"cannot verify the scope of a live build claim; retry once that claim ends"}
+		}
+		overlaps := slices.ContainsFunc(theirs, func(id any) bool { return slices.Contains(ids, id) })
+		if !either(route == "remote", commit == str(h.rec, "commit"), overlaps) { // remote is scoped by commit only
+			continue
+		}
 		return nil, refusal{fmt.Sprintf("same-build: gate %s of %v at %s was asked for at %s in %s and has not ended (run %s). Wait for it: gate wait %s. Or stop it and run this again: gate cancel %s",
 			str(rec, "route"), theirs, short(rec["commit"]), str(rec, "started_at"), str(rec, "folder"), id, id, id)}
 	}
@@ -270,7 +256,10 @@ func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release fun
 
 // runOf is the run a job belongs to, or the id itself: the logs name jobs.
 func runOf(id string) string {
-	return either(!strings.ContainsAny(id, `/\`) && isFile(p("jobs", id, "run")), strings.TrimSpace(readText(p("jobs", id, "run"))), id)
+	if at := p("jobs", id, "run"); !strings.ContainsAny(id, `/\`) && isFile(at) {
+		return strings.TrimSpace(readText(at))
+	}
+	return id
 }
 
 // holdsIn is whether a run of this home holds its lock in that folder of it. The lock's file is not made by asking.
@@ -278,32 +267,35 @@ func holdsIn(dir, id string) bool { at := p(dir, id+".lock"); return exists(at) 
 
 // liveRuns is the records of a folder of the home whose run is going. One whose lock nobody holds is of a run that died: it is removed,
 // and what it had started is ended: a compiler outlived its killed build and wrote the same build folder as the next one (23 December 2026).
-func liveRuns(dir string) (runs []M) {
+func liveRuns(dir string, includeUnreadable ...bool) (runs []M) {
 	files, _ := filepath.Glob(p(dir, "*.json"))
 	for _, file := range files {
 		rec := readJSON(file)
+		id, owner := strings.TrimSuffix(filepath.Base(file), ".json"), str(rec, "run_id")
+		bound := id != "" && owner == id
 		if lock := strings.TrimSuffix(file, ".json") + ".lock"; !lockHeld(lock) {
-			if !exists(file) { // it ended between the two looks: a run takes its record away before it gives up its lock
+			if !exists(file) || owner != "" && !bound { // do not act on a record for a different lease
 				continue
 			}
 			// Its process is asked for too, and its other lock: a run gives its folder back while it waits, and takes it again under the same id.
-			id := strings.TrimSuffix(filepath.Base(file), ".json")
-			if pid, _ := num(rec, "pid"); pid > 1 && !holdsIn("asked", id) && !holdsIn("running", id) {
-				if now := leaderStart(int(pid)); now == "" || str(rec, "pid_start") != "" && now != str(rec, "pid_start") { // the pid may be another's by now
-					endOrphans(id)
+			if pid, _ := num(rec, "pid"); bound && pid > 1 && !holdsIn("asked", id) && !holdsIn("running", id) {
+				if live := processBirth(leaderStart(int(pid))); live == "" || str(rec, "pid_start") != "" && live != processBirth(str(rec, "pid_start")) { // the pid may be another's by now
+					if ownedSteps(id, true) != "" {
+						continue
+					}
 					remove(stepsOf(id))
 					if !isFile(detachFile(id)) {
-						recordEnd(rec, "cancelled", exitUsage, "the run's process ended without a result")
+						recordEnd(str(rec, "run_id"), rec, "cancelled", exitUsage, "the run's process ended without a result")
 					}
-				} else if left := stepsLeft(id); left != "" { // not proven dead, so nothing is ended: it is named, and its record stays
+				} else if left := ownedSteps(id, false); left != "" { // not proven dead, so nothing is ended: it is named, and its record stays
 					eprint(fmt.Sprintf("left running: %s of run %s in %s, whose process %d gave up its lock but still exists", left, id, str(rec, "folder"), int(pid)))
 					continue
 				}
 			}
 			remove(file)
 			remove(lock)
-		} else if rec != nil {
-			runs = append(runs, rec)
+		} else if bound || slices.Contains(includeUnreadable, true) && exists(file) {
+			runs = append(runs, either(id != "" && (owner == "" || bound), rec, nil))
 		}
 	}
 	return runs
@@ -320,7 +312,7 @@ func runsIn(path string) (runs, waiting []M) {
 	for !isDir(at) && filepath.Dir(at) != at { // a file, or one about to be made
 		at = filepath.Dir(at)
 	}
-	root, err := toplevel(at)
+	root, err := toplevel(at, 0)
 	if err != nil {
 		return runs, waiting
 	}
@@ -331,29 +323,13 @@ func runsIn(path string) (runs, waiting []M) {
 	})...)
 }
 
-// cancelHeld stops a run by its id, a foreground one and one that waits in line too: it is asked to stop, and killed after 20 seconds.
-func cancelHeld(id string) bool {
-	id = runOf(id)
-	live := append(liveRuns("asked"), liveRuns("running")...)
-	at := slices.IndexFunc(live, func(rec M) bool { return str(rec, "run_id") == id })
-	if at < 0 {
+// cancelForeground stops the foreground owner found by the shared observation.
+func cancelForeground(id string, rec M) bool {
+	pid, _ := num(rec, "pid")
+	if !cancelProcess(int(pid), func() bool { return holdsIn("asked", id) || holdsIn("running", id) }) {
 		return false
-	}
-	pid, _ := num(live[at], "pid")
-	ends := func(within time.Duration) bool { // a build holds both: one while it is in line and at work, one while it works in the folder
-		for end := time.Now().Add(within); holdsIn("asked", id) || holdsIn("running", id); time.Sleep(100 * time.Millisecond) {
-			if time.Now().After(end) {
-				return false
-			}
-		}
-		return true
-	}
-	stopRun(int(pid))
-	if !ends(20 * time.Second) {
-		killRun(int(pid))
-		ends(5 * time.Second)
 	}
 	liveRuns("asked") // what a killed one left is ended, and its end recorded, before anyone is told
 	liveRuns("running")
-	return true
+	return ownedSteps(id, false) == ""
 }

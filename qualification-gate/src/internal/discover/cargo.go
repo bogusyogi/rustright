@@ -34,7 +34,6 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	reads, lock := []string{}, []string{path.Join(dir, "Cargo.toml")}
 	ownLen := 0         // reads[:ownLen] are the crate's own
 	extra := []string{} // what a source file or a build script names beyond its crate
-	has := func(p string) bool { return f.committed(p) }
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -47,12 +46,12 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		} else {
 			reads = append(reads, "Cargo.toml")
 			for _, name := range []string{"Cargo.lock", "src", "build.rs", "tests", "benches", "examples"} {
-				if has(name) {
+				if f.committed(name) {
 					reads = append(reads, name)
 				}
 			}
 			for _, m := range pathValue.FindAllStringSubmatch(body, -1) { // a target's source, outside src/
-				if p := path.Clean(m[1]); strings.HasSuffix(p, ".rs") && !strings.HasPrefix(p, "../") && has(p) {
+				if p := path.Clean(m[1]); strings.HasSuffix(p, ".rs") && !strings.HasPrefix(p, "../") && f.committed(p) {
 					reads = append(reads, strings.SplitN(p, "/", 2)[0])
 				}
 			}
@@ -90,7 +89,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 				}
 			}
 		}
-		if has(path.Join(d, ".cargo")) {
+		if f.committed(path.Join(d, ".cargo")) {
 			reads = append(reads, path.Join(d, ".cargo"))
 		}
 	}
@@ -109,14 +108,8 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	setup = append(setup, journeySetup...)
 	reads = collapse(append(append(append(append(reads, more...), packReads...), journeyReads...), over.extraReads...))
 	ws.Reads, ws.OnePass, ws.HostTarget = reads, over.onePass, true
-	feat := ""
-	if over.features != "" {
-		feat = " --features " + over.features
-	}
-	targets := "--bins --tests"
-	if hasLib {
-		targets = "--lib --bins --tests"
-	}
+	feat := either(over.features != "", " --features "+over.features, "")
+	targets := either(hasLib, "--lib --bins --tests", "--bins --tests")
 	wrap := func(cmds ...string) []any {
 		out := []any{}
 		for _, cmd := range cmds {
@@ -210,24 +203,24 @@ const lintInstall = "--config.strict-dep-builds=false install --frozen-lockfile"
 // lint in .gate.toml, some did not, and a lint error cost them a full compile. A day in preflight was a mistake: "Preflight is
 // strictly non compile" (Adrian, 23 December 2026). installs is what the lints need first: one setup step for each lockfile, so that no two of them install into one folder at once.
 func (f *finder) lintChecks() (checks []outCheck, installs []any) {
-	config, sharedDone := "", false
+	config, sharedDone, installed := "", false, map[string]bool{}
 	for _, name := range f.all {
 		if path.Base(name) == "rightkit-lint.json" && !f.ignored(path.Dir(name)) && !f.excluded(path.Dir(name), "") && (config == "" || len(name) < len(config)) {
 			config = name
 		}
 	}
-	installed := map[string]bool{}
 	for _, name := range f.all {
 		dir := path.Dir(name)
 		if path.Base(name) != "package.json" || f.ignored(dir) || f.excluded(dir, cargoID(dir)) {
 			continue
 		}
 		var pkg struct{ Scripts, Dependencies, DevDependencies map[string]string }
-		manifest := f.read(name)
-		if json.Unmarshal([]byte(manifest), &pkg) != nil {
-			continue
-		}
 		at, lock, _ := f.above(dir, "pnpm-lock.yaml")
+		manifest := f.read(name)
+		if err := json.Unmarshal([]byte(manifest), &pkg); lock != "" && (err != nil || strings.TrimSpace(manifest) == "null") {
+			f.unread = fmt.Errorf("%s is invalid, so its lint and type checks cannot be discovered", name)
+			return
+		}
 		has := func(dep string) bool { return pkg.Dependencies[dep]+pkg.DevDependencies[dep] != "" }
 		cmd := either(pkg.Scripts["lint"] != "", "pnpm run lint", "")
 		for _, own := range lintConfigs {
@@ -498,11 +491,8 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 	for _, crate := range visited {
 		candidates = append(candidates, path.Join(crate, "tauri.conf.json"))
 	}
-	for _, candidate := range candidates {
-		if f.files[candidate] {
-			conf = candidate
-			break
-		}
+	if n := slices.IndexFunc(candidates, func(candidate string) bool { return f.files[candidate] }); n >= 0 {
+		conf = candidates[n]
 	}
 	if conf == "" {
 		return nil, nil, nil
@@ -512,11 +502,11 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 		return nil, nil, fmt.Errorf("%s: %v", conf, err)
 	}
 	base := path.Dir(conf)
-	bundle := c.Bundle
-	if len(bundle.all()) == 0 {
-		bundle = c.Tauri.Bundle
+	bundle := c.Bundle.all()
+	if len(bundle) == 0 {
+		bundle = c.Tauri.Bundle.all()
 	}
-	for _, entry := range bundle.all() {
+	for _, entry := range bundle {
 		reads = append(reads, f.inside(path.Join(base, strings.SplitN(entry, "*", 2)[0]))...)
 	}
 	fe := ""
@@ -569,12 +559,7 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 		}
 		return strings.HasSuffix(name, ".md")
 	}
-	var frontend []string
-	for _, entry := range f.topLevel(fe, skip) {
-		if !f.holdsCargo(entry) {
-			frontend = append(frontend, entry)
-		}
-	}
+	frontend := slices.DeleteFunc(f.topLevel(fe, skip), f.holdsCargo)
 	return append(root,
 		outStep{Cmd: "pnpm " + flag + "install --frozen-lockfile", Reads: collapse(installReads), Outputs: []string{prefix + "node_modules"}},
 		outStep{Cmd: build, Reads: collapse(frontend), Outputs: []string{relative(ws.Dir, distRepo)}},
@@ -583,10 +568,7 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 
 // holdsCargo is whether a folder (or file) is a Cargo manifest, or has one inside it.
 func (f *finder) holdsCargo(entry string) bool {
-	for name := range f.files {
-		if path.Base(name) == "Cargo.toml" && (name == entry || strings.HasPrefix(name, entry+"/")) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(f.all, func(name string) bool {
+		return path.Base(name) == "Cargo.toml" && (name == entry || strings.HasPrefix(name, entry+"/"))
+	})
 }

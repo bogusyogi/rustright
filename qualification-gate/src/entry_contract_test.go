@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,9 +62,6 @@ func TestDeclaredLanguageScopesDoNotInheritUnrelatedRust(t *testing.T) {
 
 // S13: Stage 1 asks no compiler anything; Stage 2's key holds rustc -vV and cargo -V (and Go's `go version`).
 func TestStageTwoKeysHoldTheCompilersStageOneAsksNone(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in compilers are shell scripts")
-	}
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
 	r := newRepo(t)
@@ -71,10 +69,9 @@ func TestStageTwoKeysHoldTheCompilersStageOneAsksNone(t *testing.T) {
 	sha := r.commit()
 	bin, log := t.TempDir(), filepath.Join(t.TempDir(), "asked")
 	for tool, say := range map[string]string{"rustc": "rustc 1.99.0", "cargo": "cargo 1.99.0"} {
-		script := "#!/bin/sh\necho " + tool + " >> " + log + "\necho '" + say + "'\n"
-		if err := os.WriteFile(filepath.Join(bin, tool), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		sh := "echo " + tool + " >> \"" + log + "\"\necho '" + say + "'\n"
+		cmd := ">>\"" + log + "\" echo " + tool + "\r\necho " + say + "\r\n"
+		writeFakeCompiler(t, bin, tool, sh, cmd)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cfg := &Config{repo: r.dir, sha: sha, Checks: []Check{{ID: "c", Dir: "."}}, Workspaces: []Workspace{{ID: "rust", Dir: ".", Kind: "cargo"}}}
@@ -95,6 +92,7 @@ func TestStageTwoKeysHoldTheCompilersStageOneAsksNone(t *testing.T) {
 
 // Every verb answers --help and -h with the usage and exit 0: it never panics, and it never starts a stage.
 func TestEveryVerbHelpDoesNotPanic(t *testing.T) {
+	verbs := []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
 	for _, verb := range verbs {
 		for _, flag := range []string{"--help", "-h"} {
 			func() {
@@ -213,7 +211,7 @@ func TestGoFetchDownloadsIntoTheModuleCacheBuildReads(t *testing.T) {
 	r.write("go.mod", "module example.com/m\n\ngo 1.27.5\n")
 	r.write("m_test.go", "package m\n\nimport \"testing\"\n\nfunc TestOK(t *testing.T) {}\n")
 	r.commit()
-	reply, exit := execFetch(r.dir, "", nil, 60)
+	reply, exit := execDependency(r.dir, "", "fetch", nil, false, 60)
 	if exit != exitOK {
 		t.Fatalf("gate fetch: exit %d: %v", exit, reply)
 	}
@@ -224,13 +222,21 @@ func TestGoFetchDownloadsIntoTheModuleCacheBuildReads(t *testing.T) {
 
 // `gate stored` names a failed build as fail, and a build that never ran (or ran for another tree) as missing.
 func TestStoredBuildStatusTellsFailedFromNeverRun(t *testing.T) {
-	doc := M{"commit": "abc", "tree": "t1", "status": "fail", "workspaces": M{"app": M{"status": "fail"}, "lib": M{"status": "pass"}}}
+	r := &stageRun{sha: "abc", tree: "t1"}
+	doc := r.buildDoc([]*Workspace{{ID: "app"}, {ID: "lib"}}, map[string]M{
+		"app": {"status": "fail"}, "lib": {"status": "pass"},
+	})
+	untagged := maps.Clone(doc)
+	delete(untagged, "schema")
+	foreign := maps.Clone(doc)
+	foreign["schema"] = "rustright.build/2"
 	for _, tc := range []struct {
 		doc            M
 		tree, ws, want string
 	}{
 		{doc, "t1", "", "fail"}, {doc, "t1", "app", "fail"}, {doc, "t1", "lib", "pass"},
 		{doc, "t1", "other", "missing"}, {doc, "t2", "app", "missing"}, {nil, "t1", "", "missing"},
+		{untagged, "t1", "lib", "missing"}, {foreign, "t1", "lib", "missing"},
 	} {
 		if got := storedBuildStatus(tc.doc, tc.tree, tc.ws); got != tc.want {
 			t.Errorf("%s %q: %s, want %s", tc.tree, tc.ws, got, tc.want)

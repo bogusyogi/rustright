@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -16,7 +17,7 @@ import (
 func setupOutputs(cwd string, outputs []string) M {
 	found := M{}
 	for _, rel := range outputs {
-		files, err := fileEvidence(filepath.Join(cwd, filepath.FromSlash(rel)))
+		files, err := fileEvidence(filepath.Join(cwd, filepath.FromSlash(rel)), nil)
 		if err == nil {
 			delete(files, ".pnpm-workspace-state-v1.json") // the time of pnpm's last install: workspaces sharing one node_modules undid each other's setup with it
 			found[rel] = digestOf(files)
@@ -27,7 +28,7 @@ func setupOutputs(cwd string, outputs []string) M {
 
 // keptTimes notes the declared outputs before a setup step, and its answer gives what the step made again the same its old time: Cargo goes by
 // the time, so web files built twice made a crate compiled between the two stale. A folder is the same with the same names in it.
-func keptTimes(cwd string, outputs []string) func() {
+func keptTimes(cwd string, outputs []string, readDir func(string) ([]os.DirEntry, error)) func() {
 	each := func(do func(path, digest string, at time.Time)) {
 		for _, rel := range outputs {
 			if filepath.Base(rel) == "node_modules" { // pnpm leaves what is there, and it is large
@@ -38,8 +39,8 @@ func keptTimes(cwd string, outputs []string) func() {
 					return nil
 				}
 				if info, err := d.Info(); err == nil && d.IsDir() {
-					names, _ := os.ReadDir(path)
-					do(path, fmt.Sprint(names), info.ModTime())
+					names, readErr := readDir(path)
+					do(path, either(readErr == nil, fmt.Sprintf("%q", names), ""), info.ModTime())
 				} else if err == nil {
 					do(path, fileDigest(path), info.ModTime())
 				}
@@ -59,20 +60,22 @@ func keptTimes(cwd string, outputs []string) func() {
 }
 
 // untracked is the files and folders in the checkout that its commit does not have.
-func untracked(cwd string) map[string]bool {
-	out, _ := gitRun(cwd, nil, "", "ls-files", "-o", "--directory", "-z")
+func untracked(cwd string, declared []string) (map[string]bool, error) {
+	if len(declared) > 0 {
+		return nil, nil // explicit setup outputs are their own evidence
+	}
+	out, err := gitRun(cwd, nil, "", "ls-files", "-o", "--directory", "-z")
 	found := map[string]bool{}
 	for _, name := range strings.Split(out, "\x00") {
 		found[strings.TrimSuffix(name, "/")] = name != ""
 	}
-	return found
+	return found, err
 }
 
 // Reusing setup requires passed input keys and all declared outputs still intact.
-func setupIntact(repo, sha string, steps []Step, cwd, marksDir, ownerID string, ctx Context) bool {
-	keys, err := setupKeys(repo, sha, steps, ownerID, ctx)
+func setupIntact(steps []Step, keys []string, cwd, marksDir string) bool {
 	for n, step := range steps {
-		if err != nil || !markValid(readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))), keys[n], cwd, step.Outputs) {
+		if !markValid(readJSON(filepath.Join(marksDir, fmt.Sprintf("%d.json", n+1))), keys[n], cwd, step.Outputs) {
 			return false
 		}
 	}
@@ -83,16 +86,19 @@ func markValid(mark M, key, cwd string, outputs []string) bool {
 	if mark == nil || str(mark, "key") != key {
 		return false
 	}
+	field := "outputs"
 	if len(outputs) == 0 {
 		// A step that declares no outputs is held to what it made (G10, 11 December): with nothing declared, the
 		// mark alone was taken as proof, and a made file removed or changed since was not seen.
-		made, _ := stringList(mark["produced"])
-		now := setupOutputs(cwd, made)
-		return len(made) > 0 && len(now) == len(made) && // a step that made nothing new in this folder shows nothing to check
-			reflect.DeepEqual(map[string]any(now), mark["made"])
+		list, _ := mark["produced"].([]any)
+		outputs = strs(list)
+		if len(outputs) == 0 || len(outputs) != len(list) || slices.Contains(outputs, "") {
+			return false
+		}
+		field = "made"
 	}
 	now := setupOutputs(cwd, outputs)
-	return len(now) == len(outputs) && reflect.DeepEqual(map[string]any(now), mark["outputs"])
+	return len(now) == len(outputs) && reflect.DeepEqual(map[string]any(now), mark[field])
 }
 
 // setupKeys is one key per setup step. They go into the keys of the steps that run in the copy, so a changed setup reruns what depends on it.
@@ -121,8 +127,8 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 	if len(steps) > 0 { // a preflight and a build of one checkout prepare the same folder: one at a time
 		lock := &OsLock{path: filepath.Join(filepath.Dir(marksDir), "setup.lock")}
 		for !lock.acquire() {
-			if stopping.Load() || capS() < 1 {
-				return []M{{"name": "setup:1", "status": "fail", "exit": 1, "timed_out": false, "tail": "another setup of this folder did not end"}}, false
+			if stop, fault := stopping.Load() || capS() < 1, lock.lasting(); stop || fault != nil {
+				return []M{{"name": "setup:1", "status": "fail", "exit": 1, "timed_out": false, "tail": either(stop, "another setup of this folder did not end", fmt.Sprint(fault))}}, false
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
@@ -137,23 +143,26 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			report = append(report, M{"name": name, "cmd": step.Cmd, "status": "cached"})
 			continue
 		}
-		remove(mark)
-		limit := capS()
-		if limit < 1 { // the cap is read before each step, so setup ends at the request's deadline (G16, RR-04)
-			return append(report, M{"name": name, "cmd": step.Cmd, "status": "fail", "reason": "over-deadline",
-				"tail": "the request's time (G16) ran out before this setup step started"}), false
+		before, inventoryErr := untracked(cwd, step.Outputs)
+		keep := keptTimes(cwd, step.Outputs, os.ReadDir)
+		limit, stop := capS(), endOnStop && stopping.Load() // charge read-only inventory and timestamp work before changing the prior receipt
+		if stop || limit < 1 {
+			return append(report, M{"name": name, "cmd": step.Cmd, "status": "not-run", "reason": either(stop, "cancelled", "over-deadline"),
+				"tail": either(stop, "the gate was told to stop before this setup step started", "the request's time (G16) ran out before this setup step started")}), false
 		}
+		if inventoryErr != nil {
+			return append(report, M{"name": name, "cmd": step.Cmd, "status": "fail", "reason": "setup-inventory-failed", "tail": "could not read the setup fallback inventory before launch: " + inventoryErr.Error()}), false
+		}
+		remove(mark)
 		logPath := filepath.Join(logDir, fmt.Sprintf("setup-%d.log", n+1))
 		remove(logPath)
-		before := untracked(cwd)
-		keep := keptTimes(cwd, step.Outputs)
 		code, seconds, timedOut := runLogged(step.Cmd, false, cwd, env, logPath, limit)
 		keep()
 		entry := M{"name": name, "cmd": step.Cmd, "seconds": round3(seconds), "log": logPath}
 		problem := ""
 		if code == 0 {
 			tree, _ := treeOf(repo, sha)
-			if edited, err := folderDiffers(repo, tree); err != nil {
+			if edited, err := folderDiffers(repo, tree, 0); err != nil {
 				problem = "the gate could not compare the folder with the files of this run: " + err.Error()
 			} else if len(edited) > 0 { // by the step or by somebody meanwhile: what it made is of other files, so it is made again next time
 				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", edited
@@ -162,22 +171,20 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			}
 			outputs := setupOutputs(cwd, step.Outputs)
 			if problem == "" && len(outputs) != len(step.Outputs) {
-				missing := []string{}
-				for _, rel := range step.Outputs {
-					if _, ok := outputs[rel]; !ok {
-						missing = append(missing, rel)
-					}
-				}
+				missing := slices.DeleteFunc(slices.Clone(step.Outputs), func(rel string) bool { return outputs[rel] != nil })
 				problem = "setup did not produce every declared output, or an output could not be read: " + strings.Join(missing, ", ")
 			}
 			if problem == "" {
 				made := []string{}
-				for name, ok := range untracked(cwd) {
-					if ok && !before[name] {
+				after, err := untracked(cwd, step.Outputs)
+				for name, exists := range after {
+					if exists && !before[name] {
 						made = append(made, name)
 					}
 				}
-				if err := writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": outputs, "produced": made,
+				if err != nil {
+					problem, entry["reason"] = "could not read the setup fallback inventory after launch: "+err.Error(), "setup-inventory-failed"
+				} else if err := writeJSON(mark, M{"key": keys[n], "commit": sha, "outputs": outputs, "produced": made,
 					"made": setupOutputs(cwd, made)}); err != nil {
 					problem = "could not persist setup evidence: " + err.Error()
 				} else {
@@ -191,12 +198,16 @@ func setupRun(repo, sha string, steps []Step, cwd, marksDir string, env Env, log
 			}
 			code = 1
 		}
-		entry["status"] = "fail"
-		entry["exit"] = code
-		entry["timed_out"] = timedOut
+		stepFailure(entry, code, timedOut)
 		entry["tail"] = either(problem != "", problem, logTail(logPath))
-		report = append(report, entry)
-		return report, false
+		return append(report, entry), false
 	}
 	return report, true
+}
+
+func stepFailure(entry M, code int, timedOut bool) {
+	entry["status"], entry["exit"], entry["timed_out"] = "fail", code, timedOut
+	if stepCancelled(code) {
+		entry["reason"] = "cancelled"
+	}
 }

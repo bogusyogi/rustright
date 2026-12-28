@@ -2,11 +2,11 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -37,10 +37,7 @@ func copyFile(src, dest string) error {
 		return err
 	}
 	_, err = io.Copy(out, in)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
+	if err = cmp.Or(err, out.Close()); err == nil {
 		_ = os.Chtimes(dest, st.ModTime(), st.ModTime())
 	}
 	return err
@@ -53,18 +50,17 @@ func copyTree(src, dest string) error {
 		}
 		rel, _ := filepath.Rel(src, path)
 		target := filepath.Join(dest, rel)
-		if info.IsDir() {
+		switch {
+		case info.IsDir():
 			return os.MkdirAll(target, 0o755)
-		}
-		if info.Mode()&os.ModeSymlink != 0 { // a link stays a link, to the same place
+		case info.Mode()&os.ModeSymlink != 0: // a link stays a link, to the same place
 			link, err := os.Readlink(path)
 			if err == nil {
 				err = os.Symlink(link, target)
 			}
 			return err
-		}
-		if !info.Mode().IsRegular() {
-			return nil
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("unsupported output %s (%s)", rel, info.Mode())
 		}
 		return copyFile(path, target)
 	})
@@ -125,8 +121,7 @@ func clearUnfinished() {
 
 // Use shared Go caches, limit parallelism and require the installed toolchain (owner, 12 December).
 func goEnv(jobs string) []string {
-	flags := "-p=" + jobs + " -parallel=" + jobs
-	return []string{"GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod"), "GOFLAGS", flags, "GOTOOLCHAIN", "local"}
+	return []string{"GOCACHE", p("go-build"), "GOMODCACHE", p("go-mod"), "GOFLAGS", "-p=" + jobs + " -parallel=" + jobs, "GOTOOLCHAIN", "local"}
 }
 
 // Check the exact Go toolchain before direct QA or an executable build, within the request deadline.
@@ -134,15 +129,14 @@ func goReady(ws *Workspace, cwd string, env Env, left float64) string {
 	if left <= 0 {
 		return "workspace " + ws.ID + ": the request's deadline has passed"
 	}
-	goBin, why := fetchGoBin(ws.Toolchain, env, now()+left)
+	deadline := now() + left
+	goBin, why := fetchGoBin(ws.Toolchain, env, deadline)
 	if why != "" {
 		return fmt.Sprintf("workspace %s: %s", ws.ID, why)
 	}
-	c := exec.Command(goBin, "env", "GOVERSION")
-	c.Dir, c.Env = cwd, env.list()
-	quiet(c)
-	if code, out, ok := capture(c, time.Duration(min(left, goAnswerS)*float64(time.Second))); !ok {
-		return "workspace " + ws.ID + ": " + goSilent
+	env["PATH"] = filepath.Dir(goBin) + string(os.PathListSeparator) + env["PATH"]
+	if code, out, ok := goProbe(goBin, cwd, env, deadline, "env", "GOVERSION"); !ok {
+		return "workspace " + ws.ID + ": " + either(code == -1, "the request's deadline has passed", goSilent)
 	} else if code != 0 || strings.TrimSpace(out) != ws.Toolchain {
 		return fmt.Sprintf("workspace %s pins Go %s; this machine's go is %q", ws.ID, ws.Toolchain, strings.TrimSpace(out))
 	}
@@ -155,23 +149,20 @@ func laneLock() *OsLock {
 	return &OsLock{path: sharedPath("compile-lane.lock")}
 }
 
-// Both locks can be held by another process. Check the stop conditions after
-// each attempt, including the one that acquires the lock, before doing work.
-func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
+// Job and toolchain waits recheck stop and deadline even on the acquiring poll.
+// Repository waits keep their earlier policy above the same FIFO mechanics.
+func takeJobLock(lock *OsLock, job M, what string, poll time.Duration, repoWait ...bool) string {
+	repo := len(repoWait) != 0 && repoWait[0] // repository waits stop only until admitted
 	try, leave := lock.inTurn(what)
 	defer leave()
 	for {
 		held := try()
-		if endOnStop && stopping.Load() {
-			if held {
-				lock.release()
-			}
-			return "cancelled by name while it waited for " + what
+		if either(repo, !held, endOnStop) && stopping.Load() {
+			lock.release()
+			return either(repo, "cancelled while it waited for ", "cancelled by name while it waited for ") + what
 		}
 		if d, ok := num(job, "deadline"); ok && now() >= d {
-			if held {
-				lock.release()
-			}
+			lock.release()
 			return "over-deadline: the request's time (G16) ran out while it waited for " + what
 		}
 		if held {
@@ -188,13 +179,11 @@ func takeJobLock(lock *OsLock, job M, what string, poll time.Duration) string {
 var ownLane *OsLock
 
 func leaveLane() {
-	if ownLane != nil {
-		ownLane.release()
-		ownLane = nil
-	}
-	if testTurn != nil {
-		testTurn.release()
-		testTurn = nil
+	for _, slot := range []**OsLock{&ownLane, &testTurn} {
+		if lock := *slot; lock != nil {
+			lock.release()
+			*slot = nil
+		}
 	}
 }
 
@@ -205,11 +194,17 @@ var testTurn *OsLock
 // testsWaitAtMost is how long one such compile lets others go first. Then it takes its run's own place, and the next one starts at the back again.
 var testsWaitAtMost = 30 * time.Minute
 
-// othersWait says whether another build stands in line for the compile lane this run holds.
-func othersWait() bool {
-	queue := laneLock().path + ".queue"
-	waiting, _ := os.ReadDir(queue)
-	return slices.ContainsFunc(waiting, func(w os.DirEntry) bool { return lockHeld(filepath.Join(queue, w.Name())) })
+// Only an admitted test compiler can have a predecessor whose place
+// affected waiting apps. Generic deferred locks retain normal aging.
+func takeTestTurn(lane *OsLock, came time.Time) string {
+	turn := &OsLock{path: sharedPath("compile-tests.lock")}
+	if why := takeJobLock(turn, M{}, "the compile of another build's tests", 50*time.Millisecond); why != "" {
+		return why
+	}
+	testTurn = turn
+	lane.floor = afterWaitingApps(lane.path+".queue", time.Now().UnixNano())
+	lane.yielded = time.Since(came)
+	return ""
 }
 
 // Time in line is not the request's: its deadline (G16) moves on by the wait, or a build failed because another ran first.
@@ -217,23 +212,19 @@ func takeLane(lane *OsLock, job M) string {
 	if ownLane != nil {
 		return ""
 	}
-	came := now()
-	inLineSince.Store(time.Now().UnixNano())
-	why := ""
+	came, why := time.Now(), ""
+	inLineSince.Store(came.UnixNano())
 	if lane.last {
-		turn := &OsLock{path: sharedPath("compile-tests.lock")}
-		if why = takeJobLock(turn, M{}, "the compile of another build's tests", 50*time.Millisecond); why == "" {
-			testTurn = turn
-		}
+		why = takeTestTurn(lane, came)
 	}
 	if why == "" {
 		why = takeJobLock(lane, M{}, "the machine's compile lane", 50*time.Millisecond)
 	}
-	inLine.Add(time.Now().UnixNano() - inLineSince.Load()) // counted before it ends: a test beside it must not lose this time for a moment
+	inLine.Add(time.Since(came).Nanoseconds()) // counted before it ends: a test beside it must not lose this time for a moment
 	inLineSince.Store(0)
 	liveRuns("asked") // the build in front may have been killed while this one waited: its compiler is ended first
 	if d, ok := num(job, "deadline"); ok {
-		job["deadline"] = d + now() - came
+		job["deadline"] = d + time.Since(came).Seconds()
 	}
 	return why
 }
@@ -281,21 +272,34 @@ func copyOutputs(target string, step planStep) string {
 		if actual, err := filepath.EvalSymlinks(src); err == nil && actual != filepath.Join(realPath(target), filepath.FromSlash(rel)) {
 			return "declared output traverses a symbolic link: " + rel
 		}
-		switch {
-		case isDir(src):
-			err = copyTree(src, dest)
-		case isFile(src):
-			err = copyFile(src, dest)
-		default:
+		info, err := os.Stat(src)
+		if err != nil || !(info.IsDir() || info.Mode().IsRegular()) {
 			return "declared output is missing: " + rel
 		}
-		if err != nil {
+		if err := either(info.IsDir(), copyTree, copyFile)(src, dest); err != nil {
 			return fmt.Sprintf("could not store output %s: %v", rel, err)
 		}
 	}
-	sums := outputSums(replacement)
-	if sums == nil {
+	sums, err := fileEvidence(replacement, step.Outputs)
+	if err != nil {
 		return "could not read declared outputs"
+	}
+	// Cache copies follow the local umask; authoritative live modes must come from the producer.
+	live := M{}
+	for rel := range sums {
+		value := str(sums, rel)
+		info, err := os.Lstat(filepath.Join(target, filepath.FromSlash(rel)))
+		if err != nil {
+			return err.Error()
+		}
+		if info.IsDir() != (value == artifactDirectory) {
+			return "declared output changed file type while copied: " + rel
+		}
+		if info.Mode().IsRegular() {
+			digest, _, _ := strings.Cut(value, ":")
+			value = digest + ":" + info.Mode().String()
+		}
+		live[rel] = value
 	}
 	if err = settled(func() error { return os.Rename(destRoot, backup) }); err != nil && !os.IsNotExist(err) {
 		return err.Error()
@@ -313,7 +317,7 @@ func copyOutputs(target string, step planStep) string {
 	if err = settled(func() error { return os.Rename(replacement, destRoot) }); err != nil {
 		return restore(err)
 	}
-	if err = writeJSON(sumsFile(step.Key), sums); err != nil {
+	if err = writeJSON(sumsFile(step.Key), M{"stored": sums, "live": live}); err != nil {
 		if rerr := os.RemoveAll(destRoot); rerr != nil {
 			clean = !hadPrevious
 			return fmt.Sprintf("%v; could not remove uncommitted outputs: %v", err, rerr)
@@ -346,10 +350,8 @@ func execute(job M, jobDir string, pause func()) M {
 	}
 	cfg, source, err := list()
 	if err != nil {
-		if _, bad := err.(*ConfigError); bad {
-			return refuse("bad step list: " + err.Error())
-		}
-		return refuse(err.Error())
+		_, bad := err.(*ConfigError)
+		return refuse(either(bad, "bad step list: ", "") + err.Error())
 	}
 	ws := cfg.workspace(wsID)
 	if ws == nil {
@@ -391,17 +393,28 @@ func execute(job M, jobDir string, pause func()) M {
 	// The steps run in the caller's checkout; each workspace has its own outputs folder, and Cargo's intermediate files
 	// are the machine's one build folder (RR-02).
 	target := outputsDir(rkey, wsID)
-	_ = os.MkdirAll(target, 0o755)
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return failNow("could not create the workspace output folder: " + err.Error())
+	}
 	cwd := filepath.Join(repo, filepath.FromSlash(ws.Dir))
 	steps, err := workspacePlan(repo, sha, cfg, ws, to, true)
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
 	}
-	jobs := strconv.Itoa(budgetNow())
+	width, _ := job["workers"].(int)
+	jobs := strconv.Itoa(cmp.Or(width, budgetNow()))
 	env := stepEnv(cfg.Env).with(
 		"CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", buildDir(), "CARGO_BUILD_JOBS", jobs, "GATE_JOBS", jobs,
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never").with(goEnv(jobs)...)
+	if width > 0 {
+		// Each participant gets part of one job budget. Otherwise each
+		// Vitest process would request all of the machine's cores.
+		env["GOMAXPROCS"] = jobs
+		if ws.Kind == "node" {
+			env["VITEST_MAX_WORKERS"] = jobs
+		}
+	}
 	// A step list that names an output under release/ or debug/ keeps Cargo's layout without a target: its file would not be where it says.
 	inProfileFolder := func(s Step) bool {
 		return slices.ContainsFunc(s.Outputs, func(o string) bool { return strings.HasPrefix(o, "release/") || strings.HasPrefix(o, "debug/") })
@@ -423,15 +436,15 @@ func execute(job M, jobDir string, pause func()) M {
 				env[key] = value
 			}
 		}
-		if goBin, why := fetchGoBin(ws.Toolchain, env, now()+capFor(job, ws)); why == "" && goBin != "" {
-			env["PATH"] = filepath.Dir(goBin) + string(os.PathListSeparator) + env["PATH"]
-		}
 		if why := goReady(ws, cwd, env, capFor(job, ws)); why != "" {
 			return refuse(why)
 		}
-		if len(ws.Inputs) > 0 { // the producers' stored outputs, staged read-only once their jobs are over
-			defer func() { _ = dropInputs(filepath.Join(cwd, ".gate-inputs")) }()
-			if _, why := stageInputs(repo, sha, cfg, ws, cwd, rkey, func() float64 { return capFor(job, ws) }); why != "" {
+		if len(ws.Inputs) > 0 && len(steps) > 0 { // use only the producer generation admitted in the plan
+			owned, why := stageInputs(repo, sha, cfg, ws, cwd, steps[0].Extra.Staged, func() float64 { return capFor(job, ws) })
+			if owned {
+				defer func() { _ = dropInputs(filepath.Join(cwd, ".gate-inputs")) }()
+			}
+			if why != "" {
 				return refuse(why)
 			}
 		}
@@ -455,17 +468,10 @@ func execute(job M, jobDir string, pause func()) M {
 		}
 	}
 	// Before anything is compiled, files that changed since the checks are checked and built as they are now, in the same place in line.
-	moved := func() M {
-		if job["may_move"] == true && !held.compiled && folderProblem(repo, sha) != "" {
-			return M{"status": "moved"}
-		}
-		return nil
+	moved := func() bool {
+		return job["may_move"] == true && !held.compiled && folderProblem(repo, sha) != ""
 	}
-	anyRun := false
-	for _, step := range steps {
-		anyRun = anyRun || step.Run
-	}
-	if anyRun {
+	if slices.ContainsFunc(steps, func(step planStep) bool { return step.Run }) {
 		if held == nil {
 			holdFolder("build", repo, sha)
 		}
@@ -475,8 +481,8 @@ func execute(job M, jobDir string, pause func()) M {
 		if !isDir(cwd) {
 			return failNow(fmt.Sprintf("the workspace folder %q is not in the commit", ws.Dir))
 		}
-		if other := moved(); other != nil {
-			return other
+		if moved() {
+			return M{"status": "moved"}
 		}
 		prepare()
 	}
@@ -500,16 +506,11 @@ func execute(job M, jobDir string, pause func()) M {
 	}
 	web := ws.Kind == "node" || ws.Kind == "go" // it compiles Rust only where a step says so, whatever crates lie beside it
 	rust := !web && usesCargo(repo, sha, steps) || web && slices.ContainsFunc(steps, func(s planStep) bool { return s.Class != "test" && namesCargo.MatchString(s.Cmd) })
-	var other M
 	linted := false
-	compile := func(built []planStep, last bool) {
-		compiles := false
-		for _, step := range built {
-			compiles = compiles || step.Run
-		}
-		if !compiles || failed || !rust {
+	compile := func(built []planStep, last bool) bool {
+		if failed || !rust || !slices.ContainsFunc(built, func(step planStep) bool { return step.Run }) {
 			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
-			return
+			return false
 		}
 		// One compile at a time on the machine (RR-03): the lane is held for the compile steps, and given back
 		// before the tests, which compile nothing.
@@ -528,9 +529,9 @@ func execute(job M, jobDir string, pause func()) M {
 			why = held.enter()
 			if ownLane = either(ownLane != nil, ownLane, lane); why != "" {
 				leaveLane()
-			} else if other = moved(); other != nil {
-				return
-			} else if (linted || time.Since(asked) > time.Second) && !setupIntact(repo, sha, ws.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()), ws.setupOwner(), cfg.workspaceContext(ws)) {
+			} else if moved() {
+				return true
+			} else if (linted || time.Since(asked) > time.Second) && !setupIntact(ws.Setup, built[0].Extra.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner())) {
 				prepare() // what it made was changed while this run waited, or by the part linted after it
 			}
 		}
@@ -538,7 +539,7 @@ func execute(job M, jobDir string, pause func()) M {
 			report = append(report, M{"name": "lane", "status": "fail", "reason": why})
 			failed = true
 			report = append(report, runSteps(job, built, true, cwd, env, jobDir, ws, sha, target)...)
-			return
+			return false
 		}
 		held.compiled = true
 		if clearUnfinished(); !exists(compilingFile()) { // it stays while a unit could not be taken out
@@ -550,37 +551,70 @@ func execute(job M, jobDir string, pause func()) M {
 			failed = true
 		}
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
+		return false
 	}
 	// Every part is linted before one is compiled, so one build names every lint and type error of the app (Adrian, 23 December 2026: of 50
 	// failed builds 20 had one, and agents fixed them one build at a time).
 	for i, steps := range [][]planStep{lints, built, testing} {
-		compile(steps, i == 2)
-		if other != nil {
-			return other
+		if compile(steps, i == 2) {
+			return M{"status": "moved"}
 		}
 		failed = failed || slices.ContainsFunc(report, stopped)
 		job["failed"], linted = failed, true
 		pause()
 		failed = failed || str(job, "after") != ""
 	}
-	if web {
+	if web && rust {
 		leaveLane() // it is built and tested in one go, and its tests compile nothing
 	}
-	rewrittenOutputs(target, built, report)
+	compiled := slices.Concat(lints, built, testing)
+	if len(tests)+len(packed) > 0 && !failed {
+		proof := buildOutputProof(steps)
+		for _, downstream := range [][]planStep{tests, packed} {
+			for i := range downstream {
+				if step := &downstream[i]; step.Extra.BuildProof != proof {
+					step.Extra.BuildProof, step.Run, step.Hit = proof, true, false
+					step.Key = cacheKey(step.Class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
+				}
+			}
+		}
+	}
+	rewrittenOutputs(target, compiled, report, 0, !failed && slices.ContainsFunc(tests, func(step planStep) bool { return step.Run }))
+	failed = failed || slices.ContainsFunc(report, stopped)
 	// Tests run without the compile lane, so a test step that compiles is refused as it starts to. The standard (P6) reads only the command, and a
 	// changed setting had 30 of 52 app test steps rebuild crates beside another build's compile (ViewRight, HeardRight, 22 December 2026).
-	testEnv := env
+	testEnv, retained := env, map[string]bool{}
 	if !failed && slices.ContainsFunc(tests, func(step planStep) bool { return step.Run }) {
+		for _, step := range testing {
+			if _, c, keep := noRunCommand(step.Cmd); keep {
+				retained[c.key()], retained[c.docKey()] = true, true
+			}
+		}
 		self, _ := os.Executable()
-		testEnv = env.with("GATE_ARRIVED", strconv.FormatInt(arrived.UnixNano(), 10), "GATE_LANE", "test", "RUSTC_WRAPPER", self, "GATE_TRIPWIRE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
+		testEnv = env.with("GATE_ARRIVED", strconv.FormatInt(arrived.UnixNano(), 10), "GATE_LANE", "test", "RUSTC_WRAPPER", self, "RUSTDOC", self, "GATE_TRIPWIRE", "test", "RUST_TEST_THREADS", either(env["RUST_TEST_THREADS"] != "", env["RUST_TEST_THREADS"], jobs))
 	}
-	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target)...)
-	for _, entry := range report {
-		failed = failed || stopped(entry)
-	}
+	report = append(report, runSteps(job, tests, failed, cwd, testEnv, jobDir, ws, sha, target, retained)...)
+	tested := slices.Concat(compiled, tests)
+	rewrittenOutputs(target, tested, report, len(compiled), !failed && job["changed"] == nil && slices.ContainsFunc(packed, func(step planStep) bool { return step.Run }))
+	failed = failed || slices.ContainsFunc(report, stopped)
 	if len(packed) > 0 {
 		failed = failed || job["changed"] != nil // a package is of a commit
-		compile(packed, false)
+		if compile(packed, false) {
+			return M{"status": "moved"}
+		}
+		rewritten := rewrittenOutputs(target, slices.Concat(tested, packed), report, len(tested))
+		for _, row := range report {
+			name := str(row, "name")
+			if !strings.HasPrefix(name, "package:") || row["status"] != "pass" {
+				continue // cached or unstarted packages have no new verdict
+			}
+			if rewritten {
+				row["status"], row["reason"] = "fail", "unsealed-package"
+			} else {
+				seconds, _ := num(row, "seconds")
+				cachePut(str(row, "key"), "package", stepIdent(rkey, ws.ID, name), sha, str(job, "id"), seconds, str(job, "dirty_anchor"))
+			}
+		}
 	}
 	failed = slices.ContainsFunc(report, stopped)
 	if after := str(job, "after"); after != "" && !failed {
@@ -603,32 +637,37 @@ var (
 // Cargo sees the exit code alone. Announcements and results are matched by number, for programs that print at the same time. Only a program's
 // first announcement is its own: a test may start its program again, print through it and end it on purpose.
 func quitTests(log string) string {
-	counted := map[int]int{}
-	for _, m := range testsCounted.FindAllStringSubmatch(log, -1) {
+	// Only a result printed after an announcement can complete it. A nested
+	// program may print extra results before the next retained program starts.
+	counted := map[int][]int{}
+	for _, m := range testsCounted.FindAllStringSubmatchIndex(log, -1) {
 		total := 0
-		for _, n := range m[1:] {
-			v, _ := strconv.Atoi(n)
+		for i := 2; i < len(m); i += 2 {
+			v, _ := strconv.Atoi(log[m[i]:m[i+1]])
 			total += v
 		}
-		counted[total]++
+		counted[total] = append(counted[total], m[0])
 	}
 	programs, announced := testProgram.FindAllStringIndex(log, -1), testsAnnounced.FindAllStringSubmatchIndex(log, -1)
-	of := func(at int) int { // the program whose output this is in
+	of := func(at int) int {
 		return sort.Search(len(programs), func(k int) bool { return programs[k][0] > at }) - 1
 	}
-	for i := len(announced) - 1; i >= 0; i-- { // the result that is missing is of the last one of that number
+	for i := len(announced) - 1; i >= 0; i-- {
 		program := of(announced[i][0])
 		if i > 0 && program >= 0 && of(announced[i-1][0]) == program {
-			continue
+			continue // a test may start its own program again
 		}
 		n, _ := strconv.Atoi(log[announced[i][2]:announced[i][3]])
-		if counted[n]--; counted[n] < 0 {
-			who := "a test program"
-			if program >= 0 {
-				who = strings.TrimPrefix(strings.TrimSpace(log[programs[program][0]:programs[program][1]]), "$ ")
-			}
-			return fmt.Sprintf("%s: %d tests were announced and no result came for them, so this is no pass: a test ended the program itself", who, n)
+		results := counted[n]
+		if len(results) > 0 && results[len(results)-1] > announced[i][0] {
+			counted[n] = results[:len(results)-1]
+			continue
 		}
+		who := "a test program"
+		if program >= 0 {
+			who = strings.TrimPrefix(strings.TrimSpace(log[programs[program][0]:programs[program][1]]), "$ ")
+		}
+		return fmt.Sprintf("%s: %d tests were announced and no result came for them, so this is no pass: a test ended the program itself", who, n)
 	}
 	return ""
 }
@@ -680,59 +719,90 @@ func dropInputs(root string) error {
 }
 
 // Stage verified, passed SHA-256 inputs read-only with the rightkit.gate-inputs/1 manifest. Refuse committed staging paths, links and junctions.
-func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, rkey string, left func() float64) ([]inputRef, string) {
+func stageInputs(repo, sha string, cfg *Config, ws *Workspace, cwd, expected string, left func() float64) (bool, string) {
 	if left() <= 0 { // never staged after the request's time is over (G16, reviewer O24)
-		return nil, "inputs: the request's deadline has passed: nothing was staged"
+		return false, "inputs: the request's deadline has passed: nothing was staged"
 	}
 	refs, err := inputRefs(repo, sha, cfg, ws)
 	if err != nil {
-		return nil, "inputs: " + err.Error()
+		return false, "inputs: " + err.Error()
+	} else if digestOf(refs) != expected {
+		return false, "inputs: the admitted producer proof changed before staging; ask again"
 	}
-	root, at := filepath.Join(cwd, ".gate-inputs"), strings.TrimSuffix(cwd, filepath.FromSlash(ws.Dir))
+	root, at := filepath.Join(cwd, ".gate-inputs"), repo
 	for _, part := range append(strings.Split(path.Clean(ws.Dir), "/"), ".gate-inputs") { // the folder and every folder to it
 		if at = filepath.Join(at, part); part == "." {
 			continue
 		} else if info, err := os.Lstat(at); err == nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-			return nil, "inputs: " + at + " is a link or junction: inputs are staged only in a real folder"
+			return false, "inputs: " + at + " is a link or junction: inputs are staged only in a real folder"
 		}
 	}
-	if tracked, _ := gitRun(repo, nil, "", "ls-tree", "--name-only", sha, "--", path.Join(ws.Dir, ".gate-inputs")); strings.TrimSpace(tracked) != "" {
-		return nil, "inputs: the commit has a .gate-inputs of its own in " + ws.Dir + ", the gate's folder for inputs"
+	if tracked, err := gitRun(repo, nil, "", "ls-tree", "--name-only", sha, "--", path.Join(ws.Dir, ".gate-inputs")); err != nil {
+		return false, "inputs: could not check the reserved folder in the commit: " + err.Error()
+	} else if strings.TrimSpace(tracked) != "" {
+		return false, "inputs: the commit has a .gate-inputs of its own in " + ws.Dir + ", the gate's folder for inputs"
 	} else if info, err := os.Lstat(root); err == nil && (!info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0) {
-		return nil, "inputs: " + root + " is a link, junction or file, not the gate's folder"
+		return false, "inputs: " + root + " is a link, junction or file, not the gate's folder"
 	}
-	if err := dropInputs(root); err != nil {
-		return nil, "inputs: the last job's copies could not be removed: " + err.Error()
+	if i := slices.IndexFunc(refs, func(r inputRef) bool { return r.Sha256 == "" }); i >= 0 {
+		r := refs[i]
+		return false, fmt.Sprintf("input %s of %s has not passed and been stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
+	}
+	if left() <= 0 {
+		return false, "inputs: the request's deadline has passed: nothing was staged"
+	} else if err := dropInputs(root); err != nil {
+		return true, "inputs: the last job's copies could not be removed: " + err.Error()
 	}
 	entries := []M{}
 	for _, r := range refs {
 		dst := filepath.Join(root, r.Workspace, filepath.FromSlash(r.Rel))
 		if in, err := filepath.Rel(root, dst); err != nil || in == ".." || strings.HasPrefix(in, ".."+string(filepath.Separator)) || filepath.IsAbs(in) {
-			return nil, "inputs: " + r.Workspace + "/" + r.Rel + " is not inside .gate-inputs"
-		} else if r.Sha256 == "" {
-			return nil, fmt.Sprintf("input %s of %s has not passed and been stored for commit %s: build %s first", r.Rel, r.Workspace, sha[:12], r.Workspace)
-		} else if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return nil, "inputs: " + err.Error()
+			return true, "inputs: " + r.Workspace + "/" + r.Rel + " is not inside .gate-inputs"
+		} else if left() <= 0 {
+			return true, "inputs: the request's deadline has passed"
 		} else if err := copyFile(p("artifacts", r.Key, filepath.FromSlash(r.Rel)), dst); err != nil {
-			return nil, "inputs: " + err.Error()
+			return true, "inputs: " + err.Error()
 		} else if fileDigest(dst) != r.Sha256 {
-			return nil, fmt.Sprintf("input %s of %s is not what was stored (sha256 %s)", r.Rel, r.Workspace, r.Sha256)
+			return true, fmt.Sprintf("input %s of %s is not what was stored (sha256 %s)", r.Rel, r.Workspace, r.Sha256)
 		} else if err := os.Chmod(dst, 0o555); err != nil {
-			return nil, "inputs: " + err.Error()
+			return true, "inputs: " + err.Error()
 		}
 		entries = append(entries, M{"workspace": r.Workspace, "rel": r.Rel, "sha256": r.Sha256})
 	}
-	if err := writeJSON(filepath.Join(root, "manifest.json"), M{"schema": "rightkit.gate-inputs/1", "commit": sha, "entries": entries}); err != nil {
-		return nil, "inputs: " + err.Error()
+	if left() <= 0 {
+		return true, "inputs: the request's deadline has passed"
+	} else if err := writeJSON(filepath.Join(root, "manifest.json"), M{"schema": "rightkit.gate-inputs/1", "commit": sha, "entries": entries}); err != nil {
+		return true, "inputs: " + err.Error()
 	}
-	return refs, ""
+	return true, ""
+}
+
+// targetStep records only what the live target contains. A cached verdict and a retained seal are checked separately.
+func targetStep(marker string, step planStep, key string) error {
+	if step.Class == "test" {
+		return nil
+	}
+	last := readJSON(marker)
+	if key != "" {
+		if last == nil {
+			last = M{}
+		}
+		last[step.Name] = key
+	} else if last == nil {
+		return nil
+	} else {
+		delete(last, step.Name)
+	}
+	return writeJSON(marker, last)
 }
 
 // stopped says a step failed, or never started because the request's time was over: neither run is a pass.
-func stopped(entry M) bool { return entry["status"] == "fail" || entry["reason"] == "over-deadline" }
+func stopped(entry M) bool {
+	return entry["status"] == "fail" || entry["reason"] == "over-deadline" || entry["reason"] == "cancelled"
+}
 
 func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir string,
-	ws *Workspace, sha, target string) []M {
+	ws *Workspace, sha, target string, retained ...map[string]bool) []M {
 	report, repo := []M{}, str(job, "repo")
 	tree, _ := treeOf(repo, sha)
 	for n, step := range steps {
@@ -746,33 +816,30 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 		case !step.Run: // named with the job that passed it, for admission to follow (SSOT D10)
 			entry["status"], entry["passed_in"] = "cached", str(readJSON(cachePath(step.Key)), "job")
 		default:
-			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
-			if step.Class != "test" {
-				marker := filepath.Join(target, ".gate-last-built.json")
-				if last := readJSON(marker); last != nil {
-					delete(last, step.Name)
-					if err := writeJSON(marker, last); err != nil {
-						entry["status"], entry["tail"] = "fail", "could not invalidate target pass: "+err.Error()
-						report = append(report, entry)
-						failed = true
-						continue
-					}
-				}
-			}
-			remove(cachePath(step.Key))
-			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath)) // a test that had failed long ago could not be seen (Legion, 22 December 2026)
-			if capFor(job, ws) < 1 {
-				entry["status"], entry["reason"], entry["tail"] = "not-run", "over-deadline", "the request's time (G16) ran out before this step started"
+			if cancelled := endOnStop && stopping.Load(); cancelled || capFor(job, ws) < 1 {
+				entry["status"], entry["reason"] = "not-run", either(cancelled, "cancelled", "over-deadline")
+				entry["tail"] = either(cancelled, "the gate was told to stop before this step started", "the request's time (G16) ran out before this step started")
 				report = append(report, entry)
 				failed = true
 				continue
 			}
-			if step.Class == "package" || step.Class == "build" && len(step.Outputs) > 0 { // an earlier archive must not stand in for one this step fails to write
-				if err := clearOutputs(target, step.Outputs); err != nil {
-					entry["status"], entry["reason"], failed = "fail", err.Error(), true
-					report = append(report, entry)
-					continue
-				}
+			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
+			marker := filepath.Join(target, ".gate-last-built.json")
+			if err := settled(func() error { return os.Remove(cachePath(step.Key)) }); err != nil && !os.IsNotExist(err) {
+				entry["status"], entry["tail"] = "fail", "could not invalidate cached pass: "+err.Error()
+			} else if err := targetStep(marker, step, ""); err != nil {
+				entry["status"], entry["tail"] = "fail", "could not invalidate target pass: "+err.Error()
+			}
+			if entry["status"] == "fail" {
+				report = append(report, entry)
+				failed = true
+				continue
+			}
+			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath)) // a test that had failed long ago could not be seen (Legion, 22 December 2026)
+			if err := clearOutputs(target, step.Outputs); err != nil {           // a prior output cannot stand in for one this running step does not make
+				entry["status"], entry["reason"], failed = "fail", err.Error(), true
+				report = append(report, entry)
+				continue
 			}
 			activePath := p("jobs", str(job, "id"), "active.json")
 			_ = writeJSON(activePath, M{"name": step.Name, "cmd": step.Cmd, "key": step.Key, "log": logPath})
@@ -785,7 +852,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			var seconds float64
 			var timedOut, handled bool
 			if cargo && step.Class == "test" {
-				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws))
+				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws), retained...)
 			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && isLint.MatchString(step.Cmd) {
 				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
 			}
@@ -794,52 +861,51 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
-			entry["log"], entry["crates"] = logPath, crateCount(logPath)
-			problem := ""
+			stepLog, problem := readText(logPath), ""
+			entry["log"], entry["crates"] = logPath, crateCount(stepLog)
 			ok := code == 0
 			// A file that changed under the build, whoever changed it, does not end it: what it makes can be used. It is of no one set of files, so
 			// this step and the ones after it store no pass. The file is left as it is: it may be somebody's work.
-			if edited, err := folderDiffers(repo, tree); err != nil { // fail closed: what cannot be verified is not a pass
+			if edited, err := folderDiffers(repo, tree, 0); err != nil { // fail closed: what cannot be verified is not a pass
 				ok, problem = false, "the gate could not compare the folder with the files of this run after this step, so no pass was stored: "+err.Error()
 			} else if len(edited) > 0 {
 				job["changed"] = edited
 			}
 			mixed := job["changed"] != nil
 			if ok && compilesTests.MatchString(step.Cmd) {
-				problem = quitTests(readText(logPath))
+				problem = quitTests(stepLog)
 				ok = problem == ""
 			}
 			if ok && keep {
 				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
+				if problem == "" && !testExesKept(target, step.Cmd, true) {
+					problem = "the retained test output could not be verified"
+				}
 				ok = problem == ""
 			}
 			if ok && !mixed {
-				problem = copyOutputs(target, step)
+				if err := targetStep(marker, step, step.Key); err != nil {
+					problem = "could not persist target pass: " + err.Error()
+				} else if problem = copyOutputs(target, step); problem != "" {
+					if err := targetStep(marker, step, ""); err != nil {
+						problem += "; could not retract target pass: " + err.Error()
+					}
+				}
 				ok = problem == ""
-			}
-			if ok && !mixed && step.Class != "test" {
-				last := readJSON(filepath.Join(target, ".gate-last-built.json"))
-				if last == nil {
-					last = M{}
-				}
-				last[step.Name] = step.Key
-				if err := writeJSON(filepath.Join(target, ".gate-last-built.json"), last); err != nil {
-					ok, problem = false, "could not persist target pass: "+err.Error()
-				}
 			}
 			if ok && mixed {
 				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", job["changed"]
 			} else if ok {
-				cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds,
-					keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
+				if step.Class != "package" { // publish a new package verdict only after the phase's product seals are checked
+					cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds, str(job, "dirty_anchor"))
+				}
 				entry["status"] = "pass"
 			} else {
 				failed = true
 				noteUnfinished()
-				entry["status"] = "fail"
-				entry["exit"] = code
-				entry["timed_out"] = timedOut
-				entry["tail"] = either(problem != "", problem, logTail(logPath)) + changedNote(job, "\nfiles changed while this ran, which may be why: ")
+				stepFailure(entry, code, timedOut)
+				files, _ := job["changed"].([]string)
+				entry["tail"] = either(problem != "", problem, logTail(logPath)) + either(len(files) > 0, "\nfiles changed while this ran, which may be why: "+someOf(files), "")
 			}
 		}
 		if s := stored(step); s != nil && (entry["status"] == "pass" || entry["status"] == "cached") {
@@ -848,12 +914,6 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 		report = append(report, entry)
 	}
 	return report
-}
-
-// changedNote names the files that changed under a job, after what is given, or is "".
-func changedNote(job M, before string) string {
-	files, _ := job["changed"].([]string)
-	return either(len(files) > 0, before+someOf(files), "")
 }
 
 // Match pkg-config only inside Cargo build-script stderr. A compiler diagnostic can quote the same text.

@@ -1,55 +1,43 @@
-# Releasing the gate
+# Releasing Gate
 
-A release is a GitHub Release on `bogusyogi/rustright`: five native archives, an installer for each OS, and a signed manifest. `right-release.config.mjs` (`VERSION`) names the version. The tag is `v<VERSION>`.
+Gate releases are GitHub releases on `bogusyogi/rustright`. The version in
+`qualification-gate/src/cli.go` determines the release tag `v<VERSION>`.
 
-## Local release (the default)
+## Local release
 
-Signing credentials live on the Mac and the Dell, so the release runs from the Mac:
+1. Qualify the exact clean commit on Mac and Dell with Gate. Build and test
+   RightKit's `r2-upload-go` on both machines at the same clean RightKit commit.
+   Use the verified Gate executable and the Gate home for each repository on
+   each machine. A qualified pilot can run in place without installation.
+2. Run the driver on the Mac with the explicit paths and file hashes below.
+   The default mode checks Mac receipts without signing or publishing.
+   ```sh
+   python3 tools/release-local.py \
+     --sha <GATE_SHA> --rightkit <RIGHTKIT_SHA> --version <VERSION> \
+     --mac-gate <MAC_GATE_PATH> --mac-gate-sha256 <MAC_GATE_SHA256> \
+     --mac-rustright-home <MAC_GATE_HOME> --mac-rightkit-home <MAC_RIGHTKIT_HOME> \
+     --dell-gate <DELL_GATE_PATH> --dell-gate-sha256 <DELL_GATE_SHA256> \
+     --dell-rustright-home <DELL_GATE_HOME> --dell-rightkit-home <DELL_RIGHTKIT_HOME>
+   ```
+3. With release authorization, add `--prepare` to build, sign, notarize and
+   prepare the assets in a unique scratch folder. Add `--publish` instead to
+   create the GitHub release after verification.
+4. Install only from the published GitHub release after builds have drained.
+   Verify the installed signature and `gate version`.
 
-1. Bump `VERSION` in `right-release.config.mjs` and `version` in `qualification-gate/src/cli.go`. Merge to `main`.
-2. On `main`, at `origin/main`, with a clean tree, build the commit: `gate build . --commit <sha> --workspace qualification-gate-src`. Build the same commit on the Dell too. The release refuses to run without both stored passes.
-3. Run `node tools/release-local.mjs`. Add `--no-upload` for a dry run that does everything but create the release.
+The named `gate-release-natives` workspace builds one target at a time.
+Ordinary runs build the host native only. The driver sets a validated
+`GATE_RELEASE_TARGET` for each requested cross-build, verifies the linked
+Gate receipts & copies each sealed product before the next build. Each target
+keeps its own Gate home in scratch. The driver rechecks all five products
+& the full qualification receipt before signing the release manifest.
 
-The driver does, in order:
+RightKit's Go `right-package` and `right-direct` own signing, notarization,
+archives, SBOMs, provenance, catalog, installers and manifest signing. The
+Windows signing operation runs in the signed-in desktop session. The Mac
+Keychain supplies the manifest key through a pipe. No workspace binary is
+installed. See `docs/rules/release-signing.md` and
+`docs/rules/ssh-server-access.md` in the workspace for session troubleshooting.
 
-| Step | Where | What |
-| --- | --- | --- |
-| Build | Mac | `go build` of the five natives (`-trimpath -buildvcs=false -X main.commit=<sha>`, `CGO_ENABLED=0`) from a clean worktree of the commit |
-| Sign and notarize | Mac | `sign-macos.mjs` (Developer ID `6KLGD3LLKF`, hardened runtime), then `notarize-macos.mjs --no-staple` with the `apple-dev-notary` keychain profile |
-| Sign and finalize | Dell, over `ssh win` | `tools/release-dell.ps1`: `sign-windows.mjs` on `gate.exe` (Microsoft Artifact Signing), then `direct-release finalize`. Fresh temp folder, removed after |
-| Manifest signature | Mac | `release-manifest.sig`, ECDSA P-256, with `signReleaseManifestPosix`, verified against the key pinned in the config |
-| Check | Mac | every asset against `checksums.json`; every archive present |
-| Upload | Mac | `gh release create v<VERSION> --target <sha>` with everything except the two bootstrap publication plans |
-
-All signing goes through `@rightkit/release`; the scripts call no signing tool directly. Nothing persists: the Mac and Dell temp folders are removed even on failure.
-
-### What it needs
-
-- **Mac:** `@rightkit/release` at `/Volumes/D/claude/rightkit/packages/release` (override with `RIGHTKIT_RELEASE_DIR`), the Developer ID identity and the `apple-dev-notary` profile in the login keychain, and `gh` logged in.
-- **Dell:** ssh as `win` (override with `RUSTRIGHT_DELL_HOST`), `D:\Claude\rustright` and `D:\Claude\rightkit` checked out, Microsoft Artifact Signing configured for `sign-windows.mjs`. The driver brings `D:\Claude\rightkit` to the Mac's RightKit commit before signing. Signing never needs `az login`; see below. The driver brings `D:\Claude\rightkit` to the Mac's RightKit commit before signing. Signing never needs `az login`: a `SIGN_WINDOWS_TOKEN_UNAVAILABLE` over SSH means an old signer ran (see `docs/rules/release-signing.md` in the workspace, "Never ask Adrian to az login").
-- **Manifest key:** the Keychain item `rustright-posix-manifest-p256`, account `rustright-posix-ecdsa-v1`, holding the PEM as one line of base64; fallback `~/Library/RustRight/keys/rustright-posix-manifest-p256.pem` (mode 600 in a mode 700 folder). Its public half must equal `POSIX_MANIFEST_SIGNER_PUB` in the config. Never keep a copy under `scratch`.
-
-## Windows signing never needs `az login`
-
-Adrian's Azure sign-in on the Dell has been genuinely missing once (2026-12-12, `C:\Users\adrds\.azure` recreated empty, cause unknown). He was asked to sign in on four other days (2026-10-30, 11-09, 12-18, 12-19); each time the sign-in was fine and the signer ran where it cannot read it. The signer's fallback message and az's own hint both print `az login`: that text is not a diagnosis. Find the cause and fix it; never ask Adrian.
-
-| What you see | Cause | Fix (no login) |
-| --- | --- | --- |
-| Over `ssh win`: code `-2147023888` / `0x80070520`, "a token that does not exist", or "no desktop logon session" | An SSH logon has no desktop session; az's token is readable only in Adrian's desktop logon (as #55 is for pnpm) | Sign with `@rightkit/release` 0.6.109 or later, which runs az and signtool in the desktop session over SSH. An old `D:\Claude\rightkit` on the Dell was the 2026-12-19 failure; `tools/release-dell.ps1` now brings it to the Mac's RightKit commit first |
-| `AccountNotFound`, "Can't find token from MSAL cache", in an agent session on the Dell | A Claude profile redirects `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` under `ClaudeProfiles\…` | Run the signer with the real profile folders (`USERPROFILE=C:\Users\adrds`, `APPDATA`, `LOCALAPPDATA`, `AZURE_CONFIG_DIR=C:\Users\adrds\.azure`) |
-| Token has under 10 minutes left | az refreshes only in its last ~5 minutes | Fixed in 0.6.84: the signer waits for the refresh |
-| `az` is not recognized | az is not on that shell's `PATH` | `%LOCALAPPDATA%\AzureCLI\bin\az.cmd`; the signer adds it |
-| All of the above ruled out **and** `C:\Users\adrds\.azure` has no token (check file times, never contents) | The sign-in is really gone | Only then ask Adrian, once, with that evidence |
-
-## Cloud release
-
-`.github/workflows/release.yml` ("RustRight Direct Release", `workflow_dispatch`, input `release_tag`) runs the same steps in CI. It needs the Apple and Azure signing secrets in the repository settings, which are not set; until they are, it fails at the macOS signing step. Use the local release.
-
-## After release: install and record the home
-
-- **Install only from a published release** (Adrian, 25 December 2026: "installing gate needs publishing", "strictly no installs from workspace"). Never copy or link a binary built in the workspace, a scratch folder or `artifacts` into an install folder. A candidate may be run by its own path to test it, with its own `GATE_HOME`; that is a candidate run, not installed proof. To test the installed Gate: qualify the commit on both machines, publish, install, test, and publish the next version for any fix.
-- **First, let the builds end.** Install while no build runs or waits on that machine (the `asked` folder of the gate home holds no `.json`). A build that began under the old version can call `gate` in a setup step, and the new one does not know its preflight: HeardRight lost a build of 7 minutes to that on 23 December 2026.
-- **Mac:** `curl -fsSL --connect-timeout 5 https://github.com/bogusyogi/rustright/releases/latest/download/install.sh | sh`. For each profile, `~/Library/RustRight/bin/gate version --install-bin --to /Users/adrdsouza/ClaudeProfiles/<name>/Library/RustRight/bin/gate`.
-- **Dell** (interactive session): `irm https://github.com/bogusyogi/rustright/releases/latest/download/install.ps1 | iex`.
-- Verify each: `codesign --verify --strict` on the Mac, `Get-AuthenticodeSignature` on the Dell, then `gate version`.
-- Record the gate home: `gate doctor --set-home /Volumes/D/RustRight/home` (Mac, once for the account), `gate doctor --set-home D:\RustRightGate\home` (Dell). The build folder is fixed in the gate and is not recorded. `gate doctor` prints both.
+The GitHub qualification workflow verifies Gate on Linux, Windows & macOS.
+The local driver publishes the signed release.

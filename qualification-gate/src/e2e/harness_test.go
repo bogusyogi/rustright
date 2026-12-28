@@ -94,7 +94,7 @@ func TestMain(m *testing.M) {
 			}
 			cmdArgs = append(cmdArgs, filepath.Join("testdata", "teststep", "main.go"), filepath.Join("testdata", "teststep", "priority_"+system+".go"))
 		}
-		c := exec.Command("go", cmdArgs...)
+		c := fixtureCommand("go", cmdArgs...)
 		c.Dir = dir
 		c.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
 		if raw, err := c.CombinedOutput(); err != nil {
@@ -307,7 +307,7 @@ func (b *envBox) git(args ...string) string {
 
 func (b *envBox) gitIn(dir string, args ...string) string {
 	b.t.Helper()
-	c := exec.Command("git", args...)
+	c := fixtureCommand("git", args...)
 	c.Dir = dir
 	c.Env = b.envList()
 	raw, err := c.CombinedOutput()
@@ -421,6 +421,9 @@ func planTOML(t *testing.T, cfg any) string {
 			if c[key] != nil {
 				tail.WriteString(key + " = " + tomlList(c[key]) + "\n")
 			}
+		}
+		if c["reads_commit"] == true {
+			tail.WriteString("reads_commit = true\n")
 		}
 		if c["timeout_s"] != nil {
 			tail.WriteString("timeout_s = " + strconv.Itoa(int(c["timeout_s"].(float64))) + "\n")
@@ -586,9 +589,9 @@ func (b *envBox) asProfile(name string) []string {
 		b.t.Fatal(err)
 	}
 	for link, folder := range map[string]string{".cargo": env["CARGO_HOME"], ".rustup": rustup} {
-		make := exec.Command("ln", "-s", folder, filepath.Join(home, link))
+		make := fixtureCommand("ln", "-s", folder, filepath.Join(home, link))
 		if runtime.GOOS == "windows" { // as the Dell's profiles have it
-			make = exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(home, link), folder)
+			make = fixtureCommand("cmd", "/c", "mklink", "/J", filepath.Join(home, link), folder)
 		}
 		if exists(filepath.Join(home, link)) {
 			continue
@@ -665,7 +668,7 @@ func readOr(path string) string {
 
 func (b *envBox) gateOnce(dir string, args ...string) (int, string, string) {
 	b.t.Helper()
-	c := exec.Command(b.bin, args...)
+	c := fixtureCommand(b.bin, args...)
 	c.Dir = dir
 	c.Env = b.envList()
 	var stdout, stderr bytes.Buffer

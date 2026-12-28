@@ -48,20 +48,18 @@ func parseTOML(text string) (map[string]any, error) {
 }
 
 // skip passes spaces and tabs, and with lines also newlines and comments.
-func (p *tomlParser) skip(lines bool) {
+func (p *tomlParser) skip(lines bool) { p.skipSpace(lines, lines) }
+
+func (p *tomlParser) skipSpace(lines, comments bool) {
 	for p.i < len(p.s) {
 		switch c := p.s[p.i]; {
 		case c == ' ' || c == '\t':
 			p.i++
 		case lines && c == '\n':
 			p.i++
-		case c == '#':
-			if !lines {
-				return
-			}
-			for p.i < len(p.s) && p.s[p.i] != '\n' {
-				p.i++
-			}
+		case comments && c == '#':
+			comment, _, _ := strings.Cut(p.s[p.i:], "\n")
+			p.i += len(comment)
 		default:
 			return
 		}
@@ -69,12 +67,7 @@ func (p *tomlParser) skip(lines bool) {
 }
 
 func (p *tomlParser) endOfLine() error {
-	p.skip(false)
-	if p.i < len(p.s) && p.s[p.i] == '#' {
-		for p.i < len(p.s) && p.s[p.i] != '\n' {
-			p.i++
-		}
-	}
+	p.skipSpace(false, true)
 	if p.i < len(p.s) && p.s[p.i] != '\n' {
 		return fmt.Errorf("unexpected %q after a value", p.s[p.i])
 	}
@@ -146,10 +139,7 @@ func descend(from map[string]any, path []string) (map[string]any, error) {
 
 func (p *tomlParser) header() error {
 	array := strings.HasPrefix(p.s[p.i:], "[[")
-	p.i++
-	if array {
-		p.i++
-	}
+	p.i += 1 + either(array, 1, 0)
 	path, err := p.dotted()
 	if err != nil {
 		return err
@@ -182,10 +172,9 @@ func (p *tomlParser) header() error {
 		return fmt.Errorf("the table [%s] is written twice", strings.Join(path, "."))
 	}
 	p.seen[full] = true
-	if next, exists := parent[last]; exists {
-		if _, isTable := next.(map[string]any); !isTable {
-			return fmt.Errorf("%q is already defined and is not a table", last)
-		}
+	next, exists := parent[last]
+	if _, isTable := next.(map[string]any); exists && !isTable {
+		return fmt.Errorf("%q is already defined and is not a table", last)
 	}
 	p.cur, err = descend(parent, []string{last})
 	return err
@@ -304,47 +293,40 @@ func (p *tomlParser) value() (any, error) {
 	switch c := p.s[p.i]; {
 	case c == '"' || c == '\'':
 		return p.str()
-	case c == '[':
+	case c == '[' || c == '{':
+		array := c == '['
+		closing := either(array, byte(']'), byte('}'))
+		var list []any
+		var table map[string]any
+		if array {
+			list = []any{}
+		} else {
+			table = map[string]any{}
+		}
 		p.i++
-		list := []any{}
 		for {
 			p.skip(true)
-			if p.i >= len(p.s) {
+			if array && p.i >= len(p.s) {
 				return nil, fmt.Errorf("an unterminated array")
 			}
-			if p.s[p.i] == ']' {
+			if p.i < len(p.s) && p.s[p.i] == closing {
 				p.i++
-				return list, nil
+				return either[any](array, list, table), nil
 			}
-			v, err := p.value()
-			if err != nil {
-				return nil, err
-			}
-			list = append(list, v)
-			p.skip(true)
-			if p.i < len(p.s) && p.s[p.i] == ',' {
-				p.i++
-			} else if p.i >= len(p.s) || p.s[p.i] != ']' {
-				return nil, fmt.Errorf("an array's items are separated by commas")
-			}
-		}
-	case c == '{':
-		p.i++
-		table := map[string]any{}
-		for {
-			p.skip(true)
-			if p.i < len(p.s) && p.s[p.i] == '}' {
-				p.i++
-				return table, nil
-			}
-			if err := p.pair(table); err != nil {
+			if array {
+				v, err := p.value()
+				if err != nil {
+					return nil, err
+				}
+				list = append(list, v)
+			} else if err := p.pair(table); err != nil {
 				return nil, err
 			}
 			p.skip(true)
 			if p.i < len(p.s) && p.s[p.i] == ',' {
 				p.i++
-			} else if p.i >= len(p.s) || p.s[p.i] != '}' {
-				return nil, fmt.Errorf("an inline table's pairs are separated by commas")
+			} else if p.i >= len(p.s) || p.s[p.i] != closing {
+				return nil, fmt.Errorf("%s", either(array, "an array's items are separated by commas", "an inline table's pairs are separated by commas"))
 			}
 		}
 	}

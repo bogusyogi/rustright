@@ -116,6 +116,14 @@ func TestJourneyWhatIsStored(t *testing.T) {
 		for name, change := range map[string]func(rows []any) []any{
 			"one outcome twice, the other gone": func(rows []any) []any { rows[1].(map[string]any)["name"] = "test:1"; return rows },
 			"a shorter list":                    func(rows []any) []any { return rows[:1] },
+			"valid step name with the wrong executable input key": func(rows []any) []any {
+				rows[0].(map[string]any)["key"] = strings.Repeat("0", 64)
+				return rows
+			},
+			"valid step name with no executable input key": func(rows []any) []any {
+				delete(rows[0].(map[string]any), "key")
+				return rows
+			},
 		} {
 			var doc map[string]any
 			if err := json.Unmarshal(record, &doc); err != nil {
@@ -129,8 +137,10 @@ func TestJourneyWhatIsStored(t *testing.T) {
 				t.Errorf("%s: %d %v", name, code, got)
 			}
 		}
-		_ = os.WriteFile(path, record, 0o644)
-		if code, doc := stored(t, "--to", "build"); code != 0 {
+		if err := os.WriteFile(path, record, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if code, doc := stored(t, "--to", "build"); code != 0 || doc["tests_status"] != "pass" {
 			t.Errorf("everything put back: %d %v", code, doc)
 		}
 	})
@@ -317,8 +327,10 @@ func TestJourneyWhatIsStored(t *testing.T) {
 			t.Errorf("packaging after a stored build ran %q; the product was %v and is %v", j.noted(), cold, digest())
 		}
 		plan(stepCmd("pass"), "second", j.note("tested"))
-		if j.say(0, build("package", "ws")...); j.noted() != "compiled,tested,first,second" {
-			t.Errorf("another package command ran %q", j.noted())
+		doc = j.ask(0, build("package", "ws")...)
+		if got := j.noted(); got != "compiled,tested,first,tested,second" || digest() != cold ||
+			at(doc, "build", "workspaces", "ws", "steps", 0, "sha256", "bin.txt") != cold {
+			t.Errorf("a new commit must run its test without rebuilding the verified product: steps %q; original %v, stored %v", got, cold, digest())
 		}
 		plan(stepCmd("pass"), "after a failed test", stepCmd("fail", "1"))
 		j.say(1, build("package", "ws")...)
