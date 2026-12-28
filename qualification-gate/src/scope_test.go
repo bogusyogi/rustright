@@ -268,7 +268,8 @@ func TestScopeSize(t *testing.T) {
 	// 26 December 2026: Local Gate qualification adds bounded discovery, exact Cargo selection, runner, artifact & receipt checks.
 	// 28 December 2026: RightKit parallelism. Count the complete scheduler,
 	// Cargo compatibility checks, queue protection and native release ownership.
-	const limit = 12811
+	// Adrian, 28 December 2026: preflight and build name every RightKit package that is not the newest published (pins.go, 13252).
+	const limit = 13252
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"iter"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,6 +45,7 @@ type stageRun struct {
 	hostFault                                      bool     // every failed check failed for want of a program on this machine
 	began, waited                                  float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
 	tries                                          int      // those times
+	pins                                           func() M // the RightKit versions against the newest published, asked for beside the checks; nil when said
 	inLineBefore                                   int64    // of the time in the compile line, what waited counts already
 }
 
@@ -188,6 +190,7 @@ func cmdPreflight(a *parsed) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	run.pins = startPins(run.repo, run.sha)
 	if _, err := run.selected(a.val["workspace"], len(run.cfg.Workspaces) == 1); err != nil { // named as a build names them; one alone names itself
 		return refused(a, err)
 	}
@@ -249,8 +252,23 @@ func (r *stageRun) lockRepo(path, what string) (func(), error) {
 	return lock.release, nil
 }
 
+// sayPins prints the RightKit versions that are not the newest, once, whatever the output format is.
+func (r *stageRun) sayPins() {
+	if r.pins != nil {
+		for _, line := range pinLines(r.pins()) {
+			eprint(line)
+		}
+		r.pins = nil
+	}
+}
+
 func (r *stageRun) reportPreflight(a *parsed) int {
-	a.show(r.preflight, func(M) {
+	reply := maps.Clone(r.preflight) // the stored preflight never holds the pins: they are looked up again on every run
+	if r.pins != nil {
+		reply["pins"] = r.pins()
+	}
+	defer r.sayPins()
+	a.show(reply, func(M) {
 		printRun(M{"commit": r.sha, "repo": r.repo, "steps_from": r.source, "class_a": r.classA, "status": either(r.preflight["status"] == "pass", "", "fail")})
 		if r.lintsAlone() {
 			eprint("the web lints and type checks are no part of preflight: gate build runs them")
@@ -301,6 +319,8 @@ func cmdBuild(a *parsed) int {
 	}
 	defer unclaim()
 	defer leaveLane()
+	run.pins = startPins(run.repo, run.sha)
+	defer func() { run.sayPins() }() // last, where it is read, and of the files that were built
 	var release func()
 	var code int
 	var doc M
@@ -340,6 +360,7 @@ func cmdBuild(a *parsed) int {
 			return refused(a, err)
 		}
 		next.began, next.waited, next.tries = run.began, run.waited, run.tries+1
+		next.pins = startPins(next.repo, next.sha)
 		run, held.rec["commit"] = next, next.sha
 	}
 	a.show(doc, nil)
