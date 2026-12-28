@@ -252,22 +252,25 @@ func (r *stageRun) lockRepo(path, what string) (func(), error) {
 	return lock.release, nil
 }
 
-// sayPins prints the RightKit versions that are not the newest, once, whatever the output format is.
-func (r *stageRun) sayPins() {
-	if r.pins != nil {
-		for _, line := range pinLines(r.pins()) {
-			eprint(line)
-		}
-		r.pins = nil
+// takePins waits for this run's fresh registry answers once. Call after
+// releasing build locks. The answers never enter a stored stage receipt.
+func (r *stageRun) takePins() M {
+	if r.pins == nil {
+		return nil
 	}
+	pins := r.pins()
+	r.pins = nil
+	for _, line := range pinLines(pins) {
+		eprint(line)
+	}
+	return pins
 }
 
 func (r *stageRun) reportPreflight(a *parsed) int {
 	reply := maps.Clone(r.preflight) // the stored preflight never holds the pins: they are looked up again on every run
-	if r.pins != nil {
-		reply["pins"] = r.pins()
+	if pins := r.takePins(); pins != nil {
+		reply["pins"] = pins
 	}
-	defer r.sayPins()
 	a.show(reply, func(M) {
 		printRun(M{"commit": r.sha, "repo": r.repo, "steps_from": r.source, "class_a": r.classA, "status": either(r.preflight["status"] == "pass", "", "fail")})
 		if r.lintsAlone() {
@@ -291,22 +294,41 @@ func cmdBuild(a *parsed) int {
 	if err := notBuiltHere(run.repo); err != nil {
 		return refused(a, err)
 	}
-	to := a.one("to", "build")
-	if to == "package" {
+	if a.one("to", "build") == "package" {
 		if why := needsCommit(run.repo, run.sha, "a package"); why != "" {
 			return refused(a, refusal{why})
 		}
 	}
+	run.pins = startPins(run.repo, run.sha)
+	code, doc, run, preflight := run.buildRequest(a)
+	if preflight {
+		return run.reportPreflight(a)
+	}
+	pins := run.takePins()
+	if doc != nil {
+		if pins != nil {
+			doc["pins"] = pins
+		}
+		a.show(doc, nil)
+	}
+	return code
+}
+
+// buildRequest releases all claims and build locks before the caller waits
+// for registry answers or prints the final result.
+func (run *stageRun) buildRequest(a *parsed) (int, M, *stageRun, bool) {
+	to := a.one("to", "build")
 	defer holdFolder("build", run.repo, run.sha).leave()
 	selected, err := run.selected(a.val["workspace"], false)
 	if err != nil {
-		return refused(a, err)
+		return refused(a, err), nil, run, false
 	}
 	if run.lintsAlone() && to == "build" {
-		return run.lintAlone(a)
+		code, doc, preflight := run.lintAlone(a)
+		return code, doc, run, preflight
 	}
 	if len(selected) == 0 {
-		return refused(a, refusal{"no workspace of this commit builds on this system, so nothing would be built"})
+		return refused(a, refusal{"no workspace of this commit builds on this system, so nothing would be built"}), nil, run, false
 	}
 	if to == "package" {
 		if rest := run.notStoredBeside(selected); len(rest) > 0 {
@@ -315,12 +337,10 @@ func cmdBuild(a *parsed) int {
 	}
 	unclaim, err := held.claimBuild(run.rkey, selected)
 	if err != nil {
-		return refused(a, err)
+		return refused(a, err), nil, run, false
 	}
 	defer unclaim()
 	defer leaveLane()
-	run.pins = startPins(run.repo, run.sha)
-	defer func() { run.sayPins() }() // last, where it is read, and of the files that were built
 	var release func()
 	var code int
 	var doc M
@@ -346,9 +366,9 @@ func cmdBuild(a *parsed) int {
 				err = refusal{folderProblem(run.repo, run.sha)}
 			}
 			if err != nil {
-				return refused(a, err)
+				return refused(a, err), nil, run, false
 			}
-			return run.reportPreflight(a) // Stage 2 does not start on files that failed Stage 1
+			return exitFailed, nil, run, true // Stage 2 does not start on files that failed Stage 1
 		}
 		eprint("files changed before anything was compiled: they are checked and built as they are now")
 		delete(a.val, "commit") // Gate's own, of a detached run
@@ -357,14 +377,13 @@ func cmdBuild(a *parsed) int {
 			selected, err = next.selected(a.val["workspace"], false)
 		}
 		if err != nil {
-			return refused(a, err)
+			return refused(a, err), nil, run, false
 		}
 		next.began, next.waited, next.tries = run.began, run.waited, run.tries+1
 		next.pins = startPins(next.repo, next.sha)
 		run, held.rec["commit"] = next, next.sha
 	}
-	a.show(doc, nil)
-	return code
+	return code, doc, run, false
 }
 
 // lintsAlone is a repository that has web lints and no workspace, here or on another system.
@@ -373,18 +392,19 @@ func (r *stageRun) lintsAlone() bool {
 }
 
 // lintAlone is the build of a repository that has web lints and no workspace: rightsites' ten type checks were run by nothing (24 December 2026).
-func (r *stageRun) lintAlone(a *parsed) int {
+func (r *stageRun) lintAlone(a *parsed) (int, M, bool) {
 	if pass, err := r.preflightInTurn(false); err != nil {
-		return refused(a, err)
+		return refused(a, err), nil, false
 	} else if !pass {
-		return r.reportPreflight(a)
+		return exitFailed, nil, true
 	}
 	steps, ok := r.lint(now()+stepTimeoutS, !a.flag["json"])
 	status := either(ok, "pass", "fail")
-	a.show(M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps}, func(M) {
+	doc := M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps}
+	if !a.flag["json"] {
 		fmt.Println("lints: " + status + ". This repository has no workspace, so nothing was compiled")
-	})
-	return either(ok, exitOK, exitFailed)
+	}
+	return either(ok, exitOK, exitFailed), doc, false
 }
 
 // notStoredBeside is the commit's other workspaces that no build of it has passed. A release asks for every one, which was

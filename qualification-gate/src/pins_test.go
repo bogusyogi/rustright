@@ -55,13 +55,13 @@ func statuses(doc M) map[string]string {
 }
 
 func TestPinsOfEverySourceAreComparedWithWhatIsPublished(t *testing.T) {
-	server := registries(t, map[string]string{
-		"ri/gh/rightkit-shell":       `{"vers":"0.9.8","yanked":false}` + "\n" + `{"vers":"0.9.9","yanked":false}` + "\n" + `{"vers":"0.10.0-rc.1","yanked":false}` + "\n",
-		"ri/gh/rightkit-pill":        `{"vers":"0.4.0","yanked":true}` + "\n" + `{"vers":"0.4.1","yanked":false}` + "\n",
-		"ri/gh/rightkit-early":       `{"vers":"0.2.0-rc.2","yanked":false}` + "\n" + `{"vers":"0.2.0-rc.10","yanked":false}` + "\n",
-		"@rightkit%2ftheme":          `{"dist-tags":{"latest":"0.4.0"},"versions":{"0.3.7":{},"0.3.9":{},"0.4.0":{},"0.5.0":{}}}`,
-		"@rightkit%2ftauri":          `{"dist-tags":{"latest":"0.4.10"},"versions":{"0.4.9":{"deprecated":"broken"},"0.4.10":{}}}`,
-		"kit/rightkit.git/info/refs": "003f1111 refs/tags/0.13.2\n003f2222 refs/tags/0.16.0\n003f2222 refs/tags/0.16.0^{}\n003f3333 refs/tags/v0.2-old\n",
+	registries(t, map[string]string{
+		"ri/gh/rightkit-shell":             `{"vers":"0.9.8","yanked":false}` + "\n" + `{"vers":"0.9.9","yanked":false}` + "\n" + `{"vers":"0.10.0-rc.1","yanked":false}` + "\n",
+		"ri/gh/rightkit-pill":              `{"vers":"0.4.0","yanked":true}` + "\n" + `{"vers":"0.4.1","yanked":false}` + "\n",
+		"ri/gh/rightkit-early":             `{"vers":"0.2.0-rc.2","yanked":false}` + "\n" + `{"vers":"0.2.0-rc.10","yanked":false}` + "\n",
+		"@rightkit%2ftheme":                `{"dist-tags":{"latest":"0.4.0"},"versions":{"0.3.7":{},"0.3.9":{},"0.4.0":{},"0.5.0":{}}}`,
+		"@rightkit%2ftauri":                `{"dist-tags":{"latest":"0.4.10"},"versions":{"0.4.9":{"deprecated":"broken"},"0.4.10":{}}}`,
+		"bogusyogi/rightkit.git/info/refs": "003f1111 refs/tags/0.13.2\n003f2222 refs/tags/0.16.0\n003f2222 refs/tags/0.16.0^{}\n003f3333 refs/tags/v0.2-old\n",
 	})
 	r := newRepo(t)
 	r.write("app/Cargo.lock", cargoLock(appWants, crate("rightkit-shell", "0.9.8"), crate("rightkit-pill", "0.4.0"), crate("rightkit-early", "0.2.0-rc.2"),
@@ -69,7 +69,7 @@ func TestPinsOfEverySourceAreComparedWithWhatIsPublished(t *testing.T) {
 	r.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    dependencies:\n      '@rightkit/theme':\n        specifier: 0.4.0\n        version: 0.4.0(react@19.3.1)\n"+
 		"\npackages:\n\n  '@rightkit/theme@0.4.0':\n    resolution: {integrity: x}\n\n  '@rightkit/theme@0.3.7':\n    resolution: {integrity: x}\n\n  '@rightkit/tauri@0.4.9':\n    resolution: {integrity: x}\n"+
 		"\n  '@rightkit/local@file:../local':\n    resolution: {directory: ../local}\n\nsnapshots:\n\n  '@rightkit/theme@0.4.0(react@19.3.1)': {}\n")
-	r.write("mac/Package.resolved", `{"pins":[{"identity":"rightkit","kind":"remoteSourceControl","location":"`+server.URL+`/kit/rightkit.git","state":{"revision":"c6","version":"0.13.2"}},{"identity":"other","location":"x","state":{"version":"1.0.0"}}],"version":3}`)
+	r.write("mac/Package.resolved", `{"pins":[{"identity":"rightkit","kind":"remoteSourceControl","location":"https://github.com/bogusyogi/rightkit.git","state":{"revision":"c6","version":"0.13.2"}},{"identity":"other","location":"x","state":{"version":"1.0.0"}}],"version":3}`)
 	doc := checkPins(r.dir, r.commit())
 	want := map[string]string{"rightkit-shell 0.9.8": "behind", "rightkit-pill 0.4.0": "withdrawn", "rightkit-early 0.2.0-rc.2": "behind", "rightkit-fork 0.1.0": "other-source",
 		"@rightkit/theme 0.4.0": "current", "@rightkit/theme 0.3.7": "behind", "@rightkit/tauri 0.4.9": "withdrawn", "@rightkit/local file:../local": "other-source", "rightkit 0.13.2": "behind"}
@@ -78,12 +78,12 @@ func TestPinsOfEverySourceAreComparedWithWhatIsPublished(t *testing.T) {
 	}
 	text := strings.Join(pinLines(doc), "\n")
 	for _, line := range []string{
-		"WARNING: 8 of 9 RightKit packages are not on the newest published version",
+		"WARNING: 8 of 9 RightKit pins need review",
 		"app/Cargo.lock: rightkit-shell 0.9.8, newest is 0.9.9\n", // asked for by the app, and no pre-release offered to a release
 		"rightkit-pill 0.4.0 was WITHDRAWN, newest is 0.4.1 (another package asks for it)",
-		"rightkit-early 0.2.0-rc.2, newest is 0.2.0-rc.10 (another",                              // ten is after two
-		"@rightkit/theme 0.3.7, newest is 0.4.0 (breaking), newest compatible is 0.3.9 (another", // 0.5.0 is not npm's latest yet
-		"mac/Package.resolved: rightkit 0.13.2, newest is 0.16.0 (breaking)",
+		"rightkit-early 0.2.0-rc.2, newest is 0.2.0-rc.10 (another",                  // ten is after two
+		"@rightkit/theme 0.3.7, newest is 0.4.0 (different release series) (another", // 0.5.0 is not npm's latest yet
+		"mac/Package.resolved: rightkit 0.13.2, newest is 0.16.0 (different release series)",
 	} {
 		if !strings.Contains(text+"\n", line) {
 			t.Errorf("missing %q in\n%s", line, text)
@@ -102,7 +102,7 @@ func TestFreshPinsAreSaidToBeFreshAndNoPinsSayNothing(t *testing.T) {
 		t.Fatalf("a repository with no RightKit package heard %q", lines)
 	}
 	r.write("Cargo.lock", strings.ReplaceAll(cargoLock(appWants, crate("rightkit-shell", "0.9.9")), "\n", "\r\n"))
-	if lines := pinLines(checkPins(r.dir, r.commit())); !slices.Equal(lines, []string{"all 1 RightKit packages are on the newest published version"}) {
+	if lines := pinLines(checkPins(r.dir, r.commit())); !slices.Equal(lines, []string{"All 1 RightKit pins match their sources"}) {
 		t.Fatalf("got %q", lines)
 	}
 }
