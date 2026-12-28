@@ -493,7 +493,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	if !ok && r.tries < 3 && folderProblem(r.repo, r.sha) != "" {
 		return exitUsage, nil
 	}
-	type part struct {
+	type buildPart struct {
 		job  M
 		next func() (M, bool)
 		done M
@@ -506,7 +506,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			dirtyAnchor = "unborn" // Git, not an empty or missing reflog, established there was no HEAD commit
 		}
 	}
-	parts, jobs := make([]part, len(selected)), make([]M, len(selected))
+	parts, jobs := make([]buildPart, len(selected)), make([]M, len(selected))
 	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.named, " ")
 	for i, ws := range selected {
 		id := newID()
@@ -518,24 +518,21 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 		next, stop := iter.Pull(func(yield func(M) bool) { yield(runWorkspace(job, func() { yield(nil) })) }) // it stops three times: linted, compiled, and its tests compiled
 		defer stop()
-		parts[i], jobs[i] = part{job: job, next: next}, job
+		parts[i], jobs[i] = buildPart{job: job, next: next}, job
 		if !ok {
 			parts[i].done = M{"status": "fail", "steps": lints, "reason": "a lint failed, so nothing was compiled"}
 		}
 	}
 	r.lintTogether(to, either(ok, selected, nil), jobs)
-	// after is the part that failed first, once the build gives the line back: a build that cannot pass went on compiling while others waited,
-	// 123 minutes in one night (Adrian, 23 December 2026). While nobody waits it goes on, so one round names every part's errors: ViewRight
-	// needed three rounds for four (23 December 2026). On GitHub, which has no line, it goes on.
+	// When a build fails, keep diagnosing until another app needs the lane.
+	// Report the first failure even if the waiter arrives during test compilation.
 	after, first, linted := "", "", []string(nil)
-	finish := func(part *part) {
+	finish := func(part *buildPart) {
 		for ok := true; part.done == nil && ok; {
 			part.done, ok = part.next()
 		}
 	}
-	// Each crate is a workspace and its tests take no lock, yet they ran one after another (Adrian, 23 December 2026). Where the repository says
-	// so, parts with only tests left run side by side, the first of them beside the compiles of the other parts' tests: a test of 20 s stood
-	// after them all (RightKit, 25 December 2026). Finish those tests before starting a separate set of Go or Node workers.
+	// Run completed tests beside later test compiles, then drain before Go or Node.
 	ran, tests, budget := make([]chan struct{}, len(selected)), make(chan int, len(selected)), budgetNow()
 	var testers sync.WaitGroup
 	tester := func() {
@@ -573,6 +570,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			}
 			slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(long[b], long[a]) })
 		}
+		advanced := 0
 		for _, i := range order {
 			ws, part := selected[i], &parts[i]
 			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
@@ -581,8 +579,29 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if after == "" && first != "" && compileQueueWaits(laneLock().path+".queue") {
 				after = first
 			}
-			part.job["after"], part.job["deadline"] = after, deadline
-			part.done, _ = part.next()
+			// Admit a library batch only inside the producer's existing lane.
+			// Keep each Cargo environment, target and result private.
+			if turn == 1 && i >= advanced && ok && to == "build" && r.cfg.Parallel && ownLane != nil && held != nil && held.compiled && after == "" && first == "" && len(objs(r.pins["producer_locked"])) > 0 {
+				width := libraryWidth(selected[i:], budget)
+				if width > 1 && !slices.ContainsFunc(parts[i:i+width], func(w buildPart) bool { return w.done != nil || w.job["failed"] == true }) && claimMembers(r.rkey, folderKey(r.repo), packageMembers(r.repo, r.sha, ws)) == "" {
+					clearUnfinished()
+					if !exists(compilingFile()) && writeBytes(compilingFile(), nil) == nil {
+						advanced = i + width
+						var workers sync.WaitGroup
+						for j := i; j < advanced; j++ {
+							w := &parts[j]
+							w.job["library_jobs"], w.job["deadline"] = budget/width, deadline
+							workers.Go(func() { w.done, _ = w.next() })
+						}
+						workers.Wait()
+						remove(compilingFile())
+					}
+				}
+			}
+			if i >= advanced {
+				part.job["after"], part.job["deadline"] = after, deadline
+				part.done, _ = part.next()
+			}
 			deadline, _ = num(part.job, "deadline") // with the time it waited in line
 			if str(part.done, "status") == "moved" {
 				r.waited = deadline - began - stepTimeoutS
