@@ -314,6 +314,60 @@ func TestStandardNoStepListAndNoRust(t *testing.T) {
 	stdExpect(t, r, "[R4]", "a bespoke installer in a repository with no step list")
 }
 
+// RightKit may pack its own Node libraries after removing the Node release tool.
+// Apps in the same checkout must still use the shared release tools.
+func TestStandardRightKitNativeReleaseOwner(t *testing.T) {
+	for _, tc := range []struct{ title, want string }{
+		{"native release tools", "[]"},
+		{"unrelated app", "[R4 R5]"},
+		{"app with only the crate", "[R4 R5]"},
+		{"another module at the same path", "[R4 R5]"},
+		{"unrelated app in the same repository", "[R4 R5]"},
+		{"extra packaging command in an owned package", "[R5]"},
+		{"app pretending to be a library", "[R5]"},
+		{"extra signing script in CI", "[R4]"},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			r := stdApp(t)
+			r.write("right-release.config.mjs", "export default {}\n")
+			r.write("package.json", `{"devDependencies":{"@rightkit/release":"0.6.120-rc.5"}}`+"\n")
+			r.write("packages/ci/package.json", `{"name":"@rightkit/ci","version":"1.0.0"}`)
+			r.write("packages/ci/manifest.mjs", "const signer = 'Azure.CodeSigning.Dlib.dll'\n")
+			r.write("packages/logs/package.json", `{"name":"@rightkit/logs","version":"1.0.0"}`)
+			r.write("crates/rightkit-ownership/Cargo.toml", "[package]\nname = \"rightkit-ownership\"\nversion = \"1.0.0\"\n")
+			for _, tool := range []string{"right-stage", "right-publish"} {
+				if tc.title != "app with only the crate" {
+					r.write(tool+"/go.mod", "module github.com/bogusyogi/rightkit/"+tool+"\n\ngo 1.27.5\n")
+				}
+			}
+			cmd := `pnpm pack --out "$GATE_TARGET_DIR/rightkit-logs.tgz"`
+			switch tc.title {
+			case "unrelated app":
+				r.write("crates/rightkit-ownership/Cargo.toml", "[package]\nname = \"other\"\nversion = \"1.0.0\"\n")
+			case "another module at the same path":
+				r.write("right-stage/go.mod", "module example.org/app\n\ngo 1.27.5\n")
+			case "unrelated app in the same repository":
+				r.write("scripts/sign.ps1", "signtool sign app.exe\n")
+				r.add(".gate.toml", "package = [\"pnpm pack\"]\n")
+			case "extra packaging command in an owned package":
+				cmd += " && pnpm pack"
+			case "app pretending to be a library":
+				r.write("packages/logs/package.json", `{"name":"@example/logs","version":"1.0.0"}`)
+			case "extra signing script in CI":
+				r.write("packages/ci/extra.ps1", "signtool sign app.exe\n")
+			}
+			r.add(".gate.toml", `
+[workspace.logs]
+kind = "node"
+dir = "packages/logs"
+build = ["pnpm run build"]
+package = [{cmd = '`+cmd+`', outputs = ["rightkit-logs.tgz"]}]
+`)
+			stdExpect(t, r, tc.want, tc.title)
+		})
+	}
+}
+
 func TestStandardCommandReadsTheTrackedFilesAsTheyAre(t *testing.T) {
 	r := stdApp(t)
 	r.commit()

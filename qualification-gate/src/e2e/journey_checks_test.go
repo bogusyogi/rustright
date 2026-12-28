@@ -355,6 +355,34 @@ func TestLongStepProgress(t *testing.T) {
 	}
 }
 
+func TestJourneyCompilerQueueIsShared(t *testing.T) {
+	// OD-27 includes the test harness itself. Both disposable binaries
+	// must see the actual fixed machine cache, even under another home.
+	b := newBox(t)
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(me.HomeDir, ".cache", "RustRight")
+	switch runtime.GOOS {
+	case "darwin":
+		if info, err := os.Stat("/Volumes/D"); err == nil && info.IsDir() {
+			want = "/Volumes/D/RustRight/cache"
+		}
+	case "windows":
+		if info, err := os.Stat(`D:\`); err == nil && info.IsDir() {
+			want = `D:\RustRightGate\cache`
+		}
+	}
+	for _, bin := range []string{gateBin, gateAltBin} {
+		b.bin = bin
+		b.env["GATE_CACHE_DIR"] = filepath.Join(b.tmp, "override")
+		if got := b.sharedDir(); got != want {
+			t.Fatalf("fixture cache for %s is %s, want %s", bin, got, want)
+		}
+	}
+}
+
 // What a build step is given, what is said while it runs, and what is left when it ends.
 func TestJourneyWhatABuildStepIsGiven(t *testing.T) {
 	j := newJourney(t)

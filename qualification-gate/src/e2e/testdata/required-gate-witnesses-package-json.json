@@ -1,0 +1,6 @@
+{
+  "GATE-PACKAGE-JSON": [
+    "Reject invalid package manifests in pnpm scope before they can silently remove lint or type checks. Retain valid sibling checks and fixture exclusions.",
+    "TestPackageManifestCannotSilentlyDropChecks"
+  ]
+}

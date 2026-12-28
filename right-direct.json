@@ -1,0 +1,39 @@
+{
+  "product": "rustright",
+  "repository": "bogusyogi/rustright",
+  "minimumBootstrapVersion": "0.6.2",
+  "bootstrapVersion": "0.6.2",
+  "targets": {
+    "linux-arm64": "bin/gate",
+    "linux-x86_64": "bin/gate",
+    "macos-arm64": "bin/gate",
+    "macos-x86_64": "bin/gate",
+    "windows-x86_64": "bin/gate.exe"
+  },
+  "installer": {
+    "windowsRoot": "RustRight/release",
+    "posixRoot": "RustRight/release",
+    "macosTeamId": "6KLGD3LLKF",
+    "posixSigners": [
+      {
+        "id": "rustright-posix-ecdsa-v1",
+        "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEP76iPsuy+mxxZQ/D2/XOaJEqYK1H\n+X5rLDmnNphgWRUpBWc68p3lMyDc0YWRc6ueNMKxPro+vhSAG1BeRTQysA==\n-----END PUBLIC KEY-----\n"
+      }
+    ],
+    "activationArgs": [
+      "version",
+      "--install-bin"
+    ],
+    "postSwapArgs": [
+      "version",
+      "--install-bin"
+    ],
+    "statusArgs": [
+      "version",
+      "--json"
+    ],
+    "expectedStatusKind": "gate-version",
+    "expectedStatus": "complete",
+    "windowsSwitchWaitSeconds": 3600
+  }
+}diff --git a/tools/release-dell.py b/tools/release-dell.py

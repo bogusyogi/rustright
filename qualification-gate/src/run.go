@@ -226,14 +226,25 @@ func detachedDone(c *exec.Cmd, err error) (<-chan struct{}, error) {
 func capture(c *exec.Cmd, timeout time.Duration) (int, string, bool) {
 	deadline := time.Now().Add(timeout)
 	var out strings.Builder
-	c.Stdout, c.WaitDelay = &out, 3*time.Second // a child outside the group may hold the pipe open
+	c.Stdout = &out
+	code, ok := runQuery(c, deadline)
+	if !ok {
+		return 0, "", false
+	}
+	return code, out.String(), true
+}
+
+// Both short queries and streaming discovery own the process tree through
+// exit, cancellation or deadline. The caller owns any explicit pipes.
+func runQuery(c *exec.Cmd, deadline time.Time) (int, bool) {
+	c.WaitDelay = 3 * time.Second
 	tree := ownTree(c)
 	defer tree.close()
 	if endOnStop && stopping.Load() || !time.Now().Before(deadline) {
-		return 0, "", false
+		return 0, false
 	}
 	if err := tree.start(c); err != nil {
-		return 0, "", false
+		return 0, false
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
@@ -262,14 +273,14 @@ wait:
 		case <-done:
 		case <-time.After(30 * time.Second):
 		}
-		return 0, "", false
+		return 0, false
 	}
 	if !time.Now().Before(deadline) {
-		return 0, "", false
+		return 0, false
 	}
 	// An exit status is a completed command. A pipe wait failure leaves output incomplete.
 	if _, exited := waitErr.(*exec.ExitError); waitErr != nil && !exited {
-		return 0, "", false
+		return 0, false
 	}
-	return c.ProcessState.ExitCode(), out.String(), true
+	return c.ProcessState.ExitCode(), true
 }

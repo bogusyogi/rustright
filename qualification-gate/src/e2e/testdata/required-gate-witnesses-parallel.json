@@ -1,0 +1,46 @@
+{
+  "GATE-TEST-TURN": [
+    "Count both waits toward one promotion interval without changing lock order.",
+    "TestTestCompileWaitIncludesTheQueueForItsTurn"
+  ],
+  "GATE-APP-HANDOFF": [
+    "Protect applications already waiting behind the last test compile while allowing promotion before later requests.",
+    "TestPromotedTestCompilesRespectWaitingApps; TestTestTurnAfterProcessExit; TestWaitingAppAtTheSameClockTick"
+  ],
+  "GATE-JOURNEY-CACHE": [
+    "Keep Gate journeys on the same fixed machine queue as app builds. Both harness binaries must ignore cache overrides.",
+    "TestJourneyCompilerQueueIsShared; TestTheBuildFolderIsFixedWhateverTheProfile; TestJourneyWhatABuildStepIsGiven"
+  ],
+  "GATE-NATIVE-OWNER": [
+    "Recognize the tracked native ownership and release tools while rejecting incomplete or unrelated trees.",
+    "TestStandardRightKitNativeReleaseOwner"
+  ],
+  "GATE-PARALLEL-NODE": [
+    "Run independent builds together within a worker budget. Preserve shared directories and sibling dependency order. Never overlap two unbounded Node test runners.",
+    "TestJourneyIndependentNodeWorkspaces; TestIndependentPackagesRespectVersionRanges; TestIndependentPackageBarriers; TestIndependentNodeRunnerInBuild"
+  ],
+  "GATE-PARALLEL-GO": [
+    "Run independent Go modules together with a bounded worker share for each. Keep staged inputs and overlapping workspaces ordered.",
+    "TestJourneyIndependentGoWorkspaces; TestIndependentPackageBarriers"
+  ],
+  "GATE-PARALLEL-CRATES": [
+    "Keep native commands & results separate. Exclude overlapping workspaces across revisions without blocking disjoint work during tests.",
+    "TestIndependentCratesAcrossRevisions; TestIndependentLibraryConstraints; TestIndependentCargoPackagesDoNotOwnTheRepositoryWhileTesting; TestJourneyIndependentCratesKeepSeparateCommands; TestJourneyIndependentCratesReportFailedSibling"
+  ],
+  "GATE-CRATE-ENV": [
+    "Build every library under its own workspace identity in its private target.",
+    "TestJourneyLibrariesKeepTheirBuildEnvironment"
+  ],
+  "GATE-BUILD-STAMP": [
+    "Bind the revision stamp to the source selected for this build.",
+    "TestBuildStampIsTheSelectedCommit"
+  ],
+  "GATE-DISCOVERY-BATCH": [
+    "Read the selected objects through a shared process. Reject unread frames & close both pipes even when a descendant holds a writer.",
+    "TestJourneyFetchAndLockShareOneDiscoveryBatch; TestDiscoveryBatchRejectsAnUnreadBody; TestDiscoveryBatchDoesNotWaitForAnInheritedWriter"
+  ],
+  "GATE-CONTEXT-BINDING": [
+    "Record the environment used to execute the selected steps. Check earlier results against a current context.",
+    "TestSelectedReceiptBindsExecutedContext; TestKeepEarlierRejectsChangedWorkspaceContext"
+  ]
+}

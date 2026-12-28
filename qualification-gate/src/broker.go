@@ -194,28 +194,37 @@ var testTurn *OsLock
 // testsWaitAtMost is how long one such compile lets others go first. Then it takes its run's own place, and the next one starts at the back again.
 var testsWaitAtMost = 30 * time.Minute
 
+// Only an admitted test compiler can have a predecessor whose place
+// affected waiting apps. Generic deferred locks retain normal aging.
+func takeTestTurn(lane *OsLock, came time.Time) string {
+	turn := &OsLock{path: sharedPath("compile-tests.lock")}
+	if why := takeJobLock(turn, M{}, "the compile of another build's tests", 50*time.Millisecond); why != "" {
+		return why
+	}
+	testTurn = turn
+	lane.floor = afterWaitingApps(lane.path+".queue", time.Now().UnixNano())
+	lane.yielded = time.Since(came)
+	return ""
+}
+
 // Time in line is not the request's: its deadline (G16) moves on by the wait, or a build failed because another ran first.
 func takeLane(lane *OsLock, job M) string {
 	if ownLane != nil {
 		return ""
 	}
-	came := now()
-	inLineSince.Store(time.Now().UnixNano())
-	why := ""
+	came, why := time.Now(), ""
+	inLineSince.Store(came.UnixNano())
 	if lane.last {
-		turn := &OsLock{path: sharedPath("compile-tests.lock")}
-		if why = takeJobLock(turn, M{}, "the compile of another build's tests", 50*time.Millisecond); why == "" {
-			testTurn = turn
-		}
+		why = takeTestTurn(lane, came)
 	}
 	if why == "" {
 		why = takeJobLock(lane, M{}, "the machine's compile lane", 50*time.Millisecond)
 	}
-	inLine.Add(time.Now().UnixNano() - inLineSince.Load()) // counted before it ends: a test beside it must not lose this time for a moment
+	inLine.Add(time.Since(came).Nanoseconds()) // counted before it ends: a test beside it must not lose this time for a moment
 	inLineSince.Store(0)
 	liveRuns("asked") // the build in front may have been killed while this one waited: its compiler is ended first
 	if d, ok := num(job, "deadline"); ok {
-		job["deadline"] = d + now() - came
+		job["deadline"] = d + time.Since(came).Seconds()
 	}
 	return why
 }
@@ -392,11 +401,20 @@ func execute(job M, jobDir string, pause func()) M {
 	if err != nil {
 		return failNow("could not read the workspace's inputs: " + err.Error())
 	}
-	jobs := strconv.Itoa(budgetNow())
+	width, _ := job["workers"].(int)
+	jobs := strconv.Itoa(cmp.Or(width, budgetNow()))
 	env := stepEnv(cfg.Env).with(
 		"CARGO_TARGET_DIR", target, "CARGO_BUILD_BUILD_DIR", buildDir(), "CARGO_BUILD_JOBS", jobs, "GATE_JOBS", jobs,
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never").with(goEnv(jobs)...)
+	if width > 0 {
+		// Each participant gets part of one job budget. Otherwise each
+		// Vitest process would request all of the machine's cores.
+		env["GOMAXPROCS"] = jobs
+		if ws.Kind == "node" {
+			env["VITEST_MAX_WORKERS"] = jobs
+		}
+	}
 	// A step list that names an output under release/ or debug/ keeps Cargo's layout without a target: its file would not be where it says.
 	inProfileFolder := func(s Step) bool {
 		return slices.ContainsFunc(s.Outputs, func(o string) bool { return strings.HasPrefix(o, "release/") || strings.HasPrefix(o, "debug/") })
@@ -546,7 +564,7 @@ func execute(job M, jobDir string, pause func()) M {
 		pause()
 		failed = failed || str(job, "after") != ""
 	}
-	if web {
+	if web && rust {
 		leaveLane() // it is built and tested in one go, and its tests compile nothing
 	}
 	compiled := slices.Concat(lints, built, testing)

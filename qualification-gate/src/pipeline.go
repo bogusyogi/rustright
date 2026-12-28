@@ -153,7 +153,6 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	ids := map[string][][2]string{} // asked of git once for each set of reads
 	verdictTree := sync.OnceValue(func() string { tree, _ := treeOf(repo, sha); return tree })
 	for _, class := range classes {
-		extra.Revision = either(class == "package", sha, "")
 		if class == "test" {
 			extra.Builds, extra.BuildProof = digestOf(builds), buildOutputProof(steps)
 		}
@@ -161,6 +160,8 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			continue
 		}
 		for n, step := range ws.steps(class) {
+			// A build may stamp a binary before packaging. The same tree can have several commits.
+			extra.Revision = either(class == "package" || strings.Contains(strings.ToUpper(step.Cmd), "GATE_COMMIT"), sha, "")
 			reads := readsOf(step)
 			for _, path := range built {
 				if class == "test" && !slices.Contains(reads, path) {

@@ -68,7 +68,57 @@ func ownedStep(node any) string {
 }
 
 // standardRulesID is in the row's cache key: raise it when a rule changes what passes.
-const standardRulesID = "gate-standard/5"
+const standardRulesID = "gate-standard/7"
+
+// Only the shared generator may name the platform signing tools. Presence
+// of the release modules does not make every other script a release tool.
+func nativeRightKit(files map[string]bool, read func(string) string) bool {
+	const owner = "crates/rightkit-ownership/Cargo.toml"
+	if !files[owner] {
+		return false
+	}
+	for _, tool := range []string{"right-stage", "right-publish"} {
+		mod := tool + "/go.mod"
+		if !files[mod] {
+			return false
+		}
+		line, _, _ := strings.Cut(strings.TrimSpace(read(mod)), "\n")
+		if strings.TrimSpace(line) != "module github.com/bogusyogi/rightkit/"+tool {
+			return false
+		}
+	}
+	doc, err := discover.ParseTOML(read(owner))
+	pkg, _ := doc["package"].(map[string]any)
+	return err == nil && pkg["name"] == "rightkit-ownership"
+}
+
+func rightKitPackage(read func(string) string, id string) bool {
+	var manifest struct{ Name string }
+	return path.Base(id) == id && id != "." && id != ".." && !strings.Contains(id, `\`) &&
+		json.Unmarshal([]byte(read("packages/"+id+"/package.json")), &manifest) == nil && manifest.Name == "@rightkit/"+id
+}
+
+// These library archives are not app installers. Filter only a manifest's
+// own pnpm pack steps, leaving all other app and package rules in force.
+func allowLibraryArchives(conf map[string]any, read func(string) string) {
+	workspaces, _ := conf["workspace"].(map[string]any)
+	for id, value := range workspaces {
+		w, _ := value.(map[string]any)
+		steps, _ := w["package"].([]any)
+		if len(steps) == 0 || w["kind"] != "node" || w["dir"] != "packages/"+id || !rightKitPackage(read, id) {
+			continue
+		}
+		out := "rightkit-" + id + ".tgz"
+		if !slices.ContainsFunc(steps, func(step any) bool {
+			item, _ := step.(map[string]any)
+			outputs, _ := item["outputs"].([]any)
+			cmd, _ := item["cmd"].(string)
+			return len(outputs) != 1 || outputs[0] != out || (cmd != `pnpm pack --out "$GATE_TARGET_DIR/`+out+`"` && cmd != `pnpm pack --out "%GATE_TARGET_DIR%\`+out+`"`)
+		}) {
+			delete(w, "package")
+		}
+	}
+}
 
 // stdReviewedScript is the one build script allowed to run git: RightKit's crates/rightkit-context-runtime/build.rs, by its reviewed bytes.
 const stdReviewedScript = "b6818d60ab51c8fa3b96bd7edaaa0a3b0c4a59a04062cdb61a959f6de3494d71"
@@ -231,6 +281,8 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		}
 	}
 	all := slices.Sorted(maps.Keys(files))
+	releaseTools := files["qualification-gate/src/main.go"] || files["packages/release/release.mjs"]
+	native := nativeRightKit(files, read)
 	committed := func(p string) bool {
 		p = strings.Trim(path.Clean(p), "/")
 		return files[p] || slices.ContainsFunc(all, func(f string) bool { return strings.HasPrefix(f, p+"/") })
@@ -375,12 +427,13 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		if script && !data && stdCode(body, stdTarget) {
 			say("R3", "%s names target/release: what a build made is found through CARGO_TARGET_DIR or the gate's outputs", rel)
 		}
-		// R4: signing, notarization and installers are @rightkit/release's; RightKit and the gate itself are their home.
+		// R4: signing, notarization and installers belong to RightKit.
 		// Legion's three pre-0.6.104 signing scripts are grandfathered only until its direct-release migration (BUILD-PACKAGING-STANDARD §5).
 		legionLegacySign := files["cmd/legion/main.go"] && (rel == ".github/workflows/go.yml" || rel == "scripts/ci/sign_macos.sh" || rel == "scripts/ci/sign_windows.ps1")
 		swiftRightLegacySign := files["packages/SwiftRightBridge/guard/rightkit-pin.json"] && (rel == ".github/workflows/release-candidate.yml" || rel == "scripts/release/finalize.mjs" || strings.HasPrefix(rel, "qualification/") || strings.HasPrefix(rel, "factory/"))
-		if script && !legionLegacySign && !swiftRightLegacySign && (path.Ext(rel) != ".json" || strings.HasPrefix(base, "tauri")) && path.Ext(rel) != ".rs" && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] && stdCode(body, stdBespoke) {
-			say("R4", "%s runs %s itself: signing, notarization and installers go through @rightkit/release", rel, stdBespoke.FindString(body))
+		ciGenerator := native && rel == "packages/ci/manifest.mjs" && rightKitPackage(read, "ci")
+		if script && !ciGenerator && !legionLegacySign && !swiftRightLegacySign && (path.Ext(rel) != ".json" || strings.HasPrefix(base, "tauri")) && path.Ext(rel) != ".rs" && !releaseTools && stdCode(body, stdBespoke) {
+			say("R4", "%s runs %s itself: signing, notarization and installers go through RightKit release tools", rel, stdBespoke.FindString(body))
 		}
 	}
 	if rust && !pinned {
@@ -393,7 +446,10 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	ready := slices.ContainsFunc(all, func(name string) bool { // R5 holds for apps on @rightkit/release 0.6.120 or later
 		return slices.Contains([]string{"right-release.config.json", "right-release.config.mjs"}, path.Base(name)) && discover.RightKitReady(read, path.Dir(name))
 	})
-	if owned := ownedStep(conf); owned != "" && ready && !files["packages/release/release.mjs"] && !files["qualification-gate/src/main.go"] {
+	if ready && native {
+		allowLibraryArchives(conf, read)
+	}
+	if owned := ownedStep(conf); owned != "" && ready && !releaseTools {
 		say("R5", ".gate.toml names %q: the gate derives the unsigned app build from right-release.config and the journeys build from journeys.toml; an app declares no package step; delete it", owned)
 	}
 	// R1 (rustright#35): a local package left in a lock file after its manifest was removed. The commit's packages are its manifests outside fixture folders and every crate

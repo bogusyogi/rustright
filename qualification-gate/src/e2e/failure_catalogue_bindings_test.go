@@ -14,6 +14,8 @@ import (
 // evidence. The initial cohort came unchanged from 429e900d.
 var gateWitnessCohorts = []struct{ name, digest string }{
 	{"required-gate-witnesses.json", "7a4b6268aeb7d235ca53ccc21b040f24106eb8540ad3c692fb8d3f3097ca47a8"},
+	{"required-gate-witnesses-package-json.json", "2b861531a991ab9105d3e33368dff0817993514436d59cb2dae0227b4790d504"},
+	{"required-gate-witnesses-parallel.json", "7dc4ccd6e2e761664999a2b408ea1640b4c3baa43da20074b5fd1b99844a45ac"},
 }
 
 // An entry requires owner approval and a coverage reference for the updated

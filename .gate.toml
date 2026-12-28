@@ -1,3 +1,4 @@
+env = ["GATE_RELEASE_TARGET"]
 # The gate's own step list. Native manifests give the rest.
 exclude = ["qualification-gate/fixture-app", "qualification-gate/sample-app"]
 
@@ -21,3 +22,14 @@ tests = [
 [ci]
 workflow = "consolidated-gate-qualification.yml"
 ref = "main"
+
+# Explicit release workspace. The default builds the host native. The release
+# driver sets GATE_RELEASE_TARGET to build one target per request.
+[workspace.gate-release-natives]
+dir = "qualification-gate/release"
+kind = "go"
+toolchain = "go1.27.5"
+systems = ["macos"]
+extra_reads = ["qualification-gate/src", "qualification-gate/sample-app"]
+build = [{ cmd = 'sh build.sh "$GATE_COMMIT"', outputs = ["gate"] }]
+tests = ['test -s "$GATE_TARGET_DIR/gate"']

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -35,9 +36,11 @@ func (f *lockFault) lasting() error {
 
 // OsLock holds one native handle. The kernel releases it if the process dies.
 type OsLock struct {
-	path   string
-	last   bool // it goes behind everyone who waits, whenever its run came
-	handle lockHandle
+	path    string
+	last    bool          // it goes behind everyone who waits, whenever its run came
+	yielded time.Duration // time already spent waiting for the single test compile turn
+	floor   int64         // an admitted test compiler must stay behind these earlier app tickets
+	handle  lockHandle
 	lockFault
 }
 
@@ -73,6 +76,33 @@ func acquireSoon(lock *OsLock) bool {
 // every app for each crate they compile, ran out of their hour twice, and kept a finished fix from the Dell for four hours (23 December 2026).
 var arrived, turns = arrival(time.Now(), os.Getenv("GATE_ARRIVED")), atomic.Int64{}
 
+// Only one test compiler may join the compile queue. On admission,
+// protect the apps already there: they might have waited behind the
+// previous test compiler, even if it died or ran an older Gate. Take one
+// snapshot so later arrivals cannot keep pushing back a promoted test.
+func afterWaitingApps(dir string, back int64) int64 {
+	waiting, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return back // an unreadable queue is no reason to jump ahead
+	}
+	for i := len(waiting) - 1; i >= 0; i-- {
+		name := waiting[i].Name()
+		id, _, ok := strings.Cut(name, "-")
+		ns, err := strconv.ParseInt(id, 10, 64)
+		if ok && err == nil && len(id) == 20 && ns > 0 && ns < 1<<63-1 {
+			// The app may be from the same clock tick, plus its turn counter.
+			// Only live tickets set the floor, so stale files cannot extend it.
+			ticket := &OsLock{path: filepath.Join(dir, name)}
+			if ticket.acquire() {
+				ticket.discardTicket()
+				continue
+			}
+			return ns + 1
+		}
+	}
+	return 0
+}
+
 func arrival(came time.Time, parent string) time.Time {
 	ns, err := strconv.ParseInt(parent, 10, 64)
 	if since := came.UnixNano() - ns; err != nil || since < 0 || since > int64(2*stepTimeoutS)*1e9 {
@@ -90,7 +120,7 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 	ticketAt := func(place int64) *OsLock {
 		return &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", place, os.Getpid()))}
 	}
-	mine := ticketAt(either(l.last, came.UnixNano(), arrived.UnixNano()+turns.Add(1)))
+	mine := ticketAt(either(l.last, max(l.floor, came.UnixNano()), arrived.UnixNano()+turns.Add(1)))
 	var noTicket lockHandle
 	acquireSoon(mine)
 	drop := func() {
@@ -99,10 +129,10 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 		}
 	}
 	return func() bool {
-			if l.last && time.Since(came) > testsWaitAtMost { // it has let the others go first for long enough
+			if l.last && l.yielded+time.Since(came) >= testsWaitAtMost {
 				l.last = false
 				drop()
-				mine = ticketAt(arrived.UnixNano() + turns.Add(1))
+				mine = ticketAt(max(l.floor, arrived.UnixNano()+turns.Add(1)))
 				acquireSoon(mine)
 			}
 			if mine.handle == noTicket && !mine.acquire() {

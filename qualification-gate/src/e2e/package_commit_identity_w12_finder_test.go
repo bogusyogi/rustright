@@ -48,3 +48,42 @@ func TestPackageReceiptCannotReuseAnArchiveOfAnotherCommit(t *testing.T) {
 		t.Errorf("qualified new revision %s with archive %q and steps %q: %v", next, got, j.noted(), result)
 	}
 }
+
+// Gate stamps its own binary in a build step. An unchanged input tree
+// authorizes reuse of a plain producer, but a stamp names one revision.
+func TestBuildStampIsTheSelectedCommit(t *testing.T) {
+	j := newJourney(t)
+	j.write("src.txt", "same inputs\n")
+	target := filepath.Join(j.home, "builds", stageKey(t, j.envBox), "out", "app")
+	stamp := filepath.Join(target, "stamp")
+	j.plan(planOf(nil, space("app", map[string]any{
+		"build": []any{
+			makes(j.note("plain")+" && "+stepCmd("made", "artifact", "same producer bytes"), "artifact"),
+			makes(j.note("stamp")+" && "+stepCmd("env", stamp, "GATE_COMMIT"), "stamp"),
+		},
+		"tests": []string{j.note("tested")},
+	})))
+	first := j.commit("build the first revision")
+	build := []string{"build", "--workspace", "app"}
+	j.ask(0, build...)
+	j.ask(0, build...)
+	if got := readText(t, stamp); got != first || j.noted() != "plain,stamp,tested" {
+		t.Fatalf("first stamp %q, want %q and exactly one build and test, saw %q", got, first, j.noted())
+	}
+	j.git("commit", "-q", "--allow-empty", "-m", "new revision of identical sources")
+	next := j.git("rev-parse", "HEAD")
+	if next == first || j.git("rev-parse", first+"^{tree}") != j.git("rev-parse", next+"^{tree}") {
+		t.Fatal("expected different revisions of one tree")
+	}
+	result := j.ask(0, build...)
+	if got := readText(t, stamp); got != next || result["commit"] != next {
+		t.Errorf("build reported %v for %s, stamp still %q", result["commit"], next, got)
+	}
+	j.ask(0, build...)
+	if got := j.noted(); got != "plain,stamp,tested,stamp,tested" {
+		t.Errorf("revision change must rerun the stamp and its test once, saw %q", got)
+	}
+	if code, doc := gateJSON(t, j.envBox, "stored", "--workspace", "app", "--to", "build"); code != 0 || doc["commit"] != next {
+		t.Errorf("no stored build on the selected revision: %v", doc)
+	}
+}

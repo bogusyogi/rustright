@@ -1,0 +1,179 @@
+package main
+
+import (
+	"encoding/json"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+type nodeManifest struct {
+	Name                                                                  string
+	Dependencies, DevDependencies, PeerDependencies, OptionalDependencies map[string]string
+	Scripts                                                               map[string]string
+}
+type nodePackageSet struct {
+	sha   string
+	known bool
+	names map[string]bool
+	byDir map[string]nodeManifest
+}
+
+// pnpm can link a sibling even when the dependency is an ordinary
+// version range. Resolve the package names from this exact tree once.
+func (r *stageRun) nodePackageSet() *nodePackageSet {
+	if r.nodePackages != nil && r.nodePackages.sha == r.sha {
+		return r.nodePackages
+	}
+	set := &nodePackageSet{sha: r.sha, names: map[string]bool{}, byDir: map[string]nodeManifest{}}
+	r.nodePackages = set
+	files, blobs, err := commitFiles(r.repo, r.sha)
+	if err != nil {
+		return set
+	}
+	reader := &blobReader{repo: r.repo, blobs: blobs}
+	defer reader.close()
+	for _, w := range r.cfg.Workspaces {
+		dir := cleanOrDot(w.Dir)
+		file := path.Join(dir, "package.json")
+		if w.Kind != "node" || !files[file] {
+			continue
+		}
+		var m *nodeManifest
+		if json.Unmarshal([]byte(reader.read(file)), &m) != nil || m == nil {
+			return set
+		}
+		set.byDir[dir] = *m
+		if m.Name != "" {
+			set.names[m.Name] = true
+		}
+	}
+	set.known = reader.err == nil
+	return set
+}
+
+var testScript = regexp.MustCompile(`\btest\b`)
+
+// A workspace may build a sibling's dist during setup. Keep those setups,
+// package jobs, staged inputs and consumers outside the independent sets.
+func (r *stageRun) separatePackage(ws *Workspace) bool {
+	if ws.Kind != "go" && ws.Kind != "node" || len(ws.Inputs) != 0 || cleanOrDot(ws.Dir) == "." {
+		return false
+	}
+	for _, step := range ws.Setup {
+		if ws.Kind != "node" || step.Cmd != "pnpm install --frozen-lockfile --ignore-scripts --offline" {
+			return false
+		}
+	}
+	for _, list := range [][]Step{ws.B, ws.Build, ws.Tests} {
+		for _, step := range list {
+			if namesCargo.MatchString(step.Cmd) {
+				return false
+			}
+		}
+	}
+	if ws.Kind == "go" {
+		return true
+	}
+	for _, list := range [][]Step{ws.B, ws.Build} {
+		if slices.ContainsFunc(list, func(s Step) bool { return strings.Contains(s.Cmd, "--test") }) {
+			return false
+		}
+	}
+	set := r.nodePackageSet()
+	if !set.known {
+		return false
+	}
+	m, ok := set.byDir[cleanOrDot(ws.Dir)]
+	if !ok {
+		// An explicitly named script folder has no package lifecycle.
+		return len(ws.Setup) == 0 && onlyNodeCommands(ws)
+	}
+	for _, deps := range []map[string]string{m.Dependencies, m.DevDependencies, m.PeerDependencies, m.OptionalDependencies} {
+		for name, spec := range deps {
+			if set.names[name] || strings.HasPrefix(spec, "npm:") || strings.HasPrefix(spec, "workspace:") || strings.HasPrefix(spec, "link:") || strings.HasPrefix(spec, "file:") || strings.HasPrefix(spec, "portal:") {
+				return false
+			}
+		}
+	}
+	uncapped := strings.Contains(m.Scripts["test"], "--test")
+	if uncapped {
+		for _, list := range [][]Step{ws.B, ws.Build} {
+			if slices.ContainsFunc(list, func(s Step) bool { return testScript.MatchString(s.Cmd) }) {
+				return false
+			}
+		}
+	}
+	for name, cmd := range m.Scripts {
+		if name != "test" && (strings.Contains(cmd, "--test") || uncapped && testScript.MatchString(cmd)) {
+			return false
+		}
+		if strings.Contains(cmd, "--filter") || strings.Contains(cmd, "../") || strings.Contains(cmd, `..\`) || namesCargo.MatchString(cmd) {
+			return false
+		}
+	}
+	return true
+}
+
+// Node's built-in test runner ignores the Vitest worker limit, and
+// --test-concurrency is not allowed in NODE_OPTIONS. Keep the builds
+// parallel but run these test phases alone, without rewriting scripts.
+func (r *stageRun) exclusiveNodeTests(w *Workspace) bool {
+	if w.Kind != "node" || len(w.Tests) == 0 {
+		return false
+	}
+	if slices.ContainsFunc(w.Tests, func(s Step) bool { return strings.Contains(s.Cmd, "--test") }) {
+		return true
+	}
+	manifest := r.nodePackageSet().byDir[cleanOrDot(w.Dir)]
+	return strings.Contains(manifest.Scripts["test"], "--test")
+}
+
+func onlyNodeCommands(ws *Workspace) bool {
+	for _, list := range [][]Step{ws.B, ws.Build, ws.Tests} {
+		for _, step := range list {
+			if !strings.HasPrefix(step.Cmd, "node ") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func packageConflict(a, b *Workspace) bool {
+	overlap := func(x, y string) bool {
+		x, y = strings.ToLower(cleanOrDot(x)), strings.ToLower(cleanOrDot(y))
+		return x == "." || y == "." || x == y || strings.HasPrefix(x, y+"/") || strings.HasPrefix(y, x+"/")
+	}
+	reads := func(w *Workspace, d string) bool {
+		if slices.ContainsFunc(w.Reads, func(s string) bool { return overlap(s, d) }) {
+			return true
+		}
+		for _, list := range [][]Step{w.Setup, w.B, w.Build, w.Tests} {
+			for _, step := range list {
+				if slices.ContainsFunc(step.Reads, func(s string) bool { return overlap(s, d) }) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return overlap(a.Dir, b.Dir) || reads(a, b.Dir) || reads(b, a.Dir)
+}
+
+// A wave never jumps over an earlier writer. Setup runs in order before
+// the workers resume beyond their first pause. No worker owns a Cargo lane.
+func (r *stageRun) packageWidth(list []*Workspace, budget int) int {
+	if budget < 2 || len(list) < 2 {
+		return 1
+	}
+	n := 0
+	for _, w := range list[:min(len(list), budget, 4)] {
+		if !r.separatePackage(w) || slices.ContainsFunc(list[:n], func(v *Workspace) bool { return packageConflict(w, v) }) {
+			break
+		}
+		n++
+	}
+	return max(1, n)
+}

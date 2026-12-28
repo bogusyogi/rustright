@@ -203,24 +203,24 @@ const lintInstall = "--config.strict-dep-builds=false install --frozen-lockfile"
 // lint in .gate.toml, some did not, and a lint error cost them a full compile. A day in preflight was a mistake: "Preflight is
 // strictly non compile" (Adrian, 23 December 2026). installs is what the lints need first: one setup step for each lockfile, so that no two of them install into one folder at once.
 func (f *finder) lintChecks() (checks []outCheck, installs []any) {
-	config, sharedDone := "", false
+	config, sharedDone, installed := "", false, map[string]bool{}
 	for _, name := range f.all {
 		if path.Base(name) == "rightkit-lint.json" && !f.ignored(path.Dir(name)) && !f.excluded(path.Dir(name), "") && (config == "" || len(name) < len(config)) {
 			config = name
 		}
 	}
-	installed := map[string]bool{}
 	for _, name := range f.all {
 		dir := path.Dir(name)
 		if path.Base(name) != "package.json" || f.ignored(dir) || f.excluded(dir, cargoID(dir)) {
 			continue
 		}
 		var pkg struct{ Scripts, Dependencies, DevDependencies map[string]string }
-		manifest := f.read(name)
-		if json.Unmarshal([]byte(manifest), &pkg) != nil {
-			continue
-		}
 		at, lock, _ := f.above(dir, "pnpm-lock.yaml")
+		manifest := f.read(name)
+		if err := json.Unmarshal([]byte(manifest), &pkg); lock != "" && (err != nil || strings.TrimSpace(manifest) == "null") {
+			f.unread = fmt.Errorf("%s is invalid, so its lint and type checks cannot be discovered", name)
+			return
+		}
 		has := func(dep string) bool { return pkg.Dependencies[dep]+pkg.DevDependencies[dep] != "" }
 		cmd := either(pkg.Scripts["lint"] != "", "pnpm run lint", "")
 		for _, own := range lintConfigs {

@@ -134,3 +134,35 @@ func TestDiscoveryBatchPreservesTheFollowingFrameAfterAnEmptyBlob(t *testing.T) 
 		})
 	}
 }
+
+// Real Git can still have a full pipe of data after discovery rejects a
+// header. Closing the reader must release the writer without burning the
+// rest of the lock or fetch deadline.
+func TestDiscoveryBatchRejectsAnUnreadBody(t *testing.T) {
+	repo := initFetchRepo(t, map[string]string{"large": strings.Repeat("x", 4<<20)})
+	id, err := gitLine(repo, "rev-parse", "HEAD:large")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = strings.TrimSpace(id)
+	blobTexts.Delete(id)
+	b := &blobReader{repo: repo, deadline: now() + 10, blobs: map[string]string{"large": id}}
+	// Omit the size and type from the header without changing the body.
+	c := exec.Command(gitProgram(), "-C", repo, "cat-file", "--batch=%(objectname)")
+	c.Env = gitEnv(nil)
+	b.startBatch(c)
+	if b.err != nil {
+		t.Fatal(b.err)
+	}
+	text := b.read("large")
+	b.close()
+	if text != "" || b.err == nil || !strings.Contains(b.err.Error(), id) {
+		t.Fatalf("wanted malformed header from Git, got %d bytes, %v", len(text), b.err)
+	}
+	if c.ProcessState == nil || now() >= b.deadline {
+		t.Fatalf("unread body kept the writer open until its deadline: %v", c.ProcessState)
+	}
+	if _, ok := blobTexts.Load(id); ok {
+		t.Fatal("malformed reply was cached")
+	}
+}

@@ -31,7 +31,8 @@ func resultDigest(rkey, tree, name string) string {
 
 // stageRun is what Stage 1 settles about a commit.
 type stageRun struct {
-	preflightReceipt string // exact admitted bytes, kept with the build instead of the mutable latest slot
+	nodePackages     *nodePackageSet // manifest identities for this run's source tree
+	preflightReceipt string          // exact admitted bytes, kept with the build instead of the mutable latest slot
 
 	repo, sha, tree, rkey, source, preflightDigest string
 	trunk                                          string // origin/main when the checks were asked, for a list whose checks read history
@@ -214,22 +215,13 @@ func (r *stageRun) preflightInTurn(must bool) (bool, error) {
 	return err == nil && r.preflight["status"] == "pass", err
 }
 
-// lockBuilds is one build at a time of the repository's Rust, and of each of its Go workspaces: each has an outputs folder of its own. A build of
-// Go alone waits only for one that builds the same workspace. The locks are taken in one order, so two builds never wait for each other.
+// The repository locks cover shared outputs through the test & result phases.
+// Cargo still takes the account's single compile lane for every Rust compile.
 func (r *stageRun) lockBuilds(selected []*Workspace) (func(), error) {
 	asked := now() // repository contention counts as waiting, not working (build and ci)
 	r.began = either(r.began == 0, asked, r.began)
 	defer func() { r.waited += now() - asked }()
-	var paths []string
-	for _, ws := range selected {
-		if ws.Kind == "go" {
-			paths = append(paths, p("builds", r.rkey, "go-"+ws.ID+".lock"))
-		}
-	}
-	slices.Sort(paths)
-	if slices.ContainsFunc(selected, func(ws *Workspace) bool { return ws.Kind != "go" }) {
-		paths = append([]string{p("builds", r.rkey, "stage.lock")}, paths...)
-	}
+	paths := r.buildLockPaths(selected)
 	var held []func()
 	release := func() {
 		for _, free := range held {
@@ -496,7 +488,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	// Each crate is a workspace and its tests take no lock, yet they ran one after another (Adrian, 23 December 2026). Where the repository says
 	// so, parts with only tests left run side by side, the first of them beside the compiles of the other parts' tests: a test of 20 s stood
-	// after them all (RightKit, 25 December 2026). One that builds here (node, go, a package) runs alone, after every one of these.
+	// after them all (RightKit, 25 December 2026). Finish those tests before starting a separate set of Go or Node workers.
 	ran, tests, budget := make([]chan struct{}, len(selected)), make(chan int, len(selected)), budgetNow()
 	var testers sync.WaitGroup
 	tester := func() {
@@ -587,11 +579,43 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		part := &parts[i]
 		if ran[i] != nil {
 			<-ran[i] // answered for and printed in the order they were named
-		} else {
+		} else if part.done == nil {
 			testers.Wait()
-			part.job["after"], part.job["deadline"] = after, deadline
-			finish(part)
-			deadline, _ = num(part.job, "deadline")
+			width := 1
+			if ok && r.cfg.Parallel && to == "build" && after == "" {
+				width = r.packageWidth(selected[i:], budget)
+			}
+			if width == 1 {
+				part.job["after"], part.job["deadline"] = after, deadline
+				finish(part)
+				deadline, _ = num(part.job, "deadline")
+			} else {
+				wave := parts[i : i+width]
+				for j := range wave {
+					w := &wave[j]
+					w.job["after"], w.job["deadline"], w.job["workers"] = after, deadline, budget/width
+					w.done, _ = w.next()
+					if str(w.done, "status") == "moved" {
+						r.waited = deadline - began - stepTimeoutS
+						return exitUsage, nil
+					}
+				}
+				var group sync.WaitGroup
+				for j := range wave {
+					w := &wave[j]
+					if w.done == nil && r.exclusiveNodeTests(selected[i+j]) {
+						// Resume through the build pause only. The tests
+						// below still run once, in the requested order.
+						group.Go(func() { w.done, _ = w.next() })
+					} else {
+						group.Go(func() { finish(w) })
+					}
+				}
+				group.Wait()
+				for j := range wave {
+					finish(&wave[j])
+				}
+			}
 		}
 		leaveLane()
 		result := part.done
@@ -906,8 +930,14 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 			steps = append(steps, row)
 		}
 		ok = ok && str(result, "status") == "pass"
+		// Bind the exact context that keyed the executed steps. Probing
+		// again could relabel an earlier build after an environment change.
+		identity := str(result, "toolchain")
+		if identity == "" {
+			identity = r.receiptContext(ws)
+		}
 		space := M{"kind": either(ws.Kind == "", "cargo", ws.Kind), "status": either(ok, "pass", "fail"), "steps": steps,
-			"context_digest": r.receiptContext(ws)}
+			"context_digest": identity}
 		if reason := str(result, "reason"); reason != "" {
 			space["reason"] = reason
 		}

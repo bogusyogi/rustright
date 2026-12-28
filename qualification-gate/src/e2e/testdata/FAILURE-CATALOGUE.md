@@ -15,3 +15,11 @@ L242 records the loss of a regression suite without making Gate fail. `failures.
 ## Scope
 
 The first cohort is **440 shipped RustRight IDs**, not the complete acceptance universe. The separate authoritative inputs have **292 archive observations** and **411 official Orthic IDs**, and their union with the Gate catalogue has **444 IDs**. Official IDs L321, L322, L326 and L328 are missing from the shipped catalogue: they are explicitly unresolved, not silently waived by this freeze. Their admission, the 33 Gate-only rows and the seven differing shared rows require separate scope and witness disposition. Nothing in this guard marks the release, rules, Legion or native product journeys as executed.
+
+## Package discovery addition, 27 December 2026
+
+Adrian’s 1b regression check request covers the malformed RightKit package manifest at 5607e40a, repaired by a379e320. Gate discovery accepted both revisions before this change. GATE-PACKAGE-JSON binds the new check to TestPackageManifestCannotSilentlyDropChecks. This separate cohort leaves the initial 440 obligations and witnesses intact. Its presence records the requirement only.
+
+## Parallel package controls, 28 December 2026
+
+This cohort records eleven obligations covering queue contention, the OD-27 machine folder rule, package scheduling, RightKit release tooling, source identity, discovery & receipt integrity. It leaves both prior cohorts unchanged. A witness identifies a test to run. It cannot establish whether that test passed, a faster build or historical prevention.
