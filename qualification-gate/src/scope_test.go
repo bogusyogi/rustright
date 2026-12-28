@@ -286,7 +286,8 @@ func TestScopeSize(t *testing.T) {
 	// 28 December 2026: include consumer pin admission, native staged lock resolution,
 	// independent release tags, producer identity proof and transactional refresh.
 	// Include Go command quoting and fetching archives before offline preflight.
-	const limit = 16732
+	// Concurrent registry timings and exact pnpm release-age selectors.
+	const limit = 16862
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

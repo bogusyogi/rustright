@@ -364,5 +364,59 @@ func refreshNPMDeclarations(file, text string, latest map[string]string) (string
 		e := edits[i]
 		text = text[:e.start] + e.value + text[e.end:]
 	}
+	if path.Base(file) == "pnpm-workspace.yaml" {
+		text = refreshNPMAges(text, latest)
+	}
 	return text, nil
+}
+
+// A frozen install checks the release age even after a successful lock-only
+// solve. Advance only existing, exact first-party selectors. Never create an
+// exception for a new name, a range, a wildcard or a trust policy.
+func refreshNPMAges(text string, latest map[string]string) string {
+	active := false
+	lines := strings.SplitAfter(text, "\n")
+	for i, line := range lines {
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		if line[0] != ' ' {
+			key, value, _, ok := npmYAMLPair(trim)
+			active = ok && key == "minimumReleaseAgeExclude" && value == ""
+			continue
+		}
+		if !active || !strings.HasPrefix(trim, "- ") {
+			continue
+		}
+		_, raw, _, ok := npmYAMLPair("item: " + strings.TrimSpace(trim[2:]))
+		if !ok || len(raw) < 2 || raw[0] != '\'' && raw[0] != '"' {
+			continue
+		}
+		body := raw[1 : len(raw)-1]
+		if !strings.HasPrefix(body, "@rightkit/") {
+			continue
+		}
+		_, versions, ok := strings.Cut(body[1:], "@")
+		if !ok {
+			continue
+		}
+		name := strings.TrimSuffix(body, "@"+versions)
+		v := latest[name]
+		if !publicNPM.MatchString(name) || !wholeVer.MatchString(v) {
+			continue
+		}
+		advance := true
+		for _, part := range strings.Split(versions, "||") {
+			part = strings.TrimSpace(part)
+			if !wholeVer.MatchString(part) || part == v {
+				advance = false
+				break
+			}
+		}
+		if advance {
+			lines[i] = strings.Replace(line, raw, raw[:len(raw)-1]+" || "+v+raw[len(raw)-1:], 1)
+		}
+	}
+	return strings.Join(lines, "")
 }

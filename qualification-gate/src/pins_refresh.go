@@ -60,7 +60,7 @@ func (r *stageRun) preparePins(a *parsed, seconds int) (*stageRun, int) {
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
 		r.pins = observePins(r.repo, r.sha)
-		if r.pins["status"] == "current" {
+		if r.pins["status"] == "current" && len(objs(r.pins["age_updates"])) == 0 {
 			return r, exitOK
 		}
 		next, err = r.refreshPins(a, deadline)
@@ -124,6 +124,14 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 			if str(row, "latest") != "" {
 				file := str(row, "lock")
 				plan.rows[file] = append(plan.rows[file], row)
+				if path.Base(file) == "pnpm-lock.yaml" {
+					// The package may be a transitive dependency. Its age
+					// selector belongs to the workspace that owns this lock.
+					workspace := path.Join(path.Dir(file), "pnpm-workspace.yaml")
+					if files[workspace] {
+						plan.rows[workspace] = append(plan.rows[workspace], row)
+					}
+				}
 				continue
 			}
 		}
@@ -133,6 +141,19 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 		if err := plan.prepare(file); err != nil {
 			return nil, err
 		}
+	}
+	// A lock already at latest can still lack the precise age entry needed
+	// by the frozen install. Repair it without asking pnpm to rewrite a lock.
+	for _, item := range objs(r.pins["age_updates"]) {
+		file := str(item, "file")
+		text, err := plan.disk(file)
+		if err != nil {
+			return nil, err
+		}
+		if edited, ok := plan.after[file]; ok {
+			text = edited
+		}
+		plan.after[file] = refreshNPMAges(text, map[string]string{str(item, "name"): str(item, "version")})
 	}
 	if err := plan.resolve(!a.flag["dry-run"]); err != nil {
 		return nil, err

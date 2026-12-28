@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const pinProject = "packages:\n  RightKitSwift:\n    url: https://github.com/bogusyogi/rightkit\n    exactVersion: '0.13.2' # retain\n"
@@ -348,5 +349,56 @@ func TestPinRetiredPublisherStopsWithRemovalAdvice(t *testing.T) {
 	doc := checkPins(r.dir, r.commit())
 	if statuses(doc)["@rightkit/release 0.6.121"] != "retired" || !strings.Contains(strings.Join(pinLines(doc), "\n"), "remove") {
 		t.Fatalf("old publisher retained: %v", doc)
+	}
+}
+
+func TestPinCurrentLockRepairsARecentExactAgeSelector(t *testing.T) {
+	for _, age := range []time.Duration{time.Hour, 48 * time.Hour} {
+		t.Run(age.String(), func(t *testing.T) {
+			date := time.Now().Add(-age).UTC().Format(time.RFC3339)
+			registries(t, map[string]string{
+				"bogusyogi/rightkit.git/info/refs": pinGitTags,
+				"@rightkit%2freact-shell":          fmt.Sprintf(`{"dist-tags":{"latest":"0.9.6"},"versions":{"0.9.6":{}},"modified":"%s","time":{"0.9.6":"%s"}}`, date, date),
+			})
+			r := refreshConsumer(t)
+			r.write("ios/project.yml", strings.Replace(pinProject, "0.13.2", "0.16.0", 1))
+			work := "minimumReleaseAgeExclude:\n  - '@rightkit/react-shell@0.8.1'\ntrustPolicy: no-downgrade\n"
+			manifest := `{"dependencies":{"@rightkit/react-shell":"0.9.6"}}`
+			lock := "lockfileVersion: '9.0'\npackages:\n  '@rightkit/react-shell@0.9.6':\n    resolution: {integrity: x}\n"
+			r.write("hub/package.json", manifest)
+			r.write("hub/pnpm-lock.yaml", lock)
+			r.write("hub/pnpm-workspace.yaml", work)
+			r.commit()
+			var reply M
+			stagedJSON = &reply
+			cmd := func(preview bool) M {
+				t.Helper()
+				reply = nil
+				args := []string{r.dir, "--rightkit", "--json"}
+				if preview {
+					args = append(args, "--dry-run")
+				}
+				if code := cmdLock(args); code != exitOK || str(reply, "status") != "pass" {
+					t.Fatalf("exit %d: %v", code, reply)
+				}
+				return reply
+			}
+			want := work
+			if age < 24*time.Hour {
+				want = strings.Replace(work, "0.8.1'", "0.8.1 || 0.9.6'", 1)
+			}
+			preview := cmd(true)
+			edits, typed := preview["would_update"].([]string)
+			if !typed || (want != work && !reflect.DeepEqual(edits, []string{"hub/pnpm-workspace.yaml"})) || (want == work && len(edits) != 0) || r.git("status", "--porcelain") != "" {
+				t.Fatalf("incorrect age preview or unexpected edits: %v", preview)
+			}
+			cmd(false)
+			if readText(filepath.Join(r.dir, "hub/pnpm-workspace.yaml")) != want || readText(filepath.Join(r.dir, "hub/pnpm-lock.yaml")) != lock || readText(filepath.Join(r.dir, "hub/package.json")) != manifest {
+				t.Fatal("age update changed the wrong files")
+			}
+			if files, ok := cmd(true)["would_update"].([]string); !ok || len(files) != 0 {
+				t.Fatal("age update was not idempotent")
+			}
+		})
 	}
 }

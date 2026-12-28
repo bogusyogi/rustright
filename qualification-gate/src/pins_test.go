@@ -71,6 +71,17 @@ func TestPinsOfEverySourceAreComparedWithWhatIsPublished(t *testing.T) {
 		"\n  '@rightkit/local@file:../local':\n    resolution: {directory: ../local}\n\nsnapshots:\n\n  '@rightkit/theme@0.4.0(react@19.3.1)': {}\n")
 	r.write("mac/Package.resolved", `{"pins":[{"identity":"rightkit","kind":"remoteSourceControl","location":"https://github.com/bogusyogi/rightkit.git","state":{"revision":"c6","version":"0.13.2"}},{"identity":"other","location":"x","state":{"version":"1.0.0"}}],"version":3}`)
 	doc := checkPins(r.dir, r.commit())
+	timings, ok := doc["registry_seconds"].(map[string]float64)
+	seconds, _ := doc["seconds"].(float64)
+	discovery, _ := doc["discovery_seconds"].(float64)
+	if !ok || len(timings) != 3 || discovery <= 0 || seconds < discovery {
+		t.Fatalf("no timing for the three publication sources: %v, discovery %fs, total %fs", timings, discovery, seconds)
+	}
+	for _, source := range []string{"crate", "npm", "swift"} {
+		if elapsed := timings[source]; elapsed <= 0 || discovery+elapsed > seconds {
+			t.Errorf("%s completion outside the registry interval: %v", source, timings)
+		}
+	}
 	want := map[string]string{"rightkit-shell 0.9.8": "behind", "rightkit-pill 0.4.0": "withdrawn", "rightkit-early 0.2.0-rc.2": "behind", "rightkit-fork 0.1.0": "other-source",
 		"@rightkit/theme 0.4.0": "current", "@rightkit/theme 0.3.7": "behind", "@rightkit/tauri 0.4.9": "withdrawn", "@rightkit/local file:../local": "other-source", "rightkit 0.13.2": "behind"}
 	if got := statuses(doc); !reflect.DeepEqual(got, want) || str(doc, "status") != "stale" {

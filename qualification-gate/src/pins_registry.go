@@ -10,11 +10,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // published records only what the public source actually returned. Go's
 // latest endpoint does not enumerate all historical versions.
 type published struct {
+	released  time.Time // publication of the latest npm version, when an exact age selector needs it
 	offered   []string
 	withdrawn map[string]bool
 	latest    string
@@ -58,7 +60,7 @@ func (one pin) registryKind() string {
 	return one.kind
 }
 
-func askRegistry(ctx context.Context, one pin) (says published) {
+func askRegistry(ctx context.Context, one pin, dates ...bool) (says published) {
 	says.withdrawn = map[string]bool{}
 	fail := func(why string) published { return published{why: why} }
 	var address, accept string
@@ -73,6 +75,9 @@ func askRegistry(ctx context.Context, one pin) (says published) {
 			return fail("invalid npm name")
 		}
 		address, accept = npmRegistry+strings.Replace(one.name, "/", "%2f", 1), "application/vnd.npm.install-v1+json"
+		if len(dates) > 0 && dates[0] {
+			accept = "application/json"
+		}
 	case "swift":
 		repo, ok := rightKitSwiftURL(one.source)
 		if !ok {
@@ -114,6 +119,7 @@ func askRegistry(ctx context.Context, one pin) (says published) {
 		var doc struct {
 			Tags     map[string]string `json:"dist-tags"`
 			Versions map[string]struct{ Deprecated any }
+			Time     map[string]string
 		}
 		if json.Unmarshal(raw, &doc) != nil || wholeVer.FindStringSubmatch(doc.Tags["latest"]) == nil {
 			return fail("invalid npm registry response or latest tag")
@@ -126,6 +132,7 @@ func askRegistry(ctx context.Context, one pin) (says published) {
 			says.withdrawn[version] = row.Deprecated != nil && row.Deprecated != false && row.Deprecated != ""
 		}
 		says.latest, says.complete = doc.Tags["latest"], true
+		says.released, _ = time.Parse(time.RFC3339, doc.Time[says.latest])
 		if !slices.Contains(says.offered, says.latest) || says.withdrawn[says.latest] {
 			return fail("npm latest tag does not name an available version")
 		}

@@ -52,6 +52,7 @@ func (r *stageRun) admitPins() bool {
 }
 
 func checkPins(repo, sha string, staged ...map[string]string) M {
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), pinsWait)
 	defer cancel()
 	deadline := now() + pinsWait.Seconds()
@@ -81,6 +82,7 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 		return unknown("could not establish dependency discovery scope")
 	}
 	var pins []pin
+	ageRules := map[string]string{}
 	for file := range blobs {
 		if !include(file) {
 			continue
@@ -92,6 +94,9 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 				return unknown("dependency discovery was interrupted")
 			}
 			text := read(file)
+			if path.Base(file) == "pnpm-workspace.yaml" && strings.Contains(text, "minimumReleaseAgeExclude") {
+				ageRules[path.Join(path.Dir(file), "pnpm-lock.yaml")] = text
+			}
 			if strings.Contains(strings.ToLower(text), "rightkit") || strings.Contains(text, "\\u") {
 				pins = append(pins, lockedPins(file, text)...)
 			}
@@ -126,16 +131,37 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 		}
 		return one.registryKind() + "\x00" + one.name + "\x00" + one.source
 	}
-	answers := map[string]*published{}
-	pending := make(chan pin, len(pins))
+	// Launch the public sources together. A large Cargo lock must not
+	// consume the deadline before the Go proxy or Git tag query even starts.
+	type request struct {
+		published
+		source   string
+		finished float64
+	}
+	// Abbreviated npm metadata omits publication times. Only ask for the
+	// full document if a workspace has a matching, incomplete exact selector.
+	dates := map[string]bool{}
+	for _, one := range pins {
+		if rules := ageRules[one.lock]; rules != "" && one.kind == "npm" && refreshNPMAges(rules, map[string]string{one.name: one.version}) != rules {
+			dates[one.name] = true
+		}
+	}
+	answers := map[string]*request{}
+	queues := map[string]chan pin{}
 	for _, one := range pins {
 		if one.retired() || one.version == "" || one.source != "" && one.registryKind() != "swift" || answers[key(one)] != nil {
 			continue
 		}
-		answers[key(one)] = &published{why: "not reached before the deadline"}
-		pending <- one
+		source := one.registryKind()
+		if source == "tool" {
+			source = "go"
+		}
+		answers[key(one)] = &request{published: published{why: "not reached before the deadline"}, source: source}
+		if queues[source] == nil {
+			queues[source] = make(chan pin, len(pins))
+		}
+		queues[source] <- one
 	}
-	close(pending)
 	if len(answers) > 0 {
 		go func() {
 			for {
@@ -152,24 +178,43 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 		}()
 	}
 	var all sync.WaitGroup
-	for range min(12, len(answers)) {
-		all.Go(func() {
-			for one := range pending {
-				if ctx.Err() != nil {
-					return
+	queries := time.Now()
+	for _, pending := range queues {
+		close(pending)
+		for range min(12, len(pending)) {
+			all.Go(func() {
+				for one := range pending {
+					if ctx.Err() != nil {
+						return
+					}
+					result := answers[key(one)]
+					result.published = askRegistry(ctx, one, dates[one.name])
+					result.finished = time.Since(queries).Seconds()
 				}
-				*answers[key(one)] = askRegistry(ctx, one)
-			}
-		})
+			})
+		}
 	}
 	all.Wait()
+	// Per-source wall times overlap. A timeout is never a valid answer.
+	registrySeconds := map[string]float64{}
+	for _, q := range answers {
+		if q.finished > 0 {
+			registrySeconds[q.source] = max(registrySeconds[q.source], q.finished)
+		}
+	}
+	var ages []M
 	rows, counts, status := []M{}, M{}, "current"
 	for _, one := range pins {
 		says := published{}
 		if known := answers[key(one)]; known != nil {
-			says = *known
+			says = known.published
 		}
 		row := judgePin(one, says)
+		if rules := ageRules[one.lock]; rules != "" && one.kind == "npm" && row["status"] == "current" && dates[one.name] &&
+			says.released.After(started.Add(-24*time.Hour)) && !says.released.After(started) &&
+			refreshNPMAges(rules, map[string]string{one.name: one.version}) != rules {
+			ages = append(ages, M{"file": path.Join(path.Dir(one.lock), "pnpm-workspace.yaml"), "name": one.name, "version": one.version})
+		}
 		rows = append(rows, row)
 		name := str(row, "status")
 		before, _ := counts[name].(int)
@@ -180,7 +225,10 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 			status = "stale"
 		}
 	}
-	doc := M{"status": status, "counts": counts, "pins": rows}
+	doc := M{"status": status, "counts": counts, "pins": rows, "seconds": time.Since(started).Seconds(), "discovery_seconds": queries.Sub(started).Seconds(), "registry_seconds": registrySeconds}
+	if len(ages) > 0 {
+		doc["age_updates"] = ages
+	}
 	if len(producers) > 0 {
 		counts["producer_locked"] = len(producers)
 		doc["producer_locked"] = producers

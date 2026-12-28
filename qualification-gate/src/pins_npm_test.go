@@ -104,3 +104,27 @@ func TestNPMDeclarationsWorkspaceOverridesRefuseUnsupported(t *testing.T) {
 		}
 	}
 }
+
+func TestNPMAgeExclusionsFollowOnlyExplicitRightKitPins(t *testing.T) {
+	src := "minimumReleaseAge: 1440\r\nminimumReleaseAgeExclude:\r\n" +
+		"  - '@rightkit/react-shell@0.7.2 || 0.8.1' # first party\r\n" +
+		"  - \"@rightkit/theme@0.4.0\"\r\n  - 'external@0.1.0'\r\n" +
+		"  - '@rightkit/frozen@^1.0.0'\r\n" +
+		"trustPolicy: no-downgrade\r\ntrustPolicyExclude:\r\n  - '@rightkit/react-shell@0.7.2'\r\n" +
+		"overrides:\r\n  '@rightkit/react-shell': '0.8.1'\r\n"
+	f := "hub/pnpm-workspace.yaml"
+	updates := map[string]string{"@rightkit/react-shell": "0.9.6", "@rightkit/theme": "0.4.0", "@rightkit/new": "0.2.1", "external": "0.1.1", "@rightkit/frozen": "1.2.0"}
+	want := strings.NewReplacer("0.8.1' # first", "0.8.1 || 0.9.6' # first", ": '0.8.1'", ": '0.9.6'").Replace(src)
+	got, err := refreshNPMDeclarations(f, src, updates)
+	if err != nil || got != want {
+		t.Fatalf("versioned age exception lost or trust settings changed: %v\n%s", err, got)
+	}
+	if again, err := refreshNPMDeclarations(f, got, updates); err != nil || again != want {
+		t.Fatalf("repeated refresh changed the policy: %v\n%s", err, again)
+	}
+	for _, text := range []string{"minimumReleaseAge: 1440\n", "minimumReleaseAgeExclude:\n  - '@rightkit/*'\n", "minimumReleaseAgeExclude:\n  - '@rightkit/theme@0.4.0'\n", "trustPolicyExclude:\n  - '@rightkit/react-shell@0.7.2'\n"} {
+		if got, err := refreshNPMDeclarations(f, text, updates); err != nil || got != text {
+			t.Errorf("unexpected change: %v\n%s", err, got)
+		}
+	}
+}
