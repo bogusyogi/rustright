@@ -285,7 +285,8 @@ func TestScopeSize(t *testing.T) {
 	// Include nested Cargo, pnpm, Swift & Go discovery, source validation and fresh answers on cache hits.
 	// 28 December 2026: include consumer pin admission, native staged lock resolution,
 	// independent release tags, producer identity proof and transactional refresh.
-	const limit = 16665
+	// Include Go command quoting and fetching archives before offline preflight.
+	const limit = 16732
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

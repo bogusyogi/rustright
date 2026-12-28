@@ -46,9 +46,7 @@ func goToolMatches(script string) [][]string {
 	var matches [][]string
 	start := 0
 	add := func(end int) {
-		if m := goToolPin.FindStringSubmatch(strings.TrimSpace(script[start:end])); m != nil {
-			matches = append(matches, m)
-		}
+		matches = append(matches, goToolCommand(script[start:end])...)
 	}
 	var quote byte
 	for i := 0; i < len(script); i++ {

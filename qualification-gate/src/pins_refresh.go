@@ -134,7 +134,7 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 			return nil, err
 		}
 	}
-	if err := plan.resolve(); err != nil {
+	if err := plan.resolve(!a.flag["dry-run"]); err != nil {
 		return nil, err
 	}
 	if now() >= deadline || stopping.Load() {

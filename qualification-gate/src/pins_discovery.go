@@ -197,7 +197,65 @@ func resolvedPins(file, text string) []pin {
 	return pins
 }
 
-var goToolPin = regexp.MustCompile(`^[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^ \t\n]+[ \t]+)*go(?:\.exe)?[ \t]+(?:run|install)[ \t]+(?:-[^ \t\n]+[ \t]+(?:[^ @\t\n]+[ \t]+)?)*(github\.com/[A-Za-z0-9_.-]+/rightkit(?:/[A-Za-z0-9_./-]+)?)@([A-Za-z0-9_.+-]+)(?:$|[ \t;&|])`)
+// Preserve a quoted argument as one word while separating flags from the
+// actual Go package. The caller has already split shell command boundaries.
+var goToolWord = regexp.MustCompile(`(?:[^ \t\r\n"']+|"[^"]*"|'[^']*')+`)
+var goToolEnv = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*=`)
+
+func goToolCommand(segment string) (out [][]string) {
+	if !strings.Contains(segment, "rightkit") {
+		return nil
+	}
+	args := goToolWord.FindAllString(segment, -1)
+	unquote := strings.NewReplacer("\"", "", "'", "")
+	for i, s := range args {
+		args[i] = unquote.Replace(s)
+	}
+	for len(args) > 0 && (goToolEnv.MatchString(args[0]) || args[0] == "env" || args[0] == "exec") {
+		args = args[1:]
+	}
+	if len(args) < 3 {
+		return nil
+	}
+	program := path.Base(strings.ReplaceAll(args[0], `\`, "/"))
+	if program != "go" && !strings.EqualFold(program, "go.exe") {
+		return nil
+	}
+	args = args[1:]
+	if args[0] == "-C" {
+		args = args[2:]
+	} else if strings.HasPrefix(args[0], "-C=") {
+		args = args[1:]
+	}
+	if len(args) < 2 || args[0] != "run" && args[0] != "install" {
+		return nil
+	}
+	run := args[0] == "run"
+	args = args[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		flag := args[0]
+		args = args[1:]
+		if flag == "--" {
+			break
+		}
+		switch flag {
+		case "-C", "-tags", "-mod", "-modfile", "-ldflags", "-gcflags", "-asmflags", "-gccgoflags", "-buildmode", "-compiler", "-exec", "-toolexec", "-overlay", "-p", "-pgo", "-pkgdir", "-installsuffix", "-covermode", "-coverpkg", "-buildvcs":
+			if len(args) > 0 && !strings.Contains(args[0], "@") {
+				args = args[1:]
+			}
+		}
+	}
+	for _, arg := range args {
+		name, version, explicit := strings.Cut(arg, "@")
+		if explicit && rightKitModule(name) {
+			out = append(out, []string{arg, name, version})
+		}
+		if run {
+			break
+		}
+	}
+	return out
+}
 
 func rightKitModule(name string) bool {
 	parts := strings.Split(name, "/")

@@ -12,7 +12,7 @@ import (
 
 // Native lock tools must not be able to leave a partial update in the app.
 // Stage resolver inputs only, as Gate fetch does. Nothing builds in this folder.
-func (u *pinPlan) resolve() error {
+func (u *pinPlan) resolve(fetch bool) error {
 	if len(u.locks) == 0 {
 		return nil
 	}
@@ -116,7 +116,7 @@ func (u *pinPlan) resolve() error {
 		var err error
 		switch path.Base(file) {
 		case "Cargo.lock":
-			err = resolveCargoPins(root, log, r.cfg, u.deadline, u.rows[file])
+			err = resolveCargoPins(root, log, r.cfg, u.deadline, u.rows[file], fetch)
 		case "pnpm-lock.yaml":
 			err = resolveNPMPins(file, root, log, r.cfg, u.deadline, u.rows[file])
 		case "go.mod":
@@ -179,7 +179,7 @@ func remainingPins(lock string, rows []M) []string {
 	return slices.Sorted(maps.Keys(found))
 }
 
-func resolveCargoPins(root, log string, cfg *Config, deadline float64, rows []M) error {
+func resolveCargoPins(root, log string, cfg *Config, deadline float64, rows []M, fetch bool) error {
 	manifest := filepath.Join(root, "Cargo.toml")
 	if !isFile(manifest) {
 		return fmt.Errorf("no adjacent Cargo.toml for this lock")
@@ -208,6 +208,17 @@ func resolveCargoPins(root, log string, cfg *Config, deadline float64, rows []M)
 		code, _, timeout = runLogged("cargo update --package "+strings.Join(pending, " --package "), true, root, env, log, deadline-now(), args...)
 		if timeout || code != 0 {
 			return fmt.Errorf("Cargo could not refresh indirect RightKit dependencies (exit %d)", code)
+		}
+	}
+	// The next preflight runs Cargo metadata offline. Resolve and fetch
+	// against the same staged lock before touching any working file.
+	if fetch {
+		if now() >= deadline || stopping.Load() {
+			return fmt.Errorf("Cargo pin fetch stopped")
+		}
+		code, _, timeout = runLogged("cargo fetch --locked", true, root, env.with("GATE_LANE", "fetch"), log, deadline-now(), cargo, "fetch", "--locked", "--manifest-path", manifest)
+		if timeout || code != 0 {
+			return fmt.Errorf("Cargo could not fetch the refreshed lock for offline preflight (exit %d)", code)
 		}
 	}
 	return nil

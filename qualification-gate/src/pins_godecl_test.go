@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -158,4 +159,31 @@ func TestGoPinQuoted(t *testing.T) {
 			t.Fatalf("unsafe update: %q, %v", updated, err)
 		}
 	})
+}
+
+func TestToolPinsQuotedAndGlobalFlags(t *testing.T) {
+	const tool = "github.com/bogusyogi/rightkit/right-stage"
+	for _, cmd := range []string{
+		"go run \"" + tool + "@v0.1.0\"",
+		"go -C . run " + tool + "@v0.1.0 app",
+		"go -C=qa install -trimpath '" + tool + "@v0.1.0'",
+		"env GOFLAGS=-mod=readonly go -C \"a path\" run -tags \"tag one\" " + tool + "@v0.1.0",
+		"echo wait && go.exe run -trimpath \"" + tool + "@v0.1.0\" --out %GATE_TARGET_DIR%",
+	} {
+		cfg := "[workspace.app]\nbuild = [" + strconv.Quote(cmd) + "]\n"
+		p := lockedPins(".gate.toml", cfg)
+		if len(p) != 1 || p[0].name != tool || p[0].version != "v0.1.0" {
+			t.Errorf("missed %q: %v", cmd, p)
+			continue
+		}
+		got, err := refreshGoDeclarations(".gate.toml", cfg, map[string]string{tool: "v0.1.1"})
+		if err != nil || got != strings.Replace(cfg, "@v0.1.0", "@v0.1.1", 1) {
+			t.Errorf("%s: %v %q", cmd, err, got)
+		}
+	}
+	for _, cmd := range []string{"echo 'go run " + tool + "@v0.1.0'", "go run -trimpath ./report " + tool + "@v0.1.0", "go run ./report --note 'go run " + tool + "@v0.1.0'"} {
+		if got := goToolMatches(cmd); len(got) != 0 {
+			t.Errorf("argument treated as tool: %q", cmd)
+		}
+	}
 }

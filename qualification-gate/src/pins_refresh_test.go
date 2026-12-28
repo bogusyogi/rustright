@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -156,6 +159,31 @@ func TestPinLockPreviewLeavesEverythingOnDisk(t *testing.T) {
 	}
 }
 
+func pinArchive(t *testing.T, name, version string) string {
+	t.Helper()
+	var out bytes.Buffer
+	z := gzip.NewWriter(&out)
+	tarball := tar.NewWriter(z)
+	for file, body := range map[string]string{
+		"Cargo.toml": fmt.Sprintf("[package]\nname=%q\nversion=%q\nedition=\"2021\"\n", name, version),
+		"src/lib.rs": "pub fn available() {}\n",
+	} {
+		if err := tarball.WriteHeader(&tar.Header{Name: name + "-" + version + "/" + file, Mode: 0644, Size: int64(len(body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tarball.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tarball.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
 func TestPinLockNativeCargoUpdatesDirectAndTransitiveTogether(t *testing.T) {
 	if realTool("cargo") == "" {
 		t.Skip("Cargo not installed")
@@ -171,7 +199,9 @@ func TestPinLockNativeCargoUpdatesDirectAndTransitiveTogether(t *testing.T) {
 			if name == shell {
 				deps = "[{\"name\":\"" + pill + "\",\"req\":\"^0.9.8\",\"features\":[],\"optional\":false,\"default_features\":true,\"target\":null,\"kind\":\"normal\"}]"
 			}
-			registry["ri/gh/"+name] += "{\"name\":\"" + name + "\",\"vers\":\"" + v + "\",\"deps\":" + deps + ",\"features\":{},\"yanked\":false,\"cksum\":\"" + sha256Hex([]byte(name+v)) + "\"}\n"
+			payload := pinArchive(t, name, v)
+			registry["crates/"+name+"/"+v+"/download"] = payload
+			registry["ri/gh/"+name] += "{\"name\":\"" + name + "\",\"vers\":\"" + v + "\",\"deps\":" + deps + ",\"features\":{},\"yanked\":false,\"cksum\":\"" + sha256Hex([]byte(payload)) + "\"}\n"
 		}
 	}
 	home := t.TempDir()
@@ -184,7 +214,7 @@ func TestPinLockNativeCargoUpdatesDirectAndTransitiveTogether(t *testing.T) {
 	r.write("engine/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nrightkit-shell = \"=0.9.8\"\n")
 	r.write("engine/src/lib.rs", "pub fn app() {}\n")
 	old := func(name string) string {
-		return crate(name, "0.9.8") + "checksum = \"" + sha256Hex([]byte(name+"0.9.8")) + "\"\n"
+		return crate(name, "0.9.8") + "checksum = \"" + sha256Hex([]byte(registry["crates/"+name+"/0.9.8/download"])) + "\"\n"
 	}
 	r.write("engine/Cargo.lock", cargoLock(appWants, old(shell)+"dependencies = [\n \"rightkit-pill\",\n]\n", old(pill)))
 	r.commit()
@@ -193,6 +223,14 @@ func TestPinLockNativeCargoUpdatesDirectAndTransitiveTogether(t *testing.T) {
 	code := cmdLock([]string{r.dir, "--rightkit", "--json"})
 	if code != exitOK {
 		t.Fatalf("exit %d: %v", code, reply)
+	}
+	// A lockfile without its archives fails the immediately following
+	// offline metadata check. Require the exact bytes in Cargo's own cache.
+	for _, name := range []string{shell, pill} {
+		files, err := filepath.Glob(filepath.Join(home, "registry", "cache", "*", name+"-0.9.9.crate"))
+		if err != nil || len(files) != 1 || fileDigest(files[0]) != sha256Hex([]byte(registry["crates/"+name+"/0.9.9/download"])) {
+			t.Errorf("missing verified offline archive for %s: %v %v", name, files, err)
+		}
 	}
 	for _, f := range []string{"Cargo.toml", "Cargo.lock"} {
 		body := readText(filepath.Join(r.dir, "engine", f))

@@ -5,8 +5,11 @@ import "testing"
 func TestBuildReceiptKeepsAdmittedPreflightDigestAfterReplacement(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ws := Workspace{ID: "alpha"}
+	repo := newRepo(t)
+	repo.write("README.md", "receipt fixture\n")
+	sha := repo.commit()
 	run := &stageRun{
-		repo: t.TempDir(), rkey: "repo", tree: "files", sha: "first-commit",
+		repo: repo.dir, rkey: "repo", tree: repo.git("rev-parse", "HEAD^{tree}"), sha: sha,
 		cfg:   &Config{Workspaces: []Workspace{ws}},
 		named: []string{ws.ID}, asked: []string{ws.ID},
 	}
