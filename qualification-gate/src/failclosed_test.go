@@ -287,7 +287,7 @@ func TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t *testing.T) {
 		t.Errorf("fresh successful machine readiness should restore only its own verdict: %v %v", doc, err)
 	}
 	tree, _ := treeOf(r.dir, sha)
-	_ = writeJSON(resultFile("k", tree, "preflight"), M{"schema": "rustright.preflight/1", "status": "pass", "tree": tree, "named": []string{"app", "tool"}})
+	_ = writeJSON(resultFile("k", tree, "preflight"), M{"schema": "rustright.preflight/1", "commit": sha, "status": "pass", "tree": tree, "named": []string{"app", "tool"}})
 	for id, want := range map[string]bool{"app": false, "tool": true} {
 		if got := (&stageRun{repo: r.dir, sha: sha, tree: tree, rkey: "k", cfg: cfg, named: []string{id}, asked: []string{id}}).preflightPassed(); got != want {
 			t.Errorf("a build of %s stands on the stored preflight: %v, want %v", id, got, want)
