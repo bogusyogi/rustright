@@ -1,0 +1,6 @@
+{
+  "GATE-LOCK-TARGETS": [
+    "Include the implicit test example and benchmark targets in the isolated resolver before updating the checkout.",
+    "TestPinFetchIncludesImplicitCargoTargets"
+  ]
+}
