@@ -145,7 +145,7 @@ type featureProof struct {
 // a partial write, a different target or an older command template.
 func (r *stageRun) resolveCohort(f cargoFeatures, env Env, names []string, dir string, deadline float64, context string) map[string]string {
 	key := digestOf([]any{"cargo-tree/3", r.rkey, r.tree, r.repo, context, f.selection(names), env["CARGO_BUILD_TARGET"], env["CARGO_HOME"]})
-	file := p("cache", "graphs", key+".json")
+	file := sharedPath("cargo-graphs", key+".json")
 	proof := readState[featureProof](file)
 	if proof.Key == key && len(proof.Graph) > 0 && proof.Digest == digestOf(proof.Graph) {
 		return proof.Graph

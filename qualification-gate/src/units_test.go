@@ -673,6 +673,9 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
 		f.Close()
+		if delay, err := time.ParseDuration(os.Getenv("SLOW_TOOL")); err == nil {
+			time.Sleep(delay)
+		}
 		if os.Args[1] == "env" {
 			fmt.Println("go1.27.5")
 		} else {

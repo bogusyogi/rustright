@@ -54,6 +54,19 @@ func TestJourneyNamedRightKitBatch(t *testing.T) {
 		}
 	})
 
+	j.step("fresh history reuses the same tree but still compiles", func(t *testing.T) {
+		raw := readText(t, calls)
+		if !strings.Contains(raw, "|tree ") {
+			t.Fatal("first build never resolved Cargo features")
+		}
+		defer func(home string) { j.env["GATE_HOME"] = home }(j.env["GATE_HOME"])
+		j.env["GATE_HOME"] = t.TempDir()
+		j.ask(0, "build", "--commit", sha, "--workspace", "rightkit-a", "--workspace", "rightkit-b")
+		got := readText(t, calls)[len(raw):]
+		if strings.Contains(got, "|tree ") || !strings.Contains(got, "|build ") {
+			t.Fatalf("expected graph reuse and a fresh build, got %s", got)
+		}
+	})
 	j.step("explicit package features stay qualified", func(t *testing.T) {
 		before := len(readText(t, calls))
 		j.write(".gate.toml", "parallel_tests = true\n[workspace.rightkit-a]\nfeatures = \"first\"\n[workspace.rightkit-b]\nfeatures = \"second\"\n")
@@ -62,7 +75,7 @@ func TestJourneyNamedRightKitBatch(t *testing.T) {
 		}
 		sha := j.commit("different local features with identical dependency features")
 		j.ask(0, "build", "--commit", sha, "--workspace", "rightkit-a", "--workspace", "rightkit-b")
-		for _, verb := range []string{"|build ", "|test ", "|clippy "} {
+		for _, verb := range []string{"|tree ", "|build ", "|test ", "|clippy "} {
 			found := false
 			for _, line := range strings.Split(readText(t, calls)[before:], "\n") {
 				if strings.Contains(line, verb) && strings.Contains(line, "rightkit-a/first") && strings.Contains(line, "rightkit-b/second") {

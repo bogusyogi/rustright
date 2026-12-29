@@ -54,14 +54,9 @@ exit 1
 	}
 
 	probe := filepath.Join(t.TempDir(), "go-probed")
-	probeEnv := Env{"GATE_TEST_GO_PROBE_MARKER": probe, "SystemRoot": os.Getenv("SystemRoot")}
-	// Write the marker inside PowerShell so a failed launch cannot look like a slow probe.
-	windowsProbe := `"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "[IO.File]::WriteAllText($env:GATE_TEST_GO_PROBE_MARKER, 'probe'); Start-Sleep -Seconds 20"`
-	slowBin := t.TempDir()
-	writeFakeTool(t, slowBin, "go",
-		"printf 'probe\\n' > \""+probe+"\"\nsleep 20\nexit 1\n",
-		windowsProbe+"\r\nexit /b 1\r\n")
-	setPath(slowBin)
+	// Use the native test executable so shell startup cannot consume the probe budget.
+	slowTool(t, "go")
+	probeEnv := Env{"FINDER_GO_CONTEXT_TRACE": probe, "SLOW_TOOL": "20s", "SystemRoot": os.Getenv("SystemRoot")}
 	trace := filepath.Join(t.TempDir(), "post-go-trace")
 	t.Setenv("GIT_TRACE", filepath.ToSlash(trace))
 	deadline := now() + 3
@@ -73,7 +68,7 @@ exit 1
 		laterCalled = true
 		return M{"workspace": ws.ID, "status": "pass"}, exitOK
 	})
-	if readText(probe) == "" {
+	if strings.TrimSpace(readText(probe)) != "env GOVERSION" {
 		t.Fatal("fixture never reached the Go probe")
 	}
 	rows := objs(reply["workspaces"])
