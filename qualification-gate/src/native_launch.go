@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -191,54 +190,6 @@ func selectedWorkspaceDocs(c cargoTest, cwd string, env Env, left func() float64
 		return nil, false, fmt.Errorf("unresolved workspace package selector")
 	}
 	return names, true, nil
-}
-
-func readNativeLaunch(path string) (nativeLaunch, error) {
-	launch := nativeLaunch{Env: map[string]map[string]string{}}
-	f, err := os.Open(path)
-	if err != nil {
-		return launch, err
-	}
-	defer f.Close()
-	s := bufio.NewScanner(f)
-	s.Buffer(make([]byte, 0, 1<<20), 1<<26)
-	env, artifacts := map[string]map[string]string{}, map[string]string{}
-	for s.Scan() {
-		var m struct {
-			Reason     string
-			Package    string `json:"package_id"`
-			Executable string
-			Env        [][2]string
-			Paths      []string `json:"linked_paths"`
-		}
-		if json.Unmarshal(s.Bytes(), &m) != nil {
-			continue
-		}
-		switch m.Reason {
-		case "compiler-artifact":
-			if m.Executable != "" {
-				artifacts[m.Executable] = m.Package
-			}
-		case "build-script-executed":
-			values := map[string]string{}
-			for _, pair := range m.Env {
-				values[pair[0]] = pair[1]
-			}
-			env[m.Package] = values
-			for _, p := range m.Paths {
-				if _, path, ok := strings.Cut(p, "="); ok {
-					p = path
-				}
-				if p != "" {
-					launch.Paths = append(launch.Paths, p)
-				}
-			}
-		}
-	}
-	for exe, pkg := range artifacts {
-		launch.Env[exe] = env[pkg]
-	}
-	return launch, s.Err()
 }
 
 func cargoNativeRunner(cwd string, env Env, target, libdir, probe string, left func() float64, selection ...string) ([]string, error) {

@@ -28,10 +28,18 @@ To pin a specific tag in place of `latest`:
 
 ## What It Does (Four Stages)
 
-1. **Stage 0 & 1 (`gate preflight`):** Checks the files on disk, committed or not (only a package, a push and CI need a commit), discovers workspaces natively from `Cargo.toml` and `go.mod`, reads `package.json` for pnpm steps and release apps, and applies optional `.gate.toml` overrides (`gate.json` is retired and refused). It runs `gate standard` and the compile-free checks, with a `GATE_TRIPWIRE` guard that makes any compile during preflight fail.
+1. **Stage 0 & 1 (`gate preflight`):** Checks the files on disk, committed or not (only a package, a push and CI need a commit), discovers workspaces natively from `Cargo.toml` and `go.mod`, reads `package.json` for pnpm steps and release apps, and applies optional `.gate.toml` overrides (`gate.json` is retired and refused). It runs `gate standard` and the compile-free checks, with a `GATE_TRIPWIRE` guard that makes any compile during preflight fail. Live RightKit checks run before a cached pass can qualify a new build.
 2. **Stage 2 (`gate build`, compile lane):** Takes one account-wide lock (`compile-lane.lock`) in the shared build folder, so one compile lane runs at a time. Cargo gets `max(1, cores*8/10)` jobs. Workspaces share one warm `CARGO_BUILD_BUILD_DIR` while each keeps its own `CARGO_TARGET_DIR`, and Rust tests are compiled with `--no-run`.
 3. **Stage 3 (`gate build`, test execution):** Runs the compiled Rust test programs and the Go tests from what Stage 2 kept. Go workspaces take no compile lane.
 4. **Stage 4 (`gate ci` / `gate remote`):** Dispatches and watches the commit-bound GitHub Actions workflow to conclusion.
+
+## Keeping RightKit current
+
+An ordinary local `gate build` checks RightKit before it freezes the input tree. If dependencies are behind, Gate updates their declarations & native locks together, leaves the edits in the checkout for review & builds that new tree. Run `gate lock --rightkit --dry-run` to preview the changes or `gate lock --rightkit` to apply them without compiling.
+
+`gate preflight`, explicit commits, packages, CI builds, `gate ci` & `gate remote` reject stale, withdrawn or unverified inputs without rewriting them. A failed check names the dependency & its file. A network failure or incompatible dependency stops the build. A preview of the step list with `gate preflight --dry-run` does not qualify anything. `gate stored` reports past results only.
+
+Gate compares Cargo, pnpm, SwiftPM, XcodeGen, Xcode, Go modules & pinned Go commands in `.gate.toml` against crates.io, npm, release tags & the Go module proxy. Gate queries registries in parallel under one ten-second deadline. When updating a package already named in an exact pnpm release-age exception, Gate adds only its verified version. It leaves trust policy, wildcard selectors & unrelated packages unchanged. The `pins` field in `--json` reports the observation separately from stored receipts. Its `registry_seconds` values show elapsed time to the last response from each source. These intervals overlap. Verified links & bootstrap dependencies inside RightKit appear as `producer_locked`. Independent patch tags stay within their release series. The retired npm publisher must be removed from active consumers.
 
 ## Machine settings
 
@@ -74,7 +82,7 @@ repository root). The crates of one Cargo workspace share its `Cargo.lock`, whic
 
 | Path | Description |
 | --- | --- |
-| `qualification-gate/src/` | The `gate` Go binary (10,670 non-test lines, the limit pinned by `scope_test.go`; Go standard library only, `go.mod` has no requirements). |
+| `qualification-gate/src/` | The `gate` Go binary (the non-test line count is capped by `scope_test.go`; Go standard library only, `go.mod` has no requirements). |
 | `qualification-gate/src/internal/discover/` | Native compile-free manifest discovery + `.gate.toml` loader. |
 | `qualification-gate/src/e2e/` | Black-box Go E2E suite against real Git repos and real Cargo. |
 | `qualification-gate/ARCHITECTURE.md` | Four-stage architecture, step lists, capacity, and what the gate writes. |

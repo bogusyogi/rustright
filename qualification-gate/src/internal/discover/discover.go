@@ -162,6 +162,20 @@ func (f *finder) excluded(dir, id string) bool {
 	})
 }
 
+// DependencyScope applies the same native exclusions to dependency files
+// as to workspace discovery. A test fixture must never be updated as an app.
+func DependencyScope(gateTOML string) (func(string) bool, error) {
+	cfg, err := parseGateConfig(gateTOML)
+	if err != nil {
+		return nil, err
+	}
+	f := finder{cfg: cfg}
+	return func(file string) bool {
+		dir := path.Dir(file)
+		return dir == "." || !f.ignored(dir) && !f.excluded(dir, "")
+	}, nil
+}
+
 func (f *finder) unique(id string) string {
 	id = regexp.MustCompile(`[^a-zA-Z0-9_.-]`).ReplaceAllString(id, "-")
 	if !idPattern.MatchString(id) {

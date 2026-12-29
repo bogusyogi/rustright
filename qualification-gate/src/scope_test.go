@@ -9,11 +9,14 @@ package main
 // the owner protects, so it is a decision somebody made and not a drift.
 
 import (
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -53,9 +56,19 @@ func TestScopeNoDependencies(t *testing.T) {
 	if strings.Contains(mod, "require") {
 		t.Fatal("go.mod requires a module. The gate uses the standard library only.")
 	}
+	// Registry module identifiers are data. Check actual imports, including
+	// aliased, grouped and raw-string imports from any external domain.
 	for name, text := range sourceFiles(t) {
-		if m := regexp.MustCompile(`"(github\.com|golang\.org|gopkg\.in)/[^"]+"`).FindString(text); m != "" {
-			t.Fatalf("%s imports %s", name, m)
+		file, err := parser.ParseFile(token.NewFileSet(), name, text, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range file.Imports {
+			importPath, err := strconv.Unquote(spec.Path.Value)
+			host, _, _ := strings.Cut(importPath, "/")
+			if err != nil || strings.Contains(host, ".") {
+				t.Errorf("%s imports %s", name, spec.Path.Value)
+			}
 		}
 	}
 }
@@ -268,7 +281,13 @@ func TestScopeSize(t *testing.T) {
 	// 26 December 2026: Local Gate qualification adds bounded discovery, exact Cargo selection, runner, artifact & receipt checks.
 	// 28 December 2026: RightKit parallelism. Count the complete scheduler,
 	// Cargo compatibility checks, queue protection and native release ownership.
-	const limit = 12811
+	// Adrian, 28 December 2026: preflight and build name every RightKit package that is not the newest published.
+	// Include nested Cargo, pnpm, Swift & Go discovery, source validation and fresh answers on cache hits.
+	// 28 December 2026: include consumer pin admission, native staged lock resolution,
+	// independent release tags, producer identity proof and transactional refresh.
+	// Include Go command quoting and fetching archives before offline preflight.
+	// Concurrent registry timings and exact pnpm release-age selectors.
+	const limit = 16862
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

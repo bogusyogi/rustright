@@ -66,8 +66,10 @@ func (r *stageRun) separatePackage(ws *Workspace) bool {
 			return false
 		}
 	}
+	plainNode := true
 	for _, list := range [][]Step{ws.B, ws.Build, ws.Tests} {
 		for _, step := range list {
+			plainNode = plainNode && strings.HasPrefix(step.Cmd, "node ")
 			if namesCargo.MatchString(step.Cmd) {
 				return false
 			}
@@ -88,7 +90,7 @@ func (r *stageRun) separatePackage(ws *Workspace) bool {
 	m, ok := set.byDir[cleanOrDot(ws.Dir)]
 	if !ok {
 		// An explicitly named script folder has no package lifecycle.
-		return len(ws.Setup) == 0 && onlyNodeCommands(ws)
+		return len(ws.Setup) == 0 && plainNode
 	}
 	for _, deps := range []map[string]string{m.Dependencies, m.DevDependencies, m.PeerDependencies, m.OptionalDependencies} {
 		for name, spec := range deps {
@@ -130,17 +132,6 @@ func (r *stageRun) exclusiveNodeTests(w *Workspace) bool {
 	return strings.Contains(manifest.Scripts["test"], "--test")
 }
 
-func onlyNodeCommands(ws *Workspace) bool {
-	for _, list := range [][]Step{ws.B, ws.Build, ws.Tests} {
-		for _, step := range list {
-			if !strings.HasPrefix(step.Cmd, "node ") {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 func packageConflict(a, b *Workspace) bool {
 	overlap := func(x, y string) bool {
 		x, y = strings.ToLower(cleanOrDot(x)), strings.ToLower(cleanOrDot(y))
@@ -176,4 +167,64 @@ func (r *stageRun) packageWidth(list []*Workspace, budget int) int {
 		n++
 	}
 	return max(1, n)
+}
+
+var libraryBuild = regexp.MustCompile(`^cargo build -p ([a-zA-Z0-9_][a-zA-Z0-9_-]*) --locked --release$`)
+
+// Only the native library recipe uses no shared checkout outputs or setup.
+// Keep custom scripts, app builds & packages behind the repository lock.
+func libraryName(ws *Workspace) string {
+	if ws.Kind != "" && ws.Kind != "cargo" || cleanOrDot(ws.Dir) != "." || ws.OnePass || len(ws.Inputs)+len(ws.Setup)+len(ws.Package) != 0 ||
+		len(ws.Build) != 1 || len(ws.Build[0].Outputs) != 0 {
+		return ""
+	}
+	match := libraryBuild.FindStringSubmatch(ws.Build[0].Cmd)
+	if match == nil || ws.ID != match[1] {
+		return ""
+	}
+	if len(ws.B) > 2 || len(ws.Tests) > 1 {
+		return ""
+	}
+	for i, step := range ws.B {
+		if len(step.Outputs) != 0 || i == 0 && step.Cmd != "cargo clippy -p "+ws.ID+" --all-targets --no-deps --locked --release -- -D warnings" ||
+			i == 1 && step.Cmd != "cargo test -p "+ws.ID+" --locked --release --no-run --lib --bins --tests" && step.Cmd != "cargo test -p "+ws.ID+" --locked --release --doc" {
+			return ""
+		}
+	}
+	for _, step := range ws.Tests {
+		if len(step.Outputs) != 0 || step.Cmd != "cargo test -p "+ws.ID+" --locked --release --no-fail-fast --lib --bins --tests" {
+			return ""
+		}
+	}
+	return ws.ID
+}
+
+func (r *stageRun) buildLockPaths(selected []*Workspace) []string {
+	var paths []string
+	shared := false
+	for _, ws := range selected {
+		// Keep each workspace lock across recipe and parallelism changes.
+		prefix := either(ws.Kind == "go", "go-", "part-")
+		paths = append(paths, p("builds", r.rkey, prefix+ws.ID+".lock"))
+		shared = shared || ws.Kind != "go" && (r.cfg == nil || !r.cfg.Parallel || libraryName(ws) == "")
+	}
+	slices.Sort(paths)
+	if shared {
+		paths = append([]string{p("builds", r.rkey, "stage.lock")}, paths...)
+	}
+	return slices.Compact(paths)
+}
+
+// Keep native RightKit libraries on their own Cargo invocations. A joint
+// -p selection unifies features and loses the workspace's build environment.
+func libraryWidth(list []*Workspace, budget int) int {
+	var names []string
+	for _, w := range list[:min(len(list), budget, 4)] {
+		name := libraryName(w)
+		if !rightKitCrate(name) || slices.Contains(names, name) {
+			break
+		}
+		names = append(names, name)
+	}
+	return max(1, len(names))
 }

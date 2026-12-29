@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"iter"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,7 @@ func resultDigest(rkey, tree, name string) string {
 
 // stageRun is what Stage 1 settles about a commit.
 type stageRun struct {
+	updated          []string        // manifests and locks advanced before this snapshot
 	nodePackages     *nodePackageSet // manifest identities for this run's source tree
 	preflightReceipt string          // exact admitted bytes, kept with the build instead of the mutable latest slot
 
@@ -44,6 +46,7 @@ type stageRun struct {
 	hostFault                                      bool     // every failed check failed for want of a program on this machine
 	began, waited                                  float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
 	tries                                          int      // those times
+	pins                                           M        // fresh RightKit evidence for this request only
 	inLineBefore                                   int64    // of the time in the compile line, what waited counts already
 }
 
@@ -200,6 +203,9 @@ func cmdPreflight(a *parsed) int {
 // preflightInTurn runs the checks. They compile nothing and only read the checkout, so a preflight waits for
 // no build and for no preflight but one of the same commit, whose passes it then finds stored.
 func (r *stageRun) preflightInTurn(must bool) (bool, error) {
+	if !r.admitPins() {
+		return false, nil
+	}
 	if !must && r.preflightPassed() {
 		return true, nil
 	}
@@ -250,7 +256,15 @@ func (r *stageRun) lockRepo(path, what string) (func(), error) {
 }
 
 func (r *stageRun) reportPreflight(a *parsed) int {
-	a.show(r.preflight, func(M) {
+	reply := maps.Clone(r.preflight) // the stored preflight never holds the pins: they are looked up again on every run
+	if pins := r.pins; pins != nil {
+		reply["pins"] = pins
+	}
+	a.show(reply, func(M) {
+		if why := str(reply, "error"); why != "" {
+			eprint(why)
+			return
+		}
 		printRun(M{"commit": r.sha, "repo": r.repo, "steps_from": r.source, "class_a": r.classA, "status": either(r.preflight["status"] == "pass", "", "fail")})
 		if r.lintsAlone() {
 			eprint("the web lints and type checks are no part of preflight: gate build runs them")
@@ -273,22 +287,55 @@ func cmdBuild(a *parsed) int {
 	if err := notBuiltHere(run.repo); err != nil {
 		return refused(a, err)
 	}
-	to := a.one("to", "build")
-	if to == "package" {
+	if a.one("to", "build") == "package" {
 		if why := needsCommit(run.repo, run.sha, "a package"); why != "" {
 			return refused(a, refusal{why})
 		}
 	}
+	if liveBuild(a) {
+		probe := *run
+		selected, e := probe.selected(a.val["workspace"], false)
+		if e != nil {
+			return refused(a, e)
+		}
+		if len(selected) > 0 || probe.lintsAlone() {
+			var code int
+			if run, code = run.preparePins(a, 300); code != exitOK {
+				return code
+			}
+		}
+	}
+	code, doc, run, preflight := run.buildRequest(a)
+	if preflight {
+		return run.reportPreflight(a)
+	}
+	pins := run.pins
+	if doc != nil {
+		if pins != nil {
+			doc["pins"] = pins
+		}
+		if len(run.updated) > 0 {
+			doc["updated"] = run.updated
+		}
+		a.show(doc, nil)
+	}
+	return code
+}
+
+// buildRequest releases all claims and build locks before reporting the result.
+func (run *stageRun) buildRequest(a *parsed) (int, M, *stageRun, bool) {
+	to := a.one("to", "build")
 	defer holdFolder("build", run.repo, run.sha).leave()
 	selected, err := run.selected(a.val["workspace"], false)
 	if err != nil {
-		return refused(a, err)
+		return refused(a, err), nil, run, false
 	}
 	if run.lintsAlone() && to == "build" {
-		return run.lintAlone(a)
+		code, doc, preflight := run.lintAlone(a)
+		return code, doc, run, preflight
 	}
 	if len(selected) == 0 {
-		return refused(a, refusal{"no workspace of this commit builds on this system, so nothing would be built"})
+		return refused(a, refusal{"no workspace of this commit builds on this system, so nothing would be built"}), nil, run, false
 	}
 	if to == "package" {
 		if rest := run.notStoredBeside(selected); len(rest) > 0 {
@@ -297,7 +344,7 @@ func cmdBuild(a *parsed) int {
 	}
 	unclaim, err := held.claimBuild(run.rkey, selected)
 	if err != nil {
-		return refused(a, err)
+		return refused(a, err), nil, run, false
 	}
 	defer unclaim()
 	defer leaveLane()
@@ -326,9 +373,9 @@ func cmdBuild(a *parsed) int {
 				err = refusal{folderProblem(run.repo, run.sha)}
 			}
 			if err != nil {
-				return refused(a, err)
+				return refused(a, err), nil, run, false
 			}
-			return run.reportPreflight(a) // Stage 2 does not start on files that failed Stage 1
+			return exitFailed, nil, run, true // Stage 2 does not start on files that failed Stage 1
 		}
 		eprint("files changed before anything was compiled: they are checked and built as they are now")
 		delete(a.val, "commit") // Gate's own, of a detached run
@@ -337,13 +384,12 @@ func cmdBuild(a *parsed) int {
 			selected, err = next.selected(a.val["workspace"], false)
 		}
 		if err != nil {
-			return refused(a, err)
+			return refused(a, err), nil, run, false
 		}
 		next.began, next.waited, next.tries = run.began, run.waited, run.tries+1
 		run, held.rec["commit"] = next, next.sha
 	}
-	a.show(doc, nil)
-	return code
+	return code, doc, run, false
 }
 
 // lintsAlone is a repository that has web lints and no workspace, here or on another system.
@@ -352,18 +398,19 @@ func (r *stageRun) lintsAlone() bool {
 }
 
 // lintAlone is the build of a repository that has web lints and no workspace: rightsites' ten type checks were run by nothing (24 December 2026).
-func (r *stageRun) lintAlone(a *parsed) int {
+func (r *stageRun) lintAlone(a *parsed) (int, M, bool) {
 	if pass, err := r.preflightInTurn(false); err != nil {
-		return refused(a, err)
+		return refused(a, err), nil, false
 	} else if !pass {
-		return r.reportPreflight(a)
+		return exitFailed, nil, true
 	}
 	steps, ok := r.lint(now()+stepTimeoutS, !a.flag["json"])
 	status := either(ok, "pass", "fail")
-	a.show(M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps}, func(M) {
+	doc := M{"commit": r.sha, "tree": r.tree, "status": status, "lints": steps}
+	if !a.flag["json"] {
 		fmt.Println("lints: " + status + ". This repository has no workspace, so nothing was compiled")
-	})
-	return either(ok, exitOK, exitFailed)
+	}
+	return either(ok, exitOK, exitFailed), doc, false
 }
 
 // notStoredBeside is the commit's other workspaces that no build of it has passed. A release asks for every one, which was
@@ -446,7 +493,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	if !ok && r.tries < 3 && folderProblem(r.repo, r.sha) != "" {
 		return exitUsage, nil
 	}
-	type part struct {
+	type buildPart struct {
 		job  M
 		next func() (M, bool)
 		done M
@@ -459,7 +506,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			dirtyAnchor = "unborn" // Git, not an empty or missing reflog, established there was no HEAD commit
 		}
 	}
-	parts, jobs := make([]part, len(selected)), make([]M, len(selected))
+	parts, jobs := make([]buildPart, len(selected)), make([]M, len(selected))
 	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.named, " ")
 	for i, ws := range selected {
 		id := newID()
@@ -471,24 +518,21 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 		next, stop := iter.Pull(func(yield func(M) bool) { yield(runWorkspace(job, func() { yield(nil) })) }) // it stops three times: linted, compiled, and its tests compiled
 		defer stop()
-		parts[i], jobs[i] = part{job: job, next: next}, job
+		parts[i], jobs[i] = buildPart{job: job, next: next}, job
 		if !ok {
 			parts[i].done = M{"status": "fail", "steps": lints, "reason": "a lint failed, so nothing was compiled"}
 		}
 	}
 	r.lintTogether(to, either(ok, selected, nil), jobs)
-	// after is the part that failed first, once the build gives the line back: a build that cannot pass went on compiling while others waited,
-	// 123 minutes in one night (Adrian, 23 December 2026). While nobody waits it goes on, so one round names every part's errors: ViewRight
-	// needed three rounds for four (23 December 2026). On GitHub, which has no line, it goes on.
+	// When a build fails, keep diagnosing until another app needs the lane.
+	// Report the first failure even if the waiter arrives during test compilation.
 	after, first, linted := "", "", []string(nil)
-	finish := func(part *part) {
+	finish := func(part *buildPart) {
 		for ok := true; part.done == nil && ok; {
 			part.done, ok = part.next()
 		}
 	}
-	// Each crate is a workspace and its tests take no lock, yet they ran one after another (Adrian, 23 December 2026). Where the repository says
-	// so, parts with only tests left run side by side, the first of them beside the compiles of the other parts' tests: a test of 20 s stood
-	// after them all (RightKit, 25 December 2026). Finish those tests before starting a separate set of Go or Node workers.
+	// Run completed tests beside later test compiles, then drain before Go or Node.
 	ran, tests, budget := make([]chan struct{}, len(selected)), make(chan int, len(selected)), budgetNow()
 	var testers sync.WaitGroup
 	tester := func() {
@@ -526,6 +570,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			}
 			slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(long[b], long[a]) })
 		}
+		advanced := 0
 		for _, i := range order {
 			ws, part := selected[i], &parts[i]
 			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
@@ -534,8 +579,29 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if after == "" && first != "" && compileQueueWaits(laneLock().path+".queue") {
 				after = first
 			}
-			part.job["after"], part.job["deadline"] = after, deadline
-			part.done, _ = part.next()
+			// Admit a library batch only inside the producer's existing lane.
+			// Keep each Cargo environment, target and result private.
+			if turn == 1 && i >= advanced && ok && to == "build" && r.cfg.Parallel && ownLane != nil && held != nil && held.compiled && after == "" && first == "" && len(objs(r.pins["producer_locked"])) > 0 {
+				width := libraryWidth(selected[i:], budget)
+				if width > 1 && !slices.ContainsFunc(parts[i:i+width], func(w buildPart) bool { return w.done != nil || w.job["failed"] == true }) && claimMembers(r.rkey, folderKey(r.repo), packageMembers(r.repo, r.sha, ws)) == "" {
+					clearUnfinished()
+					if !exists(compilingFile()) && writeBytes(compilingFile(), nil) == nil {
+						advanced = i + width
+						var workers sync.WaitGroup
+						for j := i; j < advanced; j++ {
+							w := &parts[j]
+							w.job["library_jobs"], w.job["deadline"] = budget/width, deadline
+							workers.Go(func() { w.done, _ = w.next() })
+						}
+						workers.Wait()
+						remove(compilingFile())
+					}
+				}
+			}
+			if i >= advanced {
+				part.job["after"], part.job["deadline"] = after, deadline
+				part.done, _ = part.next()
+			}
 			deadline, _ = num(part.job, "deadline") // with the time it waited in line
 			if str(part.done, "status") == "moved" {
 				r.waited = deadline - began - stepTimeoutS
@@ -988,6 +1054,9 @@ func runCI(a *parsed, route string) int {
 	}
 	if why := needsCommit(run.repo, run.sha, "CI"); why != "" {
 		return refused(a, refusal{why})
+	}
+	if !run.admitPins() {
+		return run.reportPreflight(a)
 	}
 	if why := run.ciStartable(); why != "" {
 		return refused(a, refusal{why})

@@ -512,6 +512,13 @@ func execute(job M, jobDir string, pause func()) M {
 			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 			return false
 		}
+		// The owner has already claimed the lane, member registry and
+		// interruption marker for these builds. Test compiles never inherit it.
+		if jobs, ok := job["library_jobs"].(int); ok && !last && linted {
+			n := strconv.Itoa(jobs)
+			report = append(report, runSteps(job, built, false, cwd, env.with("CARGO_BUILD_JOBS", n, "GATE_JOBS", n), jobDir, ws, sha, target)...)
+			return false
+		}
 		// One compile at a time on the machine (RR-03): the lane is held for the compile steps, and given back
 		// before the tests, which compile nothing.
 		// Until this run has compiled something, it is not at work in the folder while it waits, and looks again when its turn comes.
