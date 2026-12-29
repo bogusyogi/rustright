@@ -435,9 +435,10 @@ func stdStep(raw json.RawMessage) (cmd string, outputs []string) {
 	return table.Cmd, table.Outputs
 }
 
-// stdHooks is what a caller takes from a run: keep refuses a baseline finding it says no to, counts gets the
-// P7-P9 figures a ratchet file holds.
+// stdHooks is what a caller takes from a run: seen gets every Q1 finding, keep refuses a baseline finding it
+// says no to, counts gets the P7-P9 figures a ratchet file holds.
 type stdHooks struct {
+	seen   func(string)
 	keep   func(string) bool
 	counts *stdRatchetDoc
 }
@@ -764,7 +765,10 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			if strings.HasPrefix(line, "Q1 ") {
 				parts := slices.Sorted(slices.Values(evidence[line]))
 				key := sha256Hex([]byte(repoSlug + "|" + line + "|" + strings.Join(parts, "\x00")))[:16]
-				if suiteLegacyBaseline[key] && (hook.keep == nil || hook.keep(key)) {
+				if hook.seen != nil {
+					hook.seen(line)
+				}
+				if suiteLegacyBaseline[key] && (hook.keep == nil || hook.keep(line)) {
 					continue
 				}
 				line += " [q1 " + key + "]"
@@ -844,10 +848,10 @@ func stdBuildScript(rel, text string, made []string, committed func(string) bool
 // standardCommit holds a commit, or a tree of the files on disk, to the standard: what the `standard` row runs.
 func standardCommit(repo, sha string) ([]string, error) {
 	kept := sync.OnceValue(func() map[string]bool { return standardKept(repo, sha) })
-	return standardAt(repo, sha, stdHooks{keep: func(key string) bool { return kept()[key] }})
+	return standardAt(repo, sha, stdHooks{keep: func(line string) bool { return kept()[line] }})
 }
 
-// standardKept is the baseline findings that origin/main and every commit after it up to the asked one hold (the
+// standardKept is the Q1 findings, whatever their bytes, that origin/main and every commit after it up to the asked one hold (the
 // commit before, when nothing is after it). It is empty when that history cannot be read whole: fail closed.
 func standardKept(repo, sha string) map[string]bool {
 	tip := sha
@@ -855,6 +859,9 @@ func standardKept(repo, sha string) map[string]bool {
 		tip = "HEAD" // a tree of the files on disk lies on it
 	}
 	trunk := trunkOf(repo)
+	if trunk == "" {
+		trunk, _ = gitLine(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master^{commit}")
+	}
 	shallow, err := gitLine(repo, "rev-parse", "--is-shallow-repository")
 	if trunk == "" || err != nil || shallow != "false" {
 		return nil
@@ -870,10 +877,10 @@ func standardKept(repo, sha string) map[string]bool {
 	var kept map[string]bool
 	for _, commit := range append(commits, trunk) {
 		held := map[string]bool{}
-		if _, err := standardAt(repo, commit, stdHooks{keep: func(key string) bool { held[key] = true; return true }}); err != nil {
+		if _, err := standardAt(repo, commit, stdHooks{seen: func(line string) { held[line] = true }}); err != nil {
 			return nil
 		}
-		maps.DeleteFunc(held, func(key string, _ bool) bool { return kept != nil && !kept[key] })
+		maps.DeleteFunc(held, func(line string, _ bool) bool { return kept != nil && !kept[line] })
 		kept = held
 	}
 	return kept
@@ -883,8 +890,8 @@ func standardKept(repo, sha string) map[string]bool {
 // claims the baseline, so the same files committed again keep their pass.
 func standardHistory(repo, sha string) (answers string) {
 	kept := sync.OnceValue(func() map[string]bool { return standardKept(repo, sha) })
-	_, _ = standardAt(repo, sha, stdHooks{keep: func(key string) bool {
-		answers += fmt.Sprintf("%s=%t ", key, kept()[key])
+	_, _ = standardAt(repo, sha, stdHooks{keep: func(line string) bool {
+		answers += fmt.Sprintf("%s=%t ", line, kept()[line])
 		return true
 	}})
 	return answers
