@@ -80,14 +80,11 @@ func (u *pinPlan) resolve(fetch bool) error {
 	}
 	for f := range u.files {
 		base := path.Base(f)
-		// Cargo discovers workspace members and default targets from these
-		// files. A lock update reads manifests, never compiles the targets.
-		if cargo && (base == "Cargo.toml" || base == "Cargo.lock" || base == "rust-toolchain" || base == "rust-toolchain.toml" || base == "build.rs" || base == "lib.rs" || base == "main.rs" || strings.Contains("/"+f, "/src/bin/") && strings.HasSuffix(f, ".rs")) {
-			if err := stage(f); err != nil {
-				return err
-			}
-		}
-		if node && (base == "package.json" || base == "pnpm-lock.yaml" || base == "pnpm-workspace.yaml") {
+		// Cargo infers target paths even when the lock names no source files.
+		target := cargo && strings.HasSuffix(f, ".rs") && (strings.Contains("/"+f, "/src/bin/") ||
+			slices.Contains([]string{"tests", "examples", "benches"}, path.Base(path.Dir(f))))
+		native := cargo && slices.Contains([]string{"Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", "build.rs", "lib.rs", "main.rs"}, base)
+		if native || target || node && (base == "package.json" || base == "pnpm-lock.yaml" || base == "pnpm-workspace.yaml") {
 			if err := stage(f); err != nil {
 				return err
 			}
