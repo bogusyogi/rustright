@@ -281,6 +281,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		}
 	}
 	all := slices.Sorted(maps.Keys(files))
+	suiteStandard(files, read, steps, say)
 	releaseTools := files["qualification-gate/src/main.go"] || files["packages/release/release.mjs"]
 	native := nativeRightKit(files, read)
 	committed := func(p string) bool {
