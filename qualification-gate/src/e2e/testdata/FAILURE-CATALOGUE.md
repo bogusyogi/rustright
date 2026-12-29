@@ -35,3 +35,7 @@ Adrian requested parallel RightKit Rust builds with regression protection. Gate 
 ## 29 December 2026 · Lock refresh
 
 Adrian requested automatic RightKit updates across consumers. Stream exposed a missing input in the temporary Cargo workspace. GATE-LOCK-TARGETS binds staging in pins_resolve.go to TestPinFetchIncludesImplicitCargoTargets. Gate must copy implicit test, example & benchmark targets before offline fetch. This appends one Gate obligation and preserves all 455 previous bindings.
+
+## 29 December 2026 · RightKit manifest checks
+
+GATE-CHILD-SOURCES protects the catalogue test inputs. TestOneDirectoryExclusionTracksTheSelectedTree checks the selected revision, new crates, nested sources, similar names, manifests & invalid selectors. The source preflight keeps every source file.
