@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -51,7 +52,7 @@ def invoke(binary, home, repo, *args):
         failures = []
         for f in list((home / 'jobs').glob('*/*.log')) + list((home / 'logs/checks').glob('*/*/*.log')):
             for line in f.read_text(errors='replace').splitlines():
-                if re.search(r'^error[:\[]|^fatal:|^FAIL\b|^--- FAIL:|^test .* FAILED|^✖ ', line):
+                if re.search(r'^\s*--- FAIL:|^\s*[\w]+_test\.go:\d+:|^error[:\[]|^fatal:|^FAIL\b|^--- FAIL:|^test .* FAILED|^✖ ', line):
                     if not re.search(r'(?i)://|token=|bearer|secret|password|authorization', line):
                         failures.append([f.name, line[:220]])
         problem = str(doc.get('error') or doc.get('why') or '')[:240]
@@ -110,7 +111,16 @@ def measure(gate, engine, selection, turn):
         if log.name.startswith('cohort-'):
             groups.append(raw.splitlines()[0].decode(errors='replace')[:900])
         compiled.update(n.decode() for n in re.findall(rb'(?m)^\s*Compiling ([\w.-]+) ', raw))
-    assert cases and outputs and compiled
+    assert set(rows) == set(selection)
+    assert set(outputs) == set(selection)
+    assert cases and compiled and outcomes
+    assert all(case[1] != b'FAILED' for case in cases)
+    phases = collections.Counter()
+    for result in rows.values():
+        for step in result.get('steps', []):
+            phases[step['name'].split(':')[0]] += step.get('seconds') or 0
+    emit(engine=engine, summed_step_seconds=phases, elapsed_build_test=verdict['seconds'],
+         preflight_and_overhead=round(wall-verdict['seconds'], 3), compilation_events=sum(compiled.values()))
     emit(turn=turn, engine=engine, rightkit=KIT, tree=verdict['tree'], wall=wall,
          queue=verdict['in_line_seconds'], work=verdict['seconds'], names=selection,
          tests=len(cases), cases=sha(repr(cases).encode()), tests_run=len(outcomes),
@@ -120,22 +130,35 @@ def measure(gate, engine, selection, turn):
 
 if __name__ == '__main__':
     size = sys.argv[1]
-    names = ['rightkit-' + x for x in json.loads(Path(__file__).with_name('selection.json').read_text())[size]]
-    assert len(set(names)) == len(names)
     assert BASE in subprocess.check_output([BASE_GATE, 'version']).decode()
     assert git('rev-parse', 'HEAD') == KIT
+    began = time.monotonic()
     fetch = subprocess.run([BASE_GATE, 'fetch', '.', '--commit', KIT, '--workspace', 'host-tools', '--json'],
                            cwd=KIT_DIR, capture_output=True, env={**os.environ, 'GATE_HOME': str(TMP / 'fetch')})
-    emit(fetch=fetch.returncode)
+    emit(fetch=fetch.returncode, seconds=round(time.monotonic()-began, 3))
     if fetch.returncode:
         raise SystemExit('Gate fetch failed')
-    pilots = {'a': BASE_GATE, 'b': candidate()}
+    pilot = TMP / 'pilot' / 'gate'
+    if size == 'prepare':
+        checked = candidate()
+        pilot.parent.mkdir()
+        shutil.copyfile(checked, pilot)
+        assert sha(checked.read_bytes()) == sha(pilot.read_bytes())
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('digest=' + sha(pilot.read_bytes()), file=output)
+        sys.exit(0)
+    assert size in ('two', 'three')
+    names = ['rightkit-' + x for x in json.loads(Path(__file__).with_name('selection.json').read_text())[size]]
+    assert len(set(names)) == len(names)
+    assert sha(pilot.read_bytes()) == os.environ['PILOT_SHA256']
+    pilot.chmod(0o700)
+    pilots = {'a': BASE_GATE, 'b': pilot}
     assert CANDIDATE in subprocess.check_output([pilots['b'], 'version']).decode()
     results = []
-    for turn, key in enumerate('aabba' if size == 'three' else 'aab'):
+    for turn, key in enumerate('aabba' if size == 'three' else 'bbaab'):
         results.append(measure(pilots[key], key, names, turn))
         if turn and turn % 2 == 0:
             x, y = results[-2:]
             emit(comparison=[turn - 1, turn], same_outputs=x[0] == y[0], same_tests=x[1] == y[1],
                  same_compiles=x[2] == y[2], complete=len(x[0]) == len(names))
-            assert x[:2] == y[:2]
+            assert x[:2] == y[:2] and len(x[0]) == len(names)

@@ -1,11 +1,5 @@
-name: Consolidated Gate qualification
-# Started explicitly after preflight, with a local compile for --to ci or without it for --to ci-only, for the
-# commit on the machine that asked (gate.json at the repository's root). A push starts nothing. Each job checks the
-# commit and tree it was given and runs go vet, the unit tests and the end-to-end tests on Linux, macOS and Windows.
-# No other repository is checked out.
-#
-# Versions, as of 11 December 2026: Go 1.27.5, actions/checkout v7.0.1 and actions/setup-go v7.1.0, and Rust 1.100.1.
-# The gate has no dependencies of its own (Go's standard library only).
+name: RightKit paired Linux measurements
+# Benchmark branch only. This workflow produces no release qualification.
 on:
   workflow_dispatch:
     inputs:
@@ -18,79 +12,19 @@ on:
       request_id:
         description: The gate's own name for the run that asked
         required: true
-run-name: Gate qualification of ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})
+run-name: RightKit measurements at ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})
 permissions:
   contents: read
 env:
   EXPECTED_SHA: ${{ inputs.expected_sha }}
   EXPECTED_TREE: ${{ inputs.expected_tree }}
 jobs:
-  qualify:
-    name: Qualify (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    # G16 (Revision 3, RR-04): no job lives longer than 60 minutes.
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.expected_sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27.5'
-          cache: true
-          cache-dependency-path: qualification-gate/src/go.mod
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 11 December 2026
-        with:
-          toolchain: '1.100.1'
-          components: clippy, rustfmt
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '26.15.0'
-          package-manager-cache: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-        with:
-          version: '12.29.0'
-          run_install: false
-      - name: The commit the gate passed
-        run: |
-          set -euo pipefail
-          test "$GITHUB_SHA" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
-          git rev-parse HEAD; go version; rustc -vV; cargo -V; node --version; pnpm --version
-      - name: go vet and the gate's unit tests
-        run: cd qualification-gate/src && go vet ./... && go test -count=1 -timeout 20m . ./internal/...
-      # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
-      # there they held a developer's cores against the builds of other repositories.
-      # LR10-5's real-crate test builds the real tauri-build crate offline from this runner's own Cargo home, so the runner
-      # fetches it first (15 December 2026: macOS had never fetched it, and the test stopped at `cargo generate-lockfile`).
-      - name: Fetch the registry crate the real Tauri test builds offline
-        if: ${{ runner.os != 'Windows' }}
-        run: |
-          set -euo pipefail
-          d="$RUNNER_TEMP/tauri-fetch"; mkdir -p "$d/src"; : > "$d/src/lib.rs"
-          printf '[package]\nname = "tauri_fetch"\nversion = "0.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", default-features = false }\n' > "$d/Cargo.toml"
-          cargo fetch --manifest-path "$d/Cargo.toml"
-      - name: The end-to-end tests, with real Cargo
-        run: cd qualification-gate/src && go test -count=1 -timeout 55m ./e2e
-
-  # Isolated measurement branch only. No deployment or write permissions.
-  measure-rightkit:
-    name: RightKit builds and tests (${{ matrix.selection }})
+  pilot:
+    name: Build and verify the candidate once
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        selection: [three, thirty, hundred]
+    outputs:
+      executable: ${{ steps.pilot.outputs.digest }}
     defaults:
       run:
         shell: bash
@@ -141,6 +75,82 @@ jobs:
         with:
           version: '12.29.0'
           run_install: false
+      - name: Run Gate qualification and validate its stored executable
+        id: pilot
+        run: python3 experiment/trials/compare.py prepare
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: checked-linux-pilot
+          path: ${{ runner.temp }}/pilot/gate
+          if-no-files-found: error
+          retention-days: 1
+      - name: Record timing and equivalence checks
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gate-trial-qualification
+          path: ${{ runner.temp }}/measurement.jsonl
+          if-no-files-found: warn
+          retention-days: 14
+
+  paired:
+    name: Same runner, same source, both versions (${{ matrix.selection }})
+    needs: pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        selection: [two, three]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.expected_sha }}
+          path: experiment
+          persist-credentials: false
+      - name: Verify trial source and published control
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git -C experiment rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git -C experiment rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o gate.tar.gz https://github.com/bogusyogi/rustright/releases/download/v0.6.41/rustright-0.6.41-linux-x86_64.tar.gz
+          echo '819800f8c145febb8b5b4e2eddf25862c1cd388e197be1c26f431f53a5baca70  gate.tar.gz' | sha256sum -c -
+          mkdir baseline
+          tar -xzf gate.tar.gz -C baseline bin/gate
+          echo '83a7fb988b661167c22e7f6a696b034a8b4e86f0e069dff016b3f712c5f81025  baseline/bin/gate' | sha256sum -c -
+          baseline/bin/gate version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bogusyogi/rightkit
+          ref: 31558393d4c618dcb690980af71073f62ef48043
+          path: kit
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.100.1'
+          components: clippy, rustfmt
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: '12.29.0'
+          run_install: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: checked-linux-pilot
+          path: ${{ runner.temp }}/pilot
       - name: Set up the pinned workspace
         run: |
           set -euo pipefail
@@ -151,6 +161,7 @@ jobs:
       - name: Measure named builds with full tests
         env:
           SELECTION: ${{ matrix.selection }}
+          PILOT_SHA256: ${{ needs.pilot.outputs.executable }}
         run: python3 experiment/trials/compare.py "$SELECTION"
       - name: Record timing and equivalence checks
         if: ${{ always() }}
