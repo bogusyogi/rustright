@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-CANDIDATE = '7f41f710065c2ad6698ec0f476da2f481de7f1d1'
+CANDIDATE = 'c13d3c66be5f8c55a0e3b2dad99f9f23a876afc7'
 BASE = '199ce5445fd1f954ca93e9e392d1d7e39f2eac16'
 KIT = '31558393d4c618dcb690980af71073f62ef48043'
 TMP = Path(os.environ['RUNNER_TEMP'])
@@ -112,6 +112,7 @@ def measure(gate, engine, selection, turn):
             groups.append(raw.splitlines()[0].decode(errors='replace')[:900])
         compiled.update(n.decode() for n in re.findall(rb'(?m)^\s*Compiling ([\w.-]+) ', raw))
     assert set(rows) == set(selection)
+    assert set(t['workspace'] for t in outcomes) == set(selection)
     assert set(outputs) == set(selection)
     assert cases and compiled and outcomes
     assert all(case[1] != b'FAILED' for case in cases)
@@ -125,6 +126,8 @@ def measure(gate, engine, selection, turn):
          queue=verdict['in_line_seconds'], work=verdict['seconds'], names=selection,
          tests=len(cases), cases=sha(repr(cases).encode()), tests_run=len(outcomes),
          hashes=outputs, compiled=compiled, groups=sorted(groups), status='pass')
+    if engine == 'b' and len(selection) == 2:
+        assert any(all(' -p ' + n + ' ' in command + ' ' for n in selection) for command in groups)
     return outputs, cases, compiled
 
 
@@ -147,7 +150,7 @@ if __name__ == '__main__':
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
             print('digest=' + sha(pilot.read_bytes()), file=output)
         sys.exit(0)
-    assert size in ('two', 'three')
+    assert size in ('compatible', 'thirty')
     names = ['rightkit-' + x for x in json.loads(Path(__file__).with_name('selection.json').read_text())[size]]
     assert len(set(names)) == len(names)
     assert sha(pilot.read_bytes()) == os.environ['PILOT_SHA256']
@@ -155,10 +158,20 @@ if __name__ == '__main__':
     pilots = {'a': BASE_GATE, 'b': pilot}
     assert CANDIDATE in subprocess.check_output([pilots['b'], 'version']).decode()
     results = []
-    for turn, key in enumerate('aabba' if size == 'three' else 'bbaab'):
+    if size == 'thirty':
+        # Each request retains Gate's usual time limit. Prepare the compiler cache
+        # with smaller named builds. Discard their Gate receipts before timing.
+        for start in range(0, len(names), 5):
+            measure(pilots['a'], 'warmup', names[start:start+5], -start-1)
+        order = 'ab'
+    else:
+        order = 'bbaab'
+    for turn, key in enumerate(order, start=1 if size == 'thirty' else 0):
         results.append(measure(pilots[key], key, names, turn))
         if turn and turn % 2 == 0:
             x, y = results[-2:]
             emit(comparison=[turn - 1, turn], same_outputs=x[0] == y[0], same_tests=x[1] == y[1],
                  same_compiles=x[2] == y[2], complete=len(x[0]) == len(names))
             assert x[:2] == y[:2] and len(x[0]) == len(names)
+            if size == 'compatible':
+                assert x[2] == y[2]

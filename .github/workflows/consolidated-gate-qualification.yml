@@ -49,7 +49,7 @@ jobs:
           baseline/bin/gate version
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 7f41f710065c2ad6698ec0f476da2f481de7f1d1
+          ref: c13d3c66be5f8c55a0e3b2dad99f9f23a876afc7
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -97,11 +97,11 @@ jobs:
     name: Same runner, same source, both versions (${{ matrix.selection }})
     needs: pilot
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.selection == 'thirty' && 240 || 60 }}
     strategy:
       fail-fast: false
       matrix:
-        selection: [two, three]
+        selection: [compatible, thirty]
     defaults:
       run:
         shell: bash

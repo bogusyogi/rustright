@@ -141,5 +141,9 @@
     "hotkeys",
     "launcher",
     "adapt"
+  ],
+  "compatible": [
+    "context-core",
+    "context-protocol"
   ]
 }
