@@ -81,3 +81,82 @@ jobs:
           cargo fetch --manifest-path "$d/Cargo.toml"
       - name: The end-to-end tests, with real Cargo
         run: cd qualification-gate/src && go test -count=1 -timeout 55m ./e2e
+
+  # Isolated measurement branch only. No deployment or write permissions.
+  measure-rightkit:
+    name: RightKit builds and tests (${{ matrix.selection }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        selection: [three, thirty, hundred]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.expected_sha }}
+          path: experiment
+          persist-credentials: false
+      - name: Verify trial source and published control
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git -C experiment rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git -C experiment rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o gate.tar.gz https://github.com/bogusyogi/rustright/releases/download/v0.6.41/rustright-0.6.41-linux-x86_64.tar.gz
+          echo '819800f8c145febb8b5b4e2eddf25862c1cd388e197be1c26f431f53a5baca70  gate.tar.gz' | sha256sum -c -
+          mkdir baseline
+          tar -xzf gate.tar.gz -C baseline bin/gate
+          echo '83a7fb988b661167c22e7f6a696b034a8b4e86f0e069dff016b3f712c5f81025  baseline/bin/gate' | sha256sum -c -
+          baseline/bin/gate version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7f41f710065c2ad6698ec0f476da2f481de7f1d1
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bogusyogi/rightkit
+          ref: 31558393d4c618dcb690980af71073f62ef48043
+          path: kit
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.100.1'
+          components: clippy, rustfmt
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.15.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: '12.29.0'
+          run_install: false
+      - name: Set up the pinned workspace
+        run: |
+          set -euo pipefail
+          cd kit
+          pnpm install --ignore-scripts --frozen-lockfile
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb
+      - name: Measure named builds with full tests
+        env:
+          SELECTION: ${{ matrix.selection }}
+        run: python3 experiment/trials/compare.py "$SELECTION"
+      - name: Record timing and equivalence checks
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gate-trial-${{ matrix.selection }}
+          path: ${{ runner.temp }}/measurement.jsonl
+          if-no-files-found: warn
+          retention-days: 14
