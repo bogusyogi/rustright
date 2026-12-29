@@ -1,0 +1,14 @@
+{
+  "GATE-NAMED-BATCH": [
+    "Share a single Cargo jobserver for compatible named packages without lending features or losing per-package test outcomes.",
+    "TestJourneyNamedRightKitBatch"
+  ],
+  "GATE-NAMED-BIN": [
+    "Keep native binaries isolated on failure and preserve private compile environments.",
+    "TestJourneyNamedBinaryBatch"
+  ],
+  "GATE-STORED-MANY": [
+    "Verify each selected build and its linked tests against its own preflight in a single request.",
+    "TestStoredManyAdmissions; TestStoredManySelectors"
+  ]
+}

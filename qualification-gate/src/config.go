@@ -155,7 +155,6 @@ type Config struct {
 	ctxFor     map[string]contextResult
 	elsewhere  int               // workspaces that only another system builds
 	history    string            // historyOf this run's files when its checks were asked; "" asks anew
-	carried    []string          // workspaces of an earlier request of the same files, whose stored checks stand
 	probeOnly  bool              // preflight probes required tools but never installs workload toolchains
 	deadline   float64           // this request's original time limit also bounds installation and its lock wait
 	said       map[string]string // what each tool answered in this request, by command, folder and environment

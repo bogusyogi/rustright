@@ -118,6 +118,18 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 	if reader.err != nil || ctx.Err() != nil || stopping.Load() {
 		return unknown("could not finish reading dependency files")
 	}
+	// Producer-owned pins have been accounted for. There is nothing to ask
+	// a registry when no consumer pins remain.
+	if len(pins) == 0 {
+		counts := M{}
+		doc := M{"status": "current", "counts": counts, "pins": []M{}, "seconds": time.Since(started).Seconds(),
+			"discovery_seconds": time.Since(started).Seconds(), "registry_seconds": map[string]float64{}}
+		if len(producers) > 0 {
+			counts["producer_locked"] = len(producers)
+			doc["producer_locked"] = producers
+		}
+		return doc
+	}
 	slices.SortStableFunc(pins, func(a, b pin) int {
 		return strings.Compare(a.lock+"\x00"+a.name+"\x00"+a.version, b.lock+"\x00"+b.name+"\x00"+b.version)
 	})

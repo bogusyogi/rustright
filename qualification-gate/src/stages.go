@@ -132,21 +132,64 @@ func (r *stageRun) runPreflight() error {
 		return refusal{"cannot resolve the history the checks read: " + err.Error()}
 	}
 	logDir := p("logs", "checks", r.rkey, r.sha[:12])
-	// What this commit was already asked for, and passed, stays asked: its checks are stored. A set that failed is not carried over, or a
-	// fault in one workspace would refuse every workspace asked for after it on the same commit (OD-31).
-	if before := readJSON(resultFile(r.rkey, r.tree, "preflight")); str(before, "schema") == "rustright.preflight/1" && str(before, "tree") == r.tree && str(before, "status") == "pass" {
-		for _, id := range strs(before["named"]) {
-			if !slices.Contains(r.named, id) && r.cfg.workspace(id) != nil {
-				r.named, r.cfg.carried = append(r.named, id), append(r.cfg.carried, id)
+	// Keep prior admissions only while their own named checks still have valid keys.
+	// Each group records the scope actually checked by a repository-wide named check.
+	var scopes []M
+	var previous M
+	before := readJSON(resultFile(r.rkey, r.tree, "preflight"))
+	if str(before, "schema") == "rustright.preflight/1" && str(before, "tree") == r.tree && str(before, "status") == "pass" {
+		oldScopes := objs(before["scopes"])
+		if len(oldScopes) == 0 {
+			oldScopes = []M{{"named": before["named"]}}
+		}
+		valid := true
+		for _, scope := range oldScopes {
+			group := strs(scope["named"])
+			if len(group) == 0 || !classAKeysPassed(r.repo, r.sha, r.cfg, group, false) {
+				valid = false
+				break
 			}
 		}
+		if valid {
+			scopes, previous = oldScopes, before
+		}
 	}
-	classA, err := classARun(r.repo, r.sha, r.cfg, r.named, false, r.rkey, logDir, started+stepTimeoutS)
+	// Run checks for this request only. A global named check may depend on the
+	// combination of names, so its cache key must retain that exact group.
+	classA, err := classARun(r.repo, r.sha, r.cfg, r.asked, false, r.rkey, logDir, started+stepTimeoutS)
 	if err != nil {
 		return refusal{err.Error()}
 	}
+	if !slices.ContainsFunc(scopes, func(scope M) bool { return preflightScopeCovers(strs(scope["named"]), r.asked) }) {
+		scopes = append(scopes, M{"named": append([]string{}, r.asked...)})
+	}
+	if previous != nil {
+		for _, id := range strs(previous["named"]) {
+			if !slices.Contains(r.named, id) && r.cfg.workspace(id) != nil {
+				r.named = append(r.named, id)
+			}
+		}
+	}
 	checks, pass, noTool := []M{}, 0, 0
-	for _, row := range objs(classA["checks"]) {
+	rows := objs(classA["checks"])
+	if previous != nil {
+		// Report retained checks in declaration order, with fresh results taking precedence.
+		byID := map[string]M{}
+		for _, row := range objs(previous["checks"]) {
+			byID[str(row, "id")] = M{"id": row["id"], "status": "cached", "seconds": 0, "log": row["log"]}
+		}
+		for _, row := range rows {
+			byID[str(row, "id")] = row
+		}
+		rows = nil
+		for _, check := range r.cfg.Checks {
+			if row := byID[check.ID]; row != nil {
+				rows = append(rows, row)
+			}
+		}
+	}
+
+	for _, row := range rows {
 		noTool += either(row["reason"] == "tool-missing", 1, 0)
 		status := either(row["status"] == "pass" || row["status"] == "cached", "pass", "fail")
 		pass += either(status == "pass", 1, 0)
@@ -158,7 +201,7 @@ func (r *stageRun) runPreflight() error {
 		checks = append(checks, M{"id": row["id"], "status": status, "seconds": seconds, "log": log, "cached": row["status"] == "cached", "reason": str(row, "reason")})
 	}
 	r.classA = classA
-	r.preflight = M{"schema": "rustright.preflight/1", "commit": r.sha, "tree": r.tree, "trunk": r.trunk, "named": append([]string{}, r.named...), "status": either(pass == len(checks), "pass", "fail"),
+	r.preflight = M{"schema": "rustright.preflight/1", "commit": r.sha, "tree": r.tree, "trunk": r.trunk, "named": append([]string{}, r.named...), "scopes": scopes, "status": either(pass == len(checks), "pass", "fail"),
 		"checks": checks, "counts": M{"pass": pass, "fail": len(checks) - pass, "total": len(checks)}}
 	r.hostFault = noTool > 0 && noTool == len(checks)-pass
 	if err := writeJSON(resultFile(r.rkey, r.tree, "snapshot"), M{"schema": "rustright.snapshot/1", "repo": r.repo, "repo_key": r.rkey,
@@ -507,7 +550,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 	}
 	parts, jobs := make([]buildPart, len(selected)), make([]M, len(selected))
-	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.named, " ")
+	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.asked, " ")
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
@@ -523,6 +566,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			parts[i].done = M{"status": "fail", "steps": lints, "reason": "a lint failed, so nothing was compiled"}
 		}
 	}
+	r.planCohorts(to, either(ok, selected, nil), jobs, deadline)
 	r.lintTogether(to, either(ok, selected, nil), jobs)
 	// When a build fails, keep diagnosing until another app needs the lane.
 	// Report the first failure even if the waiter arrives during test compilation.
@@ -560,6 +604,20 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		}
 	}
 	for turn, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
+		// Never admit a failed sibling into a later shared command.
+		if turn > 0 {
+			for i, part := range parts {
+				if part.done == nil && part.job["failed"] != true {
+					continue
+				}
+				groups, _ := part.job["cargo_steps"].(map[string]*jointCargo)
+				for _, group := range groups {
+					if !group.ran {
+						group.names = slices.DeleteFunc(group.names, func(name string) bool { return name == selected[i].ID })
+					}
+				}
+			}
+		}
 		broken := ""
 		if ok && turn == 2 && r.cfg.Parallel && to == "build" { // the longest tests first: one of 18 s was compiled last and ran alone (RightKit, 25 December 2026)
 			long := make([]float64, len(selected))
@@ -570,7 +628,6 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			}
 			slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(long[b], long[a]) })
 		}
-		advanced := 0
 		for _, i := range order {
 			ws, part := selected[i], &parts[i]
 			if ws.Kind == "node" || ws.Kind == "go" || part.done != nil {
@@ -579,29 +636,8 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if after == "" && first != "" && compileQueueWaits(laneLock().path+".queue") {
 				after = first
 			}
-			// Admit a library batch only inside the producer's existing lane.
-			// Keep each Cargo environment, target and result private.
-			if turn == 1 && i >= advanced && ok && to == "build" && r.cfg.Parallel && ownLane != nil && held != nil && held.compiled && after == "" && first == "" && len(objs(r.pins["producer_locked"])) > 0 {
-				width := libraryWidth(selected[i:], budget)
-				if width > 1 && !slices.ContainsFunc(parts[i:i+width], func(w buildPart) bool { return w.done != nil || w.job["failed"] == true }) && claimMembers(r.rkey, folderKey(r.repo), packageMembers(r.repo, r.sha, ws)) == "" {
-					clearUnfinished()
-					if !exists(compilingFile()) && writeBytes(compilingFile(), nil) == nil {
-						advanced = i + width
-						var workers sync.WaitGroup
-						for j := i; j < advanced; j++ {
-							w := &parts[j]
-							w.job["library_jobs"], w.job["deadline"] = budget/width, deadline
-							workers.Go(func() { w.done, _ = w.next() })
-						}
-						workers.Wait()
-						remove(compilingFile())
-					}
-				}
-			}
-			if i >= advanced {
-				part.job["after"], part.job["deadline"] = after, deadline
-				part.done, _ = part.next()
-			}
+			part.job["after"], part.job["deadline"] = after, deadline
+			part.done, _ = part.next()
 			deadline, _ = num(part.job, "deadline") // with the time it waited in line
 			if str(part.done, "status") == "moved" {
 				r.waited = deadline - began - stepTimeoutS

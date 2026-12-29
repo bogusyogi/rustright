@@ -6,7 +6,7 @@ exclude = ["qualification-gate/fixture-app", "qualification-gate/sample-app"]
 toolchain = "go1.27.5"
 timeout_s = 3600
 extra_reads = ["qualification-gate/sample-app"]
-# The gate's own binary, built and stored by the gate, stamped with the commit; signing stays in @rightkit/release.
+# The gate's own binary, built and stored by the gate, stamped with the commit; signing stays in RightKit’s Go release tools.
 build = [
   { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/gate\" .", outputs = ["gate"] },
   { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },

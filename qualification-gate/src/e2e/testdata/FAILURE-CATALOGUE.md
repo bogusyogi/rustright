@@ -23,3 +23,11 @@ Adrian’s 1b regression check request covers the malformed RightKit package man
 ## Parallel package controls, 28 December 2026
 
 This cohort records eleven obligations covering queue contention, the OD-27 machine folder rule, package scheduling, RightKit release tooling, source identity, discovery & receipt integrity. It leaves both prior cohorts unchanged. A witness identifies a test to run. It cannot establish whether that test passed, a faster build or historical prevention.
+
+## Named packages, 29 December 2026
+
+Adrian requested parallel RightKit Rust builds with regression protection. Gate owns these three observations from the RightKit batch & publisher review. No prior obligation or witness changes.
+
+- GATE-NAMED-BATCH binds the shared directory contention in cargo_cohort.go to TestJourneyNamedRightKitBatch, including the case where one package would lend a feature to another.
+- GATE-NAMED-BIN binds binary isolation in cohort_outputs.go to TestJourneyNamedBinaryBatch.
+- GATE-STORED-MANY binds the repeated publisher lookups in cli.go to TestStoredManyAdmissions & TestStoredManySelectors. Each selected package still needs its own proof.

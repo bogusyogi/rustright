@@ -11,9 +11,57 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestPinAdmissionSkipsEmptyAndSharesLiveLookups(t *testing.T) {
+	var requests atomic.Int32
+	arrived := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	var latest atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		if n > 4 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if n%2 == 0 {
+			close(arrived[(n-1)/2])
+		}
+		// Both distinct sources must start before either answers.
+		select {
+		case <-arrived[(n-1)/2]:
+		case <-r.Context().Done():
+			return
+		}
+		fmt.Fprint(w, `{"vers":"1.0.0","yanked":false}`+"\n")
+		if latest.Load() {
+			fmt.Fprint(w, `{"vers":"1.0.1","yanked":false}`+"\n")
+		}
+	}))
+	defer server.Close()
+	previous := cratesIndex
+	cratesIndex = server.URL + "/"
+	defer func() { cratesIndex = previous }()
+	r := newRepo(t)
+	r.write("Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+	if doc := checkPins(r.dir, r.commit()); str(doc, "status") != "current" || requests.Load() != 0 {
+		t.Fatalf("no consumer pins: %v, requests %d", doc, requests.Load())
+	}
+	for _, file := range []string{"a/Cargo.lock", "b/Cargo.lock"} {
+		r.write(file, cargoLock(appWants, crate("rightkit-one", "1.0.0"), crate("rightkit-two", "1.0.0")))
+	}
+	sha := r.commit()
+	if doc := checkPins(r.dir, sha); str(doc, "status") != "current" || requests.Load() != 2 {
+		t.Fatalf("two sources in two locks: %v, requests %d", doc, requests.Load())
+	}
+	latest.Store(true)
+	// A new admission must observe the new release.
+	if doc := checkPins(r.dir, sha); str(doc, "status") != "stale" || requests.Load() != 4 {
+		t.Fatalf("fresh admission: %v, requests %d", doc, requests.Load())
+	}
+}
 
 // registries answers as crates.io, npm and GitHub do, from what it is given: a path and its body.
 func registries(t *testing.T, bodies map[string]string) *httptest.Server {

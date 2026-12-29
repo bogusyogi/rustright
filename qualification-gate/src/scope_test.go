@@ -287,7 +287,9 @@ func TestScopeSize(t *testing.T) {
 	// independent release tags, producer identity proof and transactional refresh.
 	// Include Go command quoting and fetching archives before offline preflight.
 	// Concurrent registry timings and exact pnpm release-age selectors.
-	const limit = 16862
+	// 29 December 2026: named Cargo resolution, output isolation, grouped format
+	// and test compilation, and one stored lookup with individual admissions.
+	const limit = 18017
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

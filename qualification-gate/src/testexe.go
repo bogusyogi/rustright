@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 )
@@ -221,6 +222,7 @@ func noRunCommand(cmd string) (string, cargoTest, bool) {
 }
 
 type cargoMessage struct {
+	Filenames    []string    `json:"filenames"`
 	Env          [][2]string `json:"env"`
 	Paths        []string    `json:"linked_paths"`
 	Reason       string      `json:"reason"`
@@ -382,6 +384,93 @@ func doctestSelection(logPath, cwd string, c cargoTest) (bool, []string) {
 }
 
 func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
+	return keepBatchTestExes(c, target, cwd, logPath, env, left, false)
+}
+
+type batchProbeResult struct {
+	libdir string
+	runner []string
+}
+
+// A batch owns this cache for one run. It never persists probe results across
+// runs or changes the evidence recorded for each package.
+type batchProbes struct {
+	mu      sync.Mutex
+	results map[string]batchProbeResult
+}
+
+func (p *batchProbes) get(key string) (batchProbeResult, bool) {
+	if p == nil || key == "" {
+		return batchProbeResult{}, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, ok := p.results[key]
+	r.runner = slices.Clone(r.runner)
+	return r, ok
+}
+
+func (p *batchProbes) put(key string, r batchProbeResult) {
+	if p == nil || key == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.results == nil {
+		p.results = make(map[string]batchProbeResult)
+	}
+	r.runner = slices.Clone(r.runner)
+	p.results[key] = r
+}
+
+// Only the explicit package selector may differ between calls. Fingerprint
+// the effective environment, remaining flags and parsed Cargo configuration
+// so compiler wrappers, target runners & config overrides cannot cross-hit.
+func batchProbeKey(c cargoTest, cwd string, env Env, triple, probe string) (string, error) {
+	if !slices.Contains(c.sel, "--package") || !c.singlePackageNamed(cwd) {
+		return "", nil
+	}
+	layers, err := cargoConfigLayers(cwd, env, c.sel)
+	if err != nil {
+		return "", err
+	}
+	var config []struct {
+		Base string
+		Doc  any
+	}
+	for _, layer := range layers {
+		config = append(config, struct {
+			Base string
+			Doc  any
+		}{layer.base, layer.doc})
+	}
+	var flags []string
+	for i := 0; i < len(c.sel); i++ {
+		if c.sel[i] == "--package" {
+			i++
+			continue
+		}
+		flags = append(flags, c.sel[i])
+	}
+	// Gate's per-package output routing does not affect rustc's sysroot or
+	// Cargo's runner selection. Keep it for explicitly configured compilers,
+	// which may be wrappers that inspect those variables.
+	keyEnv := env.with()
+	if env["RUSTC"] == "" && env["RUSTC_WRAPPER"] == "" && env["RUSTC_WORKSPACE_WRAPPER"] == "" {
+		delete(keyEnv, "GATE_WORKSPACE")
+		delete(keyEnv, "GATE_TARGET_DIR")
+		delete(keyEnv, "CARGO_TARGET_DIR")
+	}
+	data, err := json.Marshal([]any{cwd, keyEnv, triple, probe, flags, config})
+	if err != nil {
+		return "", err
+	}
+	return sha256Hex(data), nil
+}
+
+// docsPassed is valid only after the caller has proved that the matching
+// package and feature selection passed in its cohort's doctest command.
+func keepBatchTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64, docsPassed bool, probes ...*batchProbes) string {
 	var launch nativeLaunch
 	enabled, excludedDocs := doctestSelection(logPath, cwd, c)
 	exes, lib, err := readNoRunLog(logPath, cwd, &launch)
@@ -416,23 +505,36 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 		}
 		probe += " --target " + triple
 	}
-	rc := shellCommand(probe)
-	rc.Env, rc.Dir = probeEnv.list(), cwd // use the same effective PATH and rustup environment as the build
-	remaining := time.Duration(left() * float64(time.Second))
-	if remaining <= 0 {
-		return "Rust runtime library lookup had no time left"
+	var memo *batchProbes
+	var key string
+	if len(probes) > 0 && probes[0] != nil {
+		memo = probes[0]
+		key, _ = batchProbeKey(c, cwd, probeEnv, triple, probe)
 	}
-	if code, out, ok := capture(rc, min(remaining, 30*time.Second)); ok && code == 0 {
-		set.LibDir = strings.TrimSpace(out)
-	} else if compiler != "" {
-		return "could not probe selected RUSTC for Rust runtime libraries"
-	}
-	if left() <= 0 {
-		return "Rust runtime library lookup ran over the step's time"
-	}
-	launch.Runner, err = cargoNativeRunner(cwd, probeEnv, triple, set.LibDir, probe, left, c.sel...)
-	if err != nil {
-		return "could not determine Cargo's native runner: " + err.Error()
+	if saved, ok := memo.get(key); ok {
+		set.LibDir, launch.Runner = saved.libdir, saved.runner
+	} else {
+		rc := shellCommand(probe)
+		rc.Env, rc.Dir = probeEnv.list(), cwd // use the same effective PATH and rustup environment as the build
+		remaining := time.Duration(left() * float64(time.Second))
+		if remaining <= 0 {
+			return "Rust runtime library lookup had no time left"
+		}
+		if code, out, ok := capture(rc, min(remaining, 30*time.Second)); ok && code == 0 {
+			set.LibDir = strings.TrimSpace(out)
+		} else if compiler != "" {
+			return "could not probe selected RUSTC for Rust runtime libraries"
+		}
+		if left() <= 0 {
+			return "Rust runtime library lookup ran over the step's time"
+		}
+		launch.Runner, err = cargoNativeRunner(cwd, probeEnv, triple, set.LibDir, probe, left, c.sel...)
+		if err != nil {
+			return "could not determine Cargo's native runner: " + err.Error()
+		}
+		if set.LibDir != "" {
+			memo.put(key, batchProbeResult{set.LibDir, launch.Runner})
+		}
 	}
 	set.Launch = launch
 	all, docKey := readState[map[string]*testSet](testExesFile(target)), c.docKey()
@@ -478,8 +580,10 @@ func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func()
 		}
 		doc += " --exclude " + name
 	}
-	if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 || timedOut {
-		return either(timedOut, "the doctests ran over the step's time", logTail(logPath)+"\nthe doctests failed (exit "+fmt.Sprint(code)+")")
+	if !docsPassed {
+		if code, _, timedOut := runLogged(doc, false, cwd, env, logPath, left()); code != 0 || timedOut {
+			return either(timedOut, "the doctests ran over the step's time", logTail(logPath)+"\nthe doctests failed (exit "+fmt.Sprint(code)+")")
+		}
 	}
 	all[docKey] = &testSet{Lib: true}
 	if err := writeJSON(testExesFile(target), all); err != nil {

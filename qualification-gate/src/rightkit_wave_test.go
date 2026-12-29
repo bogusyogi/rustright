@@ -6,18 +6,15 @@ func TestRightKitLibraryWave(t *testing.T) {
 	native := func(id string) *Workspace {
 		return &Workspace{Kind: "cargo", ID: id, Dir: ".", Build: []Step{{Cmd: "cargo build -p " + id + " --locked --release"}}}
 	}
-	a, b, c := native("rightkit-signal"), native("rightkit-presence"), native("rightkit-vad")
-	for _, tc := range []struct {
-		parts        []*Workspace
-		budget, want int
-	}{
-		{[]*Workspace{a, b, c}, 4, 3}, {[]*Workspace{a, b, c}, 2, 2}, {[]*Workspace{a, b, c}, 1, 1},
-		{[]*Workspace{a, b, a}, 4, 2}, {[]*Workspace{a, native("desktop"), b}, 4, 1},
-		{[]*Workspace{a, b, c, native("rightkit-d"), native("rightkit-e")}, 12, 4},
-	} {
-		if got := libraryWidth(tc.parts, tc.budget); got != tc.want {
-			t.Errorf("got width %d, want %d", got, tc.want)
+	// A single jobserver may schedule more than four compatible packages.
+	names := []string{"rightkit-signal", "rightkit-presence", "rightkit-vad", "rightkit-d", "rightkit-e"}
+	for _, id := range names {
+		if libraryName(native(id)) != id {
+			t.Errorf("refused native recipe %q", id)
 		}
+	}
+	if got := cohortChunks(names, 8000, "cargo build", " --locked --release"); len(got) != 1 || len(got[0]) != 5 {
+		t.Fatalf("unnecessary split: %v", got)
 	}
 	for _, change := range []func(*Workspace){
 		func(w *Workspace) { w.Build[0].Cmd += " --features desktop" },
@@ -28,7 +25,7 @@ func TestRightKitLibraryWave(t *testing.T) {
 	} {
 		w := native("rightkit-custom")
 		change(w)
-		if libraryWidth([]*Workspace{a, w, b}, 4) != 1 {
+		if libraryName(w) != "" {
 			t.Error("crossed a custom recipe")
 		}
 	}

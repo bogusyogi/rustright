@@ -63,7 +63,7 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
   gate status <run_id> [--json]         show a detached run
   gate status --folder PATH [--json]    the runs working in the checkout this path is in
   gate cancel <run_id>                  stop a run and everything it started: running or waiting in line, detached or not
-  gate stored [repo] --commit SHA [--to preflight|compile|build|package] [--workspace ID]
+  gate stored [repo] --commit SHA [--to preflight|compile|build|package] [--workspace ID]...
                           what the gate keeps of a commit's outputs, with their SHA-256 (reads only)
   gate fetch [repo] [--commit SHA] [--workspace ID]... [--json]
                           download locked Cargo crates and Go modules for the commit's workspaces (no compile)
@@ -174,10 +174,27 @@ func lastN[T any](items []T, n int) []T { return items[max(0, len(items)-n):] }
 // crateCount is what a step's Cargo output says of the shared build folder: the crates it built and the ones it reused.
 func crateCount(log string) string {
 	built, reused := 0, 0
+	fresh, compiled := 0, 0
 	for line := range strings.SplitSeq(log, "\n") {
 		line = strings.TrimLeft(line, " ")
+		if strings.HasPrefix(line, "{") {
+			var artifact struct {
+				Reason string
+				Fresh  *bool
+			}
+			if json.Unmarshal([]byte(line), &artifact) == nil && artifact.Reason == "compiler-artifact" && artifact.Fresh != nil {
+				if *artifact.Fresh {
+					fresh++
+				} else {
+					compiled++
+				}
+			}
+		}
 		built += either(strings.HasPrefix(line, "Compiling ") || strings.HasPrefix(line, "Checking "), 1, 0)
 		reused += either(strings.HasPrefix(line, "Fresh "), 1, 0)
+	}
+	if fresh+compiled > 0 {
+		built, reused = compiled, fresh
 	}
 	if built+reused == 0 {
 		return ""
@@ -387,11 +404,11 @@ func cmdDoctor(args []string) int {
 	return code
 }
 
-// cmdStored reports verified output digests without building. An explicit selector must match one workspace.
+// cmdStored reports verified output digests without building. Each selector must identify a distinct workspace.
 func cmdStored(args []string) int {
 	a, err := parseArgs(args, []string{"to", "commit", "workspace"}, nil)
-	if err != nil || len(a.pos) > 1 || len(a.val["workspace"]) > 1 || strings.TrimSpace(a.one("workspace", "-")) == "" {
-		eprint("usage: gate stored [path] [--commit SHA] [--to preflight|compile|package] [--workspace ID]")
+	if err != nil || len(a.pos) > 1 {
+		eprint("usage: gate stored [path] [--commit SHA] [--to preflight|compile|build|package] [--workspace ID]...")
 		return exitUsage
 	}
 	ensureHome()
@@ -415,7 +432,11 @@ func cmdStored(args []string) int {
 		return exitFailed
 	}
 	tree, _ := treeOf(repo, sha)
-	named, id := a.val["workspace"], a.one("workspace", "") // what is asked about, else what this commit's preflight was asked for
+	ids := a.val["workspace"]
+	if err := storedSelectors(cfg, ids); err != nil {
+		eprint("gate stored: " + err.Error())
+		return exitUsage
+	}
 	var doc M
 	raw := readJSONInto(resultFile(rkey, tree, "preflight"), &doc)
 	absent := func(name string) bool {
@@ -431,103 +452,182 @@ func cmdStored(args []string) int {
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
-	latestScoped := str(doc, "schema") == "rustright.preflight/1" && str(doc, "tree") == tree && (id == "" || slices.Contains(strs(doc["named"]), id))
-	latestPass := latestScoped && str(doc, "status") == "pass"
-	admittedLatest := absent("preflight") || latestPass
-	preflightDigest, scope := either(latestPass, sha256Hex(raw), ""), either(latestScoped, doc, nil)
-	if to != "check" && build != nil {
-		// Even matching latest bytes cannot replace the build's own admission.
-		digest, admitted, valid := verifiedPreflight(build, id, tree)
-		preflightDigest = either(valid, digest, "")
-		if !latestScoped && valid {
-			scope = admitted // another workspace's latest check cannot change this build's history
+	// Resolve the repository, configuration and receipt pair once. Check
+	// each selection against its own admitting preflight and test keys.
+	verify := func(id string) (M, int) {
+		history := cfg.history
+		defer func() { cfg.history = history }()
+		var named []string
+		if id != "" {
+			named = []string{id}
 		}
-	}
-	if len(named) == 0 && scope["named"] != nil {
-		named = strs(scope["named"])
-	}
-	if scope["trunk"] != nil && cfg.readsHistory() { // judged against the trunk it was checked with: a push of the commit itself moves it
-		cfg.history, _ = historyOf(repo, sha, str(scope, "trunk"))
-	}
-	passed := classAPassed(repo, sha, cfg, named, false)
-	if group := strs(either(passed, nil, scope["named"])); !passed && str(scope, "status") == "pass" && !slices.Equal(named, group) && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) }) {
-		// A named check can use its admitting group when that genuinely differs from the already-checked scope (RightKit, 23 December 2026).
-		passed = classAPassed(repo, sha, cfg, group, false)
-	}
-	eligible := passed && (to != "check" || admittedLatest) && (to == "check" || (build != nil && preflightDigest != "" || build == nil && absent("build") && admittedLatest) &&
-		(!(&stageRun{cfg: cfg}).lintsAlone() || classAPassed(repo, sha, cfg, named, true))) // a lints-only build leaves no build.json
-	out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": preflightDigest,
-		"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(eligible, exitOK, exitFailed)
-	spaces, required, legacy, authored := M{}, map[string]string{}, "pass", str(build, "commit")
-	verdict, dirtyPair := map[string]string{}, to != "package" && authored == tree && authored != sha
-	if to != "check" && str(tests, "schema") == testReceiptSchema && authored == sha && out["build_status"] != "missing" && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
-		for _, row := range objs(tests["outcomes"]) {
-			if str(row, "status") == "pass" {
-				verdict[str(row, "workspace")+"\x00"+str(row, "name")] = str(row, "key")
+		latestScoped := str(doc, "schema") == "rustright.preflight/1" && str(doc, "tree") == tree && (id == "" || slices.Contains(strs(doc["named"]), id))
+		latestPass := latestScoped && str(doc, "status") == "pass"
+		admittedLatest := absent("preflight") || latestPass
+		preflightDigest, scope := either(latestPass, sha256Hex(raw), ""), either(latestScoped, doc, nil)
+		if to != "check" && build != nil {
+			// Even matching latest bytes cannot replace the build's own admission.
+			digest, admitted, valid := verifiedPreflight(build, id, tree)
+			preflightDigest = either(valid, digest, "")
+			if !latestScoped && valid {
+				scope = admitted // another workspace's latest check cannot change this build's history
 			}
 		}
-	}
-	for _, ws := range cfg.Workspaces {
-		if id != "" && id != ws.ID {
-			continue
+		if len(named) == 0 && scope["named"] != nil {
+			named = strs(scope["named"])
 		}
-		kept, missing := []M{}, []string{}
-		if to == "check" {
-			spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
-			continue
+		if scope["trunk"] != nil && cfg.readsHistory() { // judged against the trunk it was checked with: a push of the commit itself moves it
+			cfg.history, _ = historyOf(repo, sha, str(scope, "trunk"))
 		}
-		steps, err := workspacePlan(repo, sha, cfg, &ws, to, false)
-		if err != nil {
-			eprint("gate stored: " + err.Error())
-			return exitFailed
+		passed := classAPassed(repo, sha, cfg, named, false)
+		if group := strs(either(passed, nil, scope["named"])); !passed && str(scope, "status") == "pass" && !slices.Equal(named, group) && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) }) {
+			// A named check can use its admitting group when that genuinely differs from the already-checked scope (RightKit, 23 December 2026).
+			passed = classAPassed(repo, sha, cfg, group, false)
 		}
-		for _, step := range steps {
-			if step.Class == "test" {
-				id := ws.ID + "\x00" + step.Name
-				required[id] = step.Key
-				dirtyPair = dirtyPair && step.Hit && cacheGet(step.Key, func(record M) bool {
-					return str(record, "first_commit") == tree && cfg.firstDirtyCommit(repo, sha, str(record, "dirty_anchor"))
-				})
-				if len(step.Outputs) == 0 && step.Key != "" && verdict[id] == step.Key {
-					continue
-				}
-				if !step.Hit && legacy == "pass" {
-					legacy = "missing" // no stage record to read: a test the cache does not hold as passed has no outcome
+		eligible := passed && (to != "check" || admittedLatest) && (to == "check" || (build != nil && preflightDigest != "" || build == nil && absent("build") && admittedLatest) &&
+			(!(&stageRun{cfg: cfg}).lintsAlone() || classAPassed(repo, sha, cfg, named, true))) // a lints-only build leaves no build.json
+		out, code := M{"commit": sha, "tree": tree, "to": to, "class_a": either(passed, "pass", "none"), "preflight_digest": preflightDigest,
+			"build_digest": buildDigest, "build_status": storedBuildStatus(build, tree, ""), "test_digest": testDigest, "tests_status": "not-required"}, either(eligible, exitOK, exitFailed)
+		spaces, required, legacy, authored := M{}, map[string]string{}, "pass", str(build, "commit")
+		verdict, dirtyPair := map[string]string{}, to != "package" && authored == tree && authored != sha
+		if to != "check" && str(tests, "schema") == testReceiptSchema && authored == sha && out["build_status"] != "missing" && str(tests, "commit") == sha && str(tests, "tree") == tree && buildDigest != "" && str(tests, "build_digest") == buildDigest {
+			for _, row := range objs(tests["outcomes"]) {
+				if str(row, "status") == "pass" {
+					verdict[str(row, "workspace")+"\x00"+str(row, "name")] = str(row, "key")
 				}
 			}
-			if len(step.Outputs) == 0 && !step.Run {
+		}
+		for _, ws := range cfg.Workspaces {
+			if id != "" && id != ws.ID {
 				continue
 			}
-			if s := stored(step); s != nil && !step.Run && outputsStored(step.Key, step.Outputs) { // each file still as stored
-				kept = append(kept, s)
-			} else {
-				missing, code = append(missing, step.Name), exitFailed
+			kept, missing := []M{}, []string{}
+			if to == "check" {
+				spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
+				continue
+			}
+			steps, err := workspacePlan(repo, sha, cfg, &ws, to, false)
+			if err != nil {
+				eprint("gate stored: " + err.Error())
+				return nil, exitFailed
+			}
+			for _, step := range steps {
+				if step.Class == "test" {
+					id := ws.ID + "\x00" + step.Name
+					required[id] = step.Key
+					dirtyPair = dirtyPair && step.Hit && cacheGet(step.Key, func(record M) bool {
+						return str(record, "first_commit") == tree && cfg.firstDirtyCommit(repo, sha, str(record, "dirty_anchor"))
+					})
+					if len(step.Outputs) == 0 && step.Key != "" && verdict[id] == step.Key {
+						continue
+					}
+					if !step.Hit && legacy == "pass" {
+						legacy = "missing" // no stage record to read: a test the cache does not hold as passed has no outcome
+					}
+				}
+				if len(step.Outputs) == 0 && !step.Run {
+					continue
+				}
+				if s := stored(step); s != nil && !step.Run && outputsStored(step.Key, step.Outputs) { // each file still as stored
+					kept = append(kept, s)
+				} else {
+					missing, code = append(missing, step.Name), exitFailed
+				}
+			}
+			space := resultWorkspace(build, ws.ID)
+			spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, tree, ws.ID)}
+			if out["build_status"] != "missing" && (space["status"] == "fail" && str(space, "reason") != "" || slices.ContainsFunc(objs(space["steps"]), func(s M) bool { return s["status"] == "fail" && !strings.HasPrefix(str(s, "name"), "package:") })) {
+				code = exitFailed // an early failure may leave no step; an explicit package-only failure does not undo a verified compile
 			}
 		}
-		space := resultWorkspace(build, ws.ID)
-		spaces[ws.ID] = M{"stored": kept, "not_stored": missing, "build_status": storedBuildStatus(build, tree, ws.ID)}
-		if out["build_status"] != "missing" && (space["status"] == "fail" && str(space, "reason") != "" || slices.ContainsFunc(objs(space["steps"]), func(s M) bool { return s["status"] == "fail" && !strings.HasPrefix(str(s, "name"), "package:") })) {
-			code = exitFailed // an early failure may leave no step; an explicit package-only failure does not undo a verified compile
+		if to != "check" {
+			if out["test_digest"] != "" || out["build_status"] == "missing" && (buildDigest != "" || !absent("build")) { // the stage record is read: a test with no passing outcome is refused (OD-10)
+				status := linkedTestsStatus(tests, tree, either(authored != "" && out["build_status"] != "missing" && authored == str(tests, "commit") && (authored == sha || dirtyPair) && (id == "" || storedBuildStatus(build, tree, id) != "missing"), buildDigest, ""), required)
+				out["tests_status"], code = either((dirtyPair || len(ids) > 1) && len(required) == 0 && status == "pass", "not-required", status), either(status != "pass", exitUsage, code)
+			} else if to == "package" || !absent("test") {
+				out["tests_status"], code = "missing", exitUsage // packages need Stage 3; an unreadable receipt is not legacy absence
+			} else { // no record: the cache's word on each test, and the exit codes this verb always had
+				out["tests_status"] = legacy
+			}
 		}
+		out["workspaces"] = spaces
+		out["status"] = either(code == exitOK, "pass", "not-stored")
+		return out, code
 	}
-	if to != "check" {
-		if out["test_digest"] != "" || out["build_status"] == "missing" && (buildDigest != "" || !absent("build")) { // the stage record is read: a test with no passing outcome is refused (OD-10)
-			status := linkedTestsStatus(tests, tree, either(authored != "" && out["build_status"] != "missing" && authored == str(tests, "commit") && (authored == sha || dirtyPair) && (id == "" || storedBuildStatus(build, tree, id) != "missing"), buildDigest, ""), required)
-			out["tests_status"], code = either(dirtyPair && len(required) == 0 && status == "pass", "not-required", status), either(status != "pass", exitUsage, code)
-		} else if to == "package" || !absent("test") {
-			out["tests_status"], code = "missing", exitUsage // packages need Stage 3; an unreadable receipt is not legacy absence
-		} else { // no record: the cache's word on each test, and the exit codes this verb always had
-			out["tests_status"] = legacy
-		}
+	if len(ids) < 2 {
+		out, code := verify(a.one("workspace", ""))
+		printJSON(out)
+		return code
 	}
-	if id != "" && len(spaces) == 0 {
-		eprint(fmt.Sprintf("gate stored: unknown workspace %q at %s", id, sha))
-		return exitUsage
-	}
-	out["workspaces"] = spaces
-	out["status"] = either(code == exitOK, "pass", "not-stored") // the whole answer: class_a is the checks alone, and a crate that failed can have it
+	out := M{"commit": sha, "tree": tree, "to": to, "build_digest": buildDigest, "test_digest": testDigest}
+	code := combineStored(out, ids, verify)
 	printJSON(out)
 	return code
+}
+
+func combineStored(out M, ids []string, verify func(string) (M, int)) int {
+	spaces := M{}
+	out["workspaces"], out["status"], out["class_a"] = spaces, "pass", "pass"
+	out["build_status"], out["tests_status"] = "not-required", "not-required"
+	check := out["to"] == "check"
+	if !check {
+		out["build_status"] = "pass"
+	}
+	code := exitOK
+	for _, id := range ids {
+		part, rc := verify(id)
+		row := resultWorkspace(part, id)
+		if row == nil {
+			row = M{"build_status": "missing"}
+			rc = max(rc, exitFailed)
+		}
+		for _, key := range []string{"class_a", "preflight_digest", "tests_status", "status"} {
+			row[key] = part[key]
+		}
+		if row["class_a"] != "pass" {
+			out["class_a"] = "none"
+		}
+		if !check {
+			if row["build_status"] != "pass" {
+				out["build_status"] = "not-stored"
+				rc = max(rc, exitFailed)
+			}
+			// A legacy cache hit cannot replace a linked test receipt for publication.
+			if str(out, "test_digest") == "" {
+				row["tests_status"] = "missing"
+			}
+			switch row["tests_status"] {
+			case "pass":
+				if out["tests_status"] == "not-required" {
+					out["tests_status"] = "pass"
+				}
+			case "not-required":
+			default:
+				out["tests_status"] = "not-stored"
+				rc = max(rc, exitFailed)
+			}
+		}
+		if rc != exitOK || row["status"] != "pass" {
+			row["status"], out["status"] = "not-stored", "not-stored"
+			code = max(code, rc, exitFailed)
+		}
+		spaces[id] = row
+	}
+	return code
+}
+
+func storedSelectors(cfg *Config, ids []string) error {
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" || cfg.workspace(id) == nil {
+			return fmt.Errorf("unknown workspace %q", id)
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate workspace %q", id)
+		}
+		seen[id] = true
+	}
+	return nil
 }
 
 func resultWorkspace(doc M, id string) M {

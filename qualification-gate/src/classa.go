@@ -198,9 +198,41 @@ func (c *Check) needsNoSetup() bool {
 	return c.Standard || strings.HasPrefix(c.ID, "fmt-") || strings.HasPrefix(c.ID, "lock-")
 }
 
-func classAPassed(repo, sha string, cfg *Config, named []string, lint bool) bool {
+func preflightScopeCovers(group, named []string) bool {
+	return len(named) > 0 && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) })
+}
+
+func classAKeysPassed(repo, sha string, cfg *Config, named []string, lint bool) bool {
 	planned, err := planChecks(repo, sha, cfg, named, lint)
 	return err == nil && len(planned) > 0 && !slices.ContainsFunc(planned, func(item *planItem) bool { return !item.hit })
+}
+
+func classAPassed(repo, sha string, cfg *Config, named []string, lint bool) bool {
+	if classAKeysPassed(repo, sha, cfg, named, lint) {
+		return true
+	}
+	if lint || len(named) == 0 {
+		return false
+	}
+	tree, err := treeOf(repo, sha)
+	if err != nil {
+		return false
+	}
+	key, err := repoKey(repo)
+	if err != nil {
+		return false
+	}
+	doc := readJSON(resultFile(key, tree, "preflight"))
+	if str(doc, "schema") != "rustright.preflight/1" || str(doc, "tree") != tree || str(doc, "status") != "pass" {
+		return false
+	}
+	for _, scope := range objs(doc["scopes"]) {
+		group := strs(scope["named"])
+		if preflightScopeCovers(group, named) && classAKeysPassed(repo, sha, cfg, group, false) {
+			return true
+		}
+	}
+	return false
 }
 
 func trunkOf(repo string) string {
@@ -288,7 +320,7 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 	results := map[string]M{}
 	var todo []*planItem
 	for _, item := range planned {
-		if item.hit && (!item.check.ofTheMachine() || slices.Contains(cfg.carried, item.check.Workspace)) {
+		if item.hit && !item.check.ofTheMachine() {
 			results[item.check.ID] = M{"id": item.check.ID, "status": "cached"}
 		} else {
 			todo = append(todo, item)
@@ -329,10 +361,32 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		outcomes, slots := make([]outcome, len(todo)), make(chan struct{}, budgetNow()) // the checks share the machine's cores
 		began, ended := make([]time.Time, len(todo)), make([]time.Time, len(todo))
 		var wg sync.WaitGroup
+		batches := map[int][]int{}
+		member := map[int]bool{}
+		if !lint && slices.ContainsFunc(todo, func(item *planItem) bool { return fmtPackage(item) != "" }) {
+			for _, group := range fmtBatches(repo, sha, todo) {
+				batches[group[0]] = group
+				for _, i := range group {
+					member[i] = true
+				}
+			}
+		}
 		for i, item := range todo {
+			group := batches[i]
+			if member[i] && len(group) == 0 {
+				continue
+			}
 			wg.Go(func() {
 				slots <- struct{}{}
 				defer func() { <-slots }()
+				if len(group) > 0 {
+					start := time.Now()
+					got := runFmtBatch(repo, todo, group, logDir, env, deadline)
+					for j, index := range group {
+						began[index], ended[index], outcomes[index] = start, time.Now(), got[j]
+					}
+					return
+				}
 				switch {
 				case now() >= deadline:
 					outcomes[i] = outcome{124, 0, true, ""}

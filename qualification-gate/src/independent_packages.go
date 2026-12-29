@@ -169,7 +169,7 @@ func (r *stageRun) packageWidth(list []*Workspace, budget int) int {
 	return max(1, n)
 }
 
-var libraryBuild = regexp.MustCompile(`^cargo build -p ([a-zA-Z0-9_][a-zA-Z0-9_-]*) --locked --release$`)
+var libraryBuild = regexp.MustCompile(`^cargo build -p ([a-zA-Z0-9_][a-zA-Z0-9_-]*)( --features [a-zA-Z0-9_][a-zA-Z0-9_+./-]*(?:,[a-zA-Z0-9_][a-zA-Z0-9_+./-]*)*)? --locked --release$`)
 
 // Only the native library recipe uses no shared checkout outputs or setup.
 // Keep custom scripts, app builds & packages behind the repository lock.
@@ -185,14 +185,15 @@ func libraryName(ws *Workspace) string {
 	if len(ws.B) > 2 || len(ws.Tests) > 1 {
 		return ""
 	}
+	selection := ws.ID + match[2]
 	for i, step := range ws.B {
-		if len(step.Outputs) != 0 || i == 0 && step.Cmd != "cargo clippy -p "+ws.ID+" --all-targets --no-deps --locked --release -- -D warnings" ||
-			i == 1 && step.Cmd != "cargo test -p "+ws.ID+" --locked --release --no-run --lib --bins --tests" && step.Cmd != "cargo test -p "+ws.ID+" --locked --release --doc" {
+		if len(step.Outputs) != 0 || i == 0 && step.Cmd != "cargo clippy -p "+selection+" --all-targets --no-deps --locked --release -- -D warnings" ||
+			i == 1 && step.Cmd != "cargo test -p "+selection+" --locked --release --no-run --lib --bins --tests" && step.Cmd != "cargo test -p "+selection+" --locked --release --no-run --bins --tests" && step.Cmd != "cargo test -p "+selection+" --locked --release --doc" {
 			return ""
 		}
 	}
 	for _, step := range ws.Tests {
-		if len(step.Outputs) != 0 || step.Cmd != "cargo test -p "+ws.ID+" --locked --release --no-fail-fast --lib --bins --tests" {
+		if len(step.Outputs) != 0 || step.Cmd != "cargo test -p "+selection+" --locked --release --no-fail-fast --lib --bins --tests" && step.Cmd != "cargo test -p "+selection+" --locked --release --no-fail-fast --bins --tests" {
 			return ""
 		}
 	}
@@ -213,18 +214,4 @@ func (r *stageRun) buildLockPaths(selected []*Workspace) []string {
 		paths = append([]string{p("builds", r.rkey, "stage.lock")}, paths...)
 	}
 	return slices.Compact(paths)
-}
-
-// Keep native RightKit libraries on their own Cargo invocations. A joint
-// -p selection unifies features and loses the workspace's build environment.
-func libraryWidth(list []*Workspace, budget int) int {
-	var names []string
-	for _, w := range list[:min(len(list), budget, 4)] {
-		name := libraryName(w)
-		if !rightKitCrate(name) || slices.Contains(names, name) {
-			break
-		}
-		names = append(names, name)
-	}
-	return max(1, len(names))
 }

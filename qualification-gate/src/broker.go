@@ -512,13 +512,6 @@ func execute(job M, jobDir string, pause func()) M {
 			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 			return false
 		}
-		// The owner has already claimed the lane, member registry and
-		// interruption marker for these builds. Test compiles never inherit it.
-		if jobs, ok := job["library_jobs"].(int); ok && !last && linted {
-			n := strconv.Itoa(jobs)
-			report = append(report, runSteps(job, built, false, cwd, env.with("CARGO_BUILD_JOBS", n, "GATE_JOBS", n), jobDir, ws, sha, target)...)
-			return false
-		}
 		// One compile at a time on the machine (RR-03): the lane is held for the compile steps, and given back
 		// before the tests, which compile nothing.
 		// Until this run has compiled something, it is not at work in the folder while it waits, and looks again when its turn comes.
@@ -857,19 +850,30 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			var code int
 			var seconds float64
-			var timedOut, handled bool
+			var timedOut, handled, docsPassed bool
+			var sharedCounts string
 			if cargo && step.Class == "test" {
 				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws), retained...)
 			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && isLint.MatchString(step.Cmd) {
 				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
+			} else if groups, _ := job["cargo_steps"].(map[string]*jointCargo); groups != nil && cargo && step.Class != "test" {
+				features, _ := job["cargo_features"].(cargoFeatures)
+				group := groups[features.normalized(step.Cmd, ws.ID)]
+				code, seconds, timedOut, handled, docsPassed = group.run(ws.ID, runCmd, cwd, env, logPath, capFor(job, ws))
+				if handled && group.counts != "" {
+					sharedCounts = group.counts
+					group.counts = ""
+				}
 			}
 			if !handled {
-				code, seconds, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
+				var elapsed float64
+				code, elapsed, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
+				seconds += elapsed
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
 			stepLog, problem := readText(logPath), ""
-			entry["log"], entry["crates"] = logPath, crateCount(stepLog)
+			entry["log"], entry["crates"] = logPath, cmp.Or(sharedCounts, crateCount(stepLog))
 			ok := code == 0
 			// A file that changed under the build, whoever changed it, does not end it: what it makes can be used. It is of no one set of files, so
 			// this step and the ones after it store no pass. The file is left as it is: it may be somebody's work.
@@ -884,7 +888,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				ok = problem == ""
 			}
 			if ok && keep {
-				problem = keepTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) })
+				probes, _ := job["batch_probes"].(*batchProbes)
+				problem = keepBatchTestExes(built, target, cwd, logPath, env, func() float64 { return capFor(job, ws) }, docsPassed, probes)
 				if problem == "" && !testExesKept(target, step.Cmd, true) {
 					problem = "the retained test output could not be verified"
 				}
