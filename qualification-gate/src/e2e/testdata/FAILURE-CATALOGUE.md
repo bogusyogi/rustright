@@ -39,3 +39,7 @@ Adrian requested automatic RightKit updates across consumers. Stream exposed a m
 ## 29 December 2026 · RightKit manifest checks
 
 GATE-CHILD-SOURCES protects the catalogue test inputs. TestOneDirectoryExclusionTracksTheSelectedTree checks the selected revision, new crates, nested sources, similar names, manifests & invalid selectors. The source preflight keeps every source file.
+
+## 29 December 2026 · Shared Cargo test executables
+
+GATE-UNIT-READERS protects active test programs. TestAnotherCheckoutCannotEvictAnActiveTest covers two readers, another checkout, unrelated work & an abandoned ticket.
