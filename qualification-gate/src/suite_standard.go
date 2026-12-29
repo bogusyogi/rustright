@@ -33,6 +33,24 @@ func suiteStandard(files map[string]bool, read func(string) string, steps stdSte
 	}
 	slices.Sort(manifests)
 	for _, file := range manifests {
+		parent := path.Dir(file)
+		plan, scopeFiles, scopeRead := steps, files, read
+		local := parent != "." && files[path.Join(parent, ".gate.toml")]
+		if local {
+			scopeFiles = map[string]bool{}
+			for name := range files {
+				if rel, ok := strings.CutPrefix(name, parent+"/"); ok {
+					scopeFiles[rel] = true
+				}
+			}
+			scopeRead = func(name string) string { return read(path.Join(parent, name)) }
+			text, _, found, err := discover.Discover(scopeFiles, scopeRead)
+			plan = stdSteps{}
+			if err != nil || !found || json.Unmarshal([]byte(text), &plan) != nil {
+				say("Q1", "%s cannot resolve its local Gate plan: %v", file, err)
+				continue
+			}
+		}
 		doc, err := discover.ParseTOML(read(file))
 		if err != nil {
 			say("Q1", "%s cannot be read: %v", file, err)
@@ -94,8 +112,11 @@ func suiteStandard(files map[string]bool, read func(string) string, steps stdSte
 				say("Q1", "%s %s has an invalid output or package directory", file, id)
 				continue
 			}
+			if !local && parent != "." {
+				dir = path.Join(parent, dir)
+			}
 			var matches []int
-			for i, w := range steps.Workspaces {
+			for i, w := range plan.Workspaces {
 				if w.ID == workspace && w.Kind == "go" {
 					matches = append(matches, i)
 				}
@@ -104,9 +125,9 @@ func suiteStandard(files map[string]bool, read func(string) string, steps stdSte
 				say("Q1", "%s %s output %s has no unique Go workspace", file, id, ref)
 				continue
 			}
-			w := steps.Workspaces[matches[0]]
+			w := plan.Workspaces[matches[0]]
 			rel, inside := suiteUnder(w.Dir, dir)
-			if !inside || !files[path.Join(w.Dir, "go.mod")] {
+			if !inside || !scopeFiles[path.Join(w.Dir, "go.mod")] {
 				say("Q1", "%s %s package is outside its Go workspace", file, id)
 				continue
 			}
@@ -144,7 +165,7 @@ func suiteStandard(files map[string]bool, read func(string) string, steps stdSte
 						say("Q1", "%s %s and %s both select %s on %s", file, prior, id, test, host)
 					}
 					seenTest[testKey] = id
-					if !suiteTest.MatchString(test) || test == "TestMain" || !suiteHasTest(files, read, dir, test, host) {
+					if !suiteTest.MatchString(test) || test == "TestMain" || !suiteHasTest(scopeFiles, scopeRead, dir, test, host) {
 						say("Q1", "%s %s cannot find %s in %s on %s", file, id, test, dir, host)
 					}
 				}
@@ -181,17 +202,11 @@ func suiteUnder(root, dir string) (string, bool) {
 
 func suiteStepHost(raw []byte, host string) bool {
 	var step struct{ Systems []string }
-	if err := json.Unmarshal(raw, &step); err != nil {
-		return false
-	}
-	return len(step.Systems) == 0 || slices.Contains(step.Systems, host)
+	return json.Unmarshal(raw, &step) == nil && (len(step.Systems) == 0 || slices.Contains(step.Systems, host))
 }
 
 func suiteBuilds(cmd string, outputs []string, output, rel, host string) bool {
-	want := output
-	if host == "windows" {
-		want += ".exe"
-	}
+	want := output + either(host == "windows", ".exe", "")
 	found := slices.ContainsFunc(outputs, func(o string) bool {
 		return strings.ReplaceAll(o, "{exe}", either(host == "windows", ".exe", "")) == want
 	})
@@ -216,18 +231,12 @@ func suiteBuilds(cmd string, outputs []string, output, rel, host string) bool {
 	if !rooted {
 		return false
 	}
-	pkg := "./" + rel
-	if rel == "." {
-		pkg = "."
-	}
+	pkg := either(rel == ".", ".", "./"+rel)
 	if slices.Contains(words, pkg) && out == want {
 		return true
 	}
 	parent := path.Dir(rel)
-	all := "./" + parent + "/..."
-	if parent == "." {
-		all = "./..."
-	}
+	all := either(parent == ".", "./...", "./"+parent+"/...")
 	if slices.Contains(words, all) {
 		return strings.HasSuffix(out, "/") && want == path.Join(strings.TrimSuffix(out, "/"), path.Base(rel)+".test"+either(host == "windows", ".exe", ""))
 	}
@@ -323,9 +332,5 @@ func suiteFixture(file string) bool {
 }
 
 func suiteScript(file string) bool {
-	switch strings.ToLower(path.Ext(file)) {
-	case ".sh", ".ps1", ".mjs", ".js", ".cmd", ".bat", ".zsh":
-		return true
-	}
-	return false
+	return slices.Contains([]string{".sh", ".ps1", ".mjs", ".js", ".cmd", ".bat", ".zsh"}, strings.ToLower(path.Ext(file)))
 }

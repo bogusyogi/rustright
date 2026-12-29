@@ -23,26 +23,29 @@ func suiteLegacyPins(files map[string]bool, read func(string) string) map[string
 		if suiteFixture(file) {
 			continue
 		}
-		switch path.Base(file) {
-		case "Cargo.toml":
+		base := path.Base(file)
+		var doc map[string]any
+		if base == "Cargo.toml" || base == "Cargo.lock" {
 			text := read(file)
 			if !strings.Contains(text, "rightkit-qa") && !strings.Contains(text, "rightkit-control") && !strings.Contains(text, "qa-native") {
 				continue
 			}
-			doc, err := discover.ParseTOML(text)
-			if err != nil {
+			var err error
+			if doc, err = discover.ParseTOML(text); err != nil {
 				continue
 			}
+		}
+		switch base {
+		case "Cargo.toml":
 			var visit func(map[string]any, string)
 			visit = func(table map[string]any, scope string) {
 				for _, kind := range []string{"dependencies", "dev-dependencies", "build-dependencies"} {
 					deps, _ := table[kind].(map[string]any)
 					for alias, value := range deps {
 						name := alias
-						if spec, ok := value.(map[string]any); ok {
-							if pkg, ok := spec["package"].(string); ok {
-								name = pkg
-							}
+						spec, _ := value.(map[string]any)
+						if pkg, ok := spec["package"].(string); ok {
+							name = pkg
 						}
 						if suiteRetiredPackage(name, file, files) {
 							add(file, scope+kind+"/"+alias, name, value)
@@ -66,14 +69,6 @@ func suiteLegacyPins(files map[string]bool, read func(string) string) map[string
 			}
 			visit(doc, "")
 		case "Cargo.lock":
-			text := read(file)
-			if !strings.Contains(text, "rightkit-qa") && !strings.Contains(text, "rightkit-control") {
-				continue
-			}
-			doc, err := discover.ParseTOML(text)
-			if err != nil {
-				continue
-			}
 			packages, _ := doc["package"].([]any)
 			for _, item := range packages {
 				pkg, _ := item.(map[string]any)
@@ -83,7 +78,6 @@ func suiteLegacyPins(files map[string]bool, read func(string) string) map[string
 				}
 			}
 		case "package.json":
-			var doc map[string]any
 			if json.Unmarshal([]byte(read(file)), &doc) != nil {
 				continue
 			}
