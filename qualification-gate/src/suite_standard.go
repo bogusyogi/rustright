@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -24,7 +26,7 @@ var (
 
 // suiteStandard checks the Gate boundary. RightKit owns selection and verdicts.
 // Each declared test must exist and have one executable build on its host.
-func suiteStandard(files map[string]bool, read func(string) string, steps stdSteps, say func(string, string, ...any)) {
+func suiteStandard(files map[string]bool, read func(string) string, steps stdSteps, say func(string, string, ...any)) map[string][]string {
 	manifests := []string{}
 	for file := range files {
 		if path.Base(file) == "journeys.toml" && !suiteFixture(file) {
@@ -182,7 +184,7 @@ func suiteStandard(files map[string]bool, read func(string) string, steps stdSte
 			}
 		}
 	}
-	suiteRetired(files, read, say)
+	return suiteRetired(files, read, say)
 }
 
 func suiteRelative(s string) bool {
@@ -294,36 +296,50 @@ func suiteHasTest(files map[string]bool, read func(string) string, dir, name, ho
 	return false
 }
 
-// Only active files count. Tests and frozen fixtures may deliberately
-// reintroduce retired input to prove rejection.
-func suiteRetired(files map[string]bool, read func(string) string, say func(string, string, ...any)) {
-	for _, pin := range suiteLegacyPins(files, read) {
-		say("Q1", "%s retains a retired QA pin", pin)
+// Only active files count: tests and frozen fixtures may hold retired input to
+// prove rejection. It gives each line the pins, commands and bytes behind it.
+func suiteRetired(files map[string]bool, read func(string) string, say func(string, string, ...any)) map[string][]string {
+	evidence := map[string][]string{}
+	found := func(found []string, format, file string) {
+		if len(found) == 0 {
+			return
+		}
+		line := "Q1 " + fmt.Sprintf(format, file)
+		evidence[line] = append(evidence[line], found...)
+		say("Q1", format, file)
 	}
-	for file := range files {
+	pins := suiteLegacyPins(files, read)
+	for _, key := range slices.Sorted(maps.Keys(pins)) {
+		found([]string{key}, "%s retains a retired QA pin", pins[key])
+	}
+	for _, file := range slices.Sorted(maps.Keys(files)) {
 		if suiteFixture(file) || stdNotScripts.MatchString(file) {
 			continue
 		}
 		base := path.Base(file)
 		if base == "rightkit-gate.mjs" || base == "go-door.mjs" {
-			say("Q1", "%s is a retired launcher", file)
+			found([]string{sha256Hex([]byte(strings.ReplaceAll(read(file), "\r", "")))}, "%s is a retired launcher", file)
 		}
-		if base == "package.json" {
-			var pkg struct{ Scripts map[string]string }
-			if json.Unmarshal([]byte(read(file)), &pkg) == nil {
-				for _, cmd := range pkg.Scripts {
-					if suiteOldCommand.MatchString(cmd) {
-						say("Q1", "%s calls a retired QA route", file)
-					}
+		var commands []string
+		var pkg struct{ Scripts map[string]string }
+		if base == "package.json" && json.Unmarshal([]byte(read(file)), &pkg) == nil {
+			for name, cmd := range pkg.Scripts {
+				if suiteOldCommand.MatchString(cmd) {
+					commands = append(commands, name+"="+cmd)
 				}
 			}
 		}
-		if base == ".gate.toml" && stdCode(read(file), suiteOldCommand) ||
-			path.Ext(file) == ".rs" && stdCode(read(file), suiteOldRust) ||
-			suiteScript(file) && stdCode(read(file), suiteOldCommand) {
-			say("Q1", "%s calls a retired QA route", file)
+		re := either(path.Ext(file) == ".rs", suiteOldRust, suiteOldCommand)
+		if (base == ".gate.toml" || re == suiteOldRust || suiteScript(file)) && stdCode(read(file), re) {
+			for _, line := range strings.Split(read(file), "\n") {
+				if stdCode(line, re) {
+					commands = append(commands, strings.TrimSpace(line))
+				}
+			}
 		}
+		found(commands, "%s calls a retired QA route", file)
 	}
+	return evidence
 }
 
 func suiteFixture(file string) bool {

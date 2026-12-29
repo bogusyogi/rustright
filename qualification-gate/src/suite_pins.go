@@ -8,9 +8,7 @@ import (
 	"gate/internal/discover"
 )
 
-// A pin includes its owner, dependency name and complete parsed value. A
-// renamed dependency or changed version is a new pin. No baseline file is
-// loaded from the application or shipped as application configuration.
+// A pin is its owner, dependency name and whole parsed value, so a rename or a new version is a new pin.
 func suiteLegacyPins(files map[string]bool, read func(string) string) map[string]string {
 	pins := map[string]string{}
 	add := func(file, section, name string, value any) {

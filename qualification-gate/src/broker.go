@@ -589,12 +589,16 @@ func execute(job M, jobDir string, pause func()) M {
 	}
 	// Report lint & type errors across all requested workspaces before compiling any app.
 	for i, steps := range [][]planStep{lints, built, testing} {
+		if i == 2 {
+			env["CARGO_TARGET_DIR"] = testsTargetDir(target, built, testing)
+		}
 		if checkOnly && i > 0 {
 			break
 		}
 		if compile(steps, i == 2) {
 			return M{"status": "moved"}
 		}
+		env["CARGO_TARGET_DIR"] = target
 		failed = failed || slices.ContainsFunc(report, stopped)
 		job["failed"], linted = failed, true
 		pause()
@@ -720,6 +724,22 @@ func quitTests(log string) string {
 }
 
 // compilesTests is Class B's compile of Rust tests, doc tests included. It comes after everything an app needs.
+// testsTargetDir is where the test compile links. Cargo links the binaries again there, with the dev-dependencies,
+// so beside a product stored from release/ or debug/ it takes a folder of its own and leaves that one as it was.
+func testsTargetDir(target string, built, testing []planStep) string {
+	if slices.ContainsFunc(testing, func(step planStep) bool { return len(step.Outputs) > 0 }) {
+		return target
+	}
+	for _, step := range built {
+		for _, out := range step.Outputs {
+			if strings.HasPrefix(out, "release/") || strings.HasPrefix(out, "debug/") {
+				return filepath.Join(target, ".tests")
+			}
+		}
+	}
+	return target
+}
+
 var compilesTests = regexp.MustCompile(`\bcargo\s+test\b`)
 
 var namesCargo = regexp.MustCompile(`\b(?:cargo|rustc)\b`)

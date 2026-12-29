@@ -96,6 +96,7 @@ cmd = "git status --porcelain"
 reads = [".gate.toml"]
 
 [workspace.demo]
+extra_reads = [".gate.toml"]
 dir = "."
 kind = "node"
 b = ["git status --porcelain"]

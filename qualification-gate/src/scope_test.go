@@ -296,7 +296,9 @@ func TestScopeSize(t *testing.T) {
 	// source/test/LOC ceilings with strict `.gate-ratchet.json` two-way
 	// downward enforcement, and stable per-crate & per-test-binary timing
 	// attribution in builds.jsonl and >10m flags.
-	const limit = 18820
+	// 18,900, 29 December 2026 (v0.6.43): the Q1 history check, `gate standard --write-ratchet` and the
+	// test compile linking apart from the stored products.
+	const limit = 18900
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}
