@@ -55,6 +55,13 @@ func TestAnotherCheckoutCannotEvictAnActiveTest(t *testing.T) {
 	if why := claimMembers("repo", folderKey(two), map[string]string{"unrelated": "."}); why != "" {
 		t.Fatalf("unrelated compilation blocked: %s", why)
 	}
+	// A registered package with no shared Cargo units on disk has nothing to evict and must not block another checkout.
+	if why := claimMembers("repo", folderKey(one), map[string]string{"empty-stub": "."}); why != "" {
+		t.Fatalf("registering empty-stub failed: %s", why)
+	}
+	if why := claimMembers("repo", folderKey(two), map[string]string{"empty-stub": "."}); why != "" {
+		t.Fatalf("empty-stub with no units on disk was falsely blocked: %s", why)
+	}
 	if why := claimMembers("repo", folderKey(two), names); !strings.Contains(why, "in use") || readText(unit) != "retained program" {
 		t.Fatalf("second checkout could take a live test executable: reason %q, file present %v", why, isFile(unit))
 	}

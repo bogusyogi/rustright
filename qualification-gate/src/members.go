@@ -93,10 +93,7 @@ func claimMembers(rkey, folder string, members map[string]string) string {
 			continue
 		}
 		if was != nil {
-			if membersInUse(str(was, "folder")) {
-				return "member-clash: " + name + " is still in use by another build; retry after its tests finish"
-			}
-			if err := evictUnits(name); err != nil {
+			if err := evictUnits(name, str(was, "folder")); err != nil {
 				return fmt.Sprintf("member-clash: %s moved from %v %v to %s %s, and its old units could not be removed: %v", name, was["repo_key"], was["rel_dir"], rkey, dir, err)
 			}
 		}
@@ -119,9 +116,12 @@ func claimMembers(rkey, folder string, members map[string]string) string {
 
 // evictUnits takes a package's units out of the shared build folder. Cargo 1.100 keeps each in build/<name>/<hash>,
 // under the profile, and under the target triple when there is one. Registry crates and other names are left alone.
-func evictUnits(name string) error {
+func evictUnits(name, folder string) error {
 	units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", name, "*"))
 	more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", name, "*"))
+	if len(units)+len(more) > 0 && membersInUse(folder) {
+		return fmt.Errorf("still in use by another build; retry after its tests finish")
+	}
 	for _, unit := range append(units, more...) {
 		if err := os.RemoveAll(unit); err != nil {
 			return err
