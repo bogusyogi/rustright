@@ -112,7 +112,7 @@ func TestSuiteBuildMustProduceTheSelectedPackage(t *testing.T) {
 	}
 }
 
-func TestSuiteUnreadableJourneyManifestIsRefused(t *testing.T) {
+func TestAJourneyListThatCannotBeReadIsRefused(t *testing.T) {
 	const build = `{"id":"qa-go","kind":"go","dir":"qa/go","build":[]}`
 	got := suiteStandardFixture(t, "[[journey]\nid = \"open\"\n", build, nil)
 	if !strings.Contains(strings.Join(got, "\n"), "journeys.toml cannot be read") {
