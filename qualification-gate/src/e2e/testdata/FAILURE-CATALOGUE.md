@@ -31,3 +31,7 @@ Adrian requested parallel RightKit Rust builds with regression protection. Gate 
 - GATE-NAMED-BATCH binds the shared directory contention in cargo_cohort.go to TestJourneyNamedRightKitBatch, including the case where one package would lend a feature to another.
 - GATE-NAMED-BIN binds binary isolation in cohort_outputs.go to TestJourneyNamedBinaryBatch.
 - GATE-STORED-MANY binds the repeated publisher lookups in cli.go to TestStoredManyAdmissions & TestStoredManySelectors. Each selected package still needs its own proof.
+
+## 29 December 2026 · Lock refresh
+
+Adrian requested automatic RightKit updates across consumers. Stream exposed a missing input in the temporary Cargo workspace. GATE-LOCK-TARGETS binds staging in pins_resolve.go to TestPinFetchIncludesImplicitCargoTargets. Gate must copy implicit test, example & benchmark targets before offline fetch. This appends one Gate obligation and preserves all 455 previous bindings.
