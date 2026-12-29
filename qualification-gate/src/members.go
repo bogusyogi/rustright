@@ -1,5 +1,4 @@
-// The member registry: which checkout each local Cargo package in the machine's one build folder is built from. Cargo gives two packages of one name the same units there, so a name that moves to another checkout has its units
-// taken out once, under the compile lane, before the new checkout compiles. Stage 1 reads the manifests from the commit, as text; no cargo runs to find the members, and none runs under the lane to ask for them.
+// The machine-wide registry tracks the checkout that supplied each local Cargo package.
 package main
 
 import (
@@ -58,9 +57,30 @@ func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 	return found
 }
 
-// claimMembers records each package as built from this checkout's folder. A repository that moved, or whose copy was built by an
-// older gate, is another folder: Cargo compares file times only, and an older file with other content would pass as built. One recorded from another checkout is reassigned: its units leave the build folder first,
-// once, and the record changes only when they have. Run under the compile lane. Gives why it could not, or "".
+// The compile lane protects registration. Each run keeps its own native lock
+// through the tests, including across Gate homes. A dead process loses its lock.
+func usersOf(folder string) string { return sharedPath("member-users", sha256Hex([]byte(folder))) }
+
+func membersInUse(folder string) bool {
+	root := usersOf(folder)
+	files, err := os.ReadDir(root)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	for _, f := range files {
+		file := filepath.Join(root, f.Name())
+		if held != nil && held.units != nil && file == held.units.path {
+			continue
+		}
+		if lockHeld(file) {
+			return true
+		}
+		remove(file)
+	}
+	return false
+}
+
+// Cargo compares file times. Evict old units before handing the name to a different checkout.
 func claimMembers(rkey, folder string, members map[string]string) string {
 	known, changed := readJSON(membersFile()), false
 	if known == nil {
@@ -73,6 +93,9 @@ func claimMembers(rkey, folder string, members map[string]string) string {
 			continue
 		}
 		if was != nil {
+			if membersInUse(str(was, "folder")) {
+				return "member-clash: " + name + " is still in use by another build; retry after its tests finish"
+			}
 			if err := evictUnits(name); err != nil {
 				return fmt.Sprintf("member-clash: %s moved from %v %v to %s %s, and its old units could not be removed: %v", name, was["repo_key"], was["rel_dir"], rkey, dir, err)
 			}
@@ -83,6 +106,13 @@ func claimMembers(rkey, folder string, members map[string]string) string {
 		if err := writeJSON(membersFile(), known); err != nil {
 			return "could not record the local packages: " + err.Error()
 		}
+	}
+	if len(members) > 0 && held != nil && held.on && held.units == nil {
+		use := &OsLock{path: filepath.Join(usersOf(folder), newID()+".lock")}
+		if !acquireSoon(use) {
+			return "could not protect the local packages during tests"
+		}
+		held.units = use
 	}
 	return ""
 }

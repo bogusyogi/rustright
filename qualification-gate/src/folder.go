@@ -1,6 +1,4 @@
-// The folder a run works in: the caller's own checkout, as it is on disk, committed or not. Nothing is copied. The run is named by
-// the files it found. Nobody is kept from editing them. The folder is compared with those files after every step: an edit does not stop a
-// build, which goes on to its end, names the files and stores no pass (Adrian, 22 December 2026, docs/adr/0001).
+// Build in place. Edits invalidate the pass without interrupting the build (docs/adr/0001).
 package main
 
 import (
@@ -14,13 +12,12 @@ import (
 	"time"
 )
 
-// folderKey names a checkout: worktrees of one repository share its key, and each keeps its own setup marks.
+// Worktrees share a repository key but have distinct checkout keys & setup marks.
 func folderKey(root string) string {
 	return sha256Hex([]byte(realPath(root)))[:12]
 }
 
-// mainFolder is the repository's main checkout when root is a worktree beside it, else "". Adrian, 22 December 2026: worktrees
-// are for swarms to edit and check in; the build happens in one place, on the branch they are merged to.
+// Return the main checkout for a linked worktree. Builds belong there (Adrian, 22 December 2026).
 func mainFolder(root string) string {
 	own, err := gitLine(root, "rev-parse", "--absolute-git-dir")
 	common, commonErr := commonDir(root)
@@ -39,9 +36,7 @@ func mainFolder(root string) string {
 // reposRoot is set in the tests' own programs as they are compiled: the folder their projects lie in, or "any". No variable, flag or setting names it.
 var reposRoot string
 
-// notBuiltHere is why nothing is built in this folder, or nil. A repository has one: the folder of its own name directly under the workspace, or the workspace
-// itself (Adrian, 24 December 2026: "who authorized anyone to build from scratch or anywher other than the main repo's dir"). No clone, scratch
-// folder or worktree. A machine without that folder, such as a runner (whose disk may be D: too), has no such limit.
+// Only the canonical checkout on a desktop can build. Runners without the desktop root are exempt (24 December 2026).
 func notBuiltHere(root string) error {
 	if _, err := sharedRoot(); err != nil {
 		return refusal{err.Error()}
@@ -78,12 +73,10 @@ func setupMarks(rkey, root, owner string) string {
 	return p("builds", rkey, "folders", folderKey(root), "setup", owner)
 }
 
-// setupOwner is whose setup a workspace's is: every crate of its folder with the same steps. Made again for the second crate, the same
-// web files had a new time, and the first one's tests found their crate stale (MailRight).
+// Share setup across crates to keep input mtimes stable through their tests.
 func (w *Workspace) setupOwner() string { return digestOf([]any{cleanOrDot(w.Dir), w.Setup}) }
 
-// folderDiffers is every file of the checkout that is not as the tree has it: changed, missing, hidden from git, or one git would add. The
-// gate's own staged inputs are not counted, nor Legion's notes, which no step reads. only limits it to some paths.
+// Include missing, hidden & untracked inputs but exclude Gate staging and Legion notes.
 func folderDiffers(root, tree string, deadline float64, only ...string) ([]string, error) {
 	run := func(args ...string) (string, error) { return gitRunUntil(root, nil, "", deadline, args...) }
 	var hidden string
@@ -156,11 +149,11 @@ func folderProblem(root, sha string) string {
 
 // folderHold is this run's claim on the checkout it works in: a lock that dies with the process, and beside it what runs.
 type folderHold struct {
-	lock     *OsLock
-	rec      M
-	on       bool
-	compiled bool // the run has compiled in this folder: from then on it keeps it to the end
-	known    bool // its id was there for others to read
+	lock, units *OsLock
+	rec         M
+	on          bool
+	compiled    bool // the run has compiled in this folder: from then on it keeps it to the end
+	known       bool // its id was there for others to read
 }
 
 // held is the claim of this process's run. A gate process runs one route on one checkout.
@@ -198,15 +191,17 @@ func (h *folderHold) enter() string {
 func (h *folderHold) leave() {
 	if h.on {
 		h.on = false
+		if h.units != nil {
+			h.units.discardTicket()
+			h.units = nil
+		}
 		remove(p("running", str(h.rec, "run_id")+".json"))
-		h.lock.release()
-		remove(h.lock.path)
+		h.lock.discardTicket()
 		remove(stepsOf(str(h.rec, "run_id")))
 	}
 }
 
-// claimBuild refuses a run, before it waits for anything, when another run of the same command has one of its workspaces
-// of this repository queued or running, in any folder and of any commit (of remote: the same commit): the owner cancels that one or waits for it.
+// Refuse duplicate requests across checkouts by workspace, or by commit for remote.
 func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release func(), err error) {
 	liveRuns("asked")                               // what dead runs left is ended first: it can take longer than others wait for the lock below
 	one := &OsLock{path: p("asked", "asking.lock")} // two that ask at the same moment are looked at one after the other
@@ -241,11 +236,9 @@ func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release fun
 	if !acquireSoon(mine) {
 		return nil, fmt.Errorf("could not record the build")
 	}
-	rec := M{"repo_key": rkey, "workspaces": ids, "started_at": time.Now().UTC().Format(time.RFC3339)}
-	for _, k := range []string{"run_id", "route", "commit", "folder", "pid", "pid_start"} {
-		rec[k] = h.rec[k]
-	}
-	release = func() { remove(file); mine.release(); remove(mine.path) }
+	rec := maps.Clone(h.rec)
+	rec["repo_key"], rec["workspaces"], rec["started_at"] = rkey, ids, time.Now().UTC().Format(time.RFC3339)
+	release = func() { remove(file); mine.discardTicket() }
 	if err := writeJSON(file, rec); err != nil {
 		release()
 		return nil, err
@@ -265,8 +258,7 @@ func runOf(id string) string {
 // holdsIn is whether a run of this home holds its lock in that folder of it. The lock's file is not made by asking.
 func holdsIn(dir, id string) bool { at := p(dir, id+".lock"); return exists(at) && lockHeld(at) }
 
-// liveRuns is the records of a folder of the home whose run is going. One whose lock nobody holds is of a run that died: it is removed,
-// and what it had started is ended: a compiler outlived its killed build and wrote the same build folder as the next one (23 December 2026).
+// Recover dead leases and stop orphaned compilers before another build uses their files.
 func liveRuns(dir string, includeUnreadable ...bool) (runs []M) {
 	files, _ := filepath.Glob(p(dir, "*.json"))
 	for _, file := range files {

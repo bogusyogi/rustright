@@ -79,14 +79,12 @@ func hostTriple(toolchain []string) string {
 	return strings.TrimSpace(host)
 }
 
-// unfinishedFile is there once a step has not passed or a runner has stopped since the build folder was looked at:
-// Cargo may have been stopped there before it recorded what it compiled (the lab, 15 December 2026).
+// After a stopped or failed step, Cargo may have left unrecorded units.
 func unfinishedFile() string { return sharedPath("cargo-unfinished") }
 
 func noteUnfinished() { _ = writeBytes(unfinishedFile(), nil) }
 
-// compilingFile is there while a build compiles. One that finds it there as it begins knows that the build before it was killed, or the
-// machine stopped: that one could leave no note (24 December 2026). The compile lane lets one build at a time write it.
+// A leftover marker under the compile lease means its owner died before cleanup.
 func compilingFile() string { return sharedPath("cargo-compiling") }
 
 // After interruption, drop stale units under the compile lease so Cargo rebuilds dependents before testing.
@@ -143,14 +141,12 @@ func goReady(ws *Workspace, cwd string, env Env, left float64) string {
 	return ""
 }
 
-// laneLock is the machine's one compile lane (RR-03): one for the user account whatever GATE_HOME a gate runs with,
-// so a second home cannot open a second lane beside the first. Same-account trust (E3, option B), not a wall.
+// One compile lane per account across all Gate homes (RR-03, E3).
 func laneLock() *OsLock {
 	return &OsLock{path: sharedPath("compile-lane.lock")}
 }
 
-// Job and toolchain waits recheck stop and deadline even on the acquiring poll.
-// Repository waits keep their earlier policy above the same FIFO mechanics.
+// Repository waits can stop only before admission. Job & toolchain waits also check on admission.
 func takeJobLock(lock *OsLock, job M, what string, poll time.Duration, repoWait ...bool) string {
 	repo := len(repoWait) != 0 && repoWait[0] // repository waits stop only until admitted
 	try, leave := lock.inTurn(what)
@@ -187,15 +183,13 @@ func leaveLane() {
 	}
 }
 
-// testTurn is held by the one compile of tests that may stand in the compile lane or wait for it. It takes a new place behind everyone
-// there and leaves after each part, so a build of an app never waits for more than one ("they don't fight for resources", Adrian, 23 December 2026).
+// Rejoin behind waiting apps for each part. Only one test compiler may wait or hold the lane.
 var testTurn *OsLock
 
 // testsWaitAtMost is how long one such compile lets others go first. Then it takes its run's own place, and the next one starts at the back again.
 var testsWaitAtMost = 30 * time.Minute
 
-// Only an admitted test compiler can have a predecessor whose place
-// affected waiting apps. Generic deferred locks retain normal aging.
+// Account for earlier test compilers only after admission. Other locks keep normal aging.
 func takeTestTurn(lane *OsLock, came time.Time) string {
 	turn := &OsLock{path: sharedPath("compile-tests.lock")}
 	if why := takeJobLock(turn, M{}, "the compile of another build's tests", 50*time.Millisecond); why != "" {
@@ -327,8 +321,7 @@ func copyOutputs(target string, step planStep) string {
 	return ""
 }
 
-// execute runs one job: one workspace of one commit, Stage 2 under the compile lane and Stage 3 outside it.
-// It pauses twice: linted, then compiled. job["after"] then names the part of this build that failed, and it goes no further.
+// Run a workspace job. At lint & compile boundaries, job["after"] selects the next part.
 func execute(job M, jobDir string, pause func()) M {
 	repo, sha := str(job, "repo"), str(job, "commit")
 	wsID, to := str(job, "workspace"), str(job, "to")
@@ -390,8 +383,7 @@ func execute(job M, jobDir string, pause func()) M {
 	if err != nil {
 		return failNow("could not name the repository: " + err.Error())
 	}
-	// The steps run in the caller's checkout; each workspace has its own outputs folder, and Cargo's intermediate files
-	// are the machine's one build folder (RR-02).
+	// Workspace outputs are private. Cargo intermediates are shared across Gate homes (RR-02).
 	target := outputsDir(rkey, wsID)
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		return failNow("could not create the workspace output folder: " + err.Error())
@@ -408,8 +400,7 @@ func execute(job M, jobDir string, pause func()) M {
 		"GATE_COMMIT", sha, "GATE_WORKSPACE", wsID, "GATE_TARGET_DIR", target, "GATE_BUILD_DIR", buildDir(),
 		"GATE_HOME", home(), "CARGO_TERM_COLOR", "never").with(goEnv(jobs)...)
 	if width > 0 {
-		// Each participant gets part of one job budget. Otherwise each
-		// Vitest process would request all of the machine's cores.
+		// Split one machine budget among active workspaces, including their Vitest processes.
 		env["GOMAXPROCS"] = jobs
 		if ws.Kind == "node" {
 			env["VITEST_MAX_WORKERS"] = jobs
@@ -512,9 +503,7 @@ func execute(job M, jobDir string, pause func()) M {
 			report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 			return false
 		}
-		// One compile at a time on the machine (RR-03): the lane is held for the compile steps, and given back
-		// before the tests, which compile nothing.
-		// Until this run has compiled something, it is not at work in the folder while it waits, and looks again when its turn comes.
+		// Serialize compilation across homes. Release the lane before running tests.
 		lane, asked := laneLock(), time.Now()
 		// A build that has waited half an hour, Adrian's limit for the line, goes behind nobody new any more: its tests are compiled too.
 		if lane.last = last; last {
@@ -553,8 +542,7 @@ func execute(job M, jobDir string, pause func()) M {
 		report = append(report, runSteps(job, built, failed, cwd, env, jobDir, ws, sha, target)...)
 		return false
 	}
-	// Every part is linted before one is compiled, so one build names every lint and type error of the app (Adrian, 23 December 2026: of 50
-	// failed builds 20 had one, and agents fixed them one build at a time).
+	// Report lint & type errors across all requested workspaces before compiling any app.
 	for i, steps := range [][]planStep{lints, built, testing} {
 		if compile(steps, i == 2) {
 			return M{"status": "moved"}
@@ -677,8 +665,7 @@ var compilesTests = regexp.MustCompile(`\bcargo\s+test\b`)
 
 var namesCargo = regexp.MustCompile(`\b(?:cargo|rustc)\b`)
 
-// usesCargo is whether a workspace can compile Rust: "the lock is a cargo lock" (Adrian, 22 December 2026). Whatever else a repository
-// builds takes no place in the line: the steps of Gate's own tests stood in it by the hundred, in front of the apps.
+// Take a Rust slot for Cargo work or a manifest in the tree. Keep non-Rust test fixtures out of line.
 func usesCargo(repo, sha string, steps []planStep) bool {
 	if slices.ContainsFunc(steps, func(s planStep) bool { return namesCargo.MatchString(s.Cmd) }) {
 		return true
@@ -692,8 +679,7 @@ func usesCargo(repo, sha string, steps []planStep) bool {
 	return err != nil
 }
 
-// capFor is how long a step may still run: its workspace's cap, and never past its request's deadline (G16, RR-04).
-// Hitting it ends the step and what it started, as the cap always has.
+// Bound each step by its workspace cap & request deadline (G16, RR-04).
 func capFor(job M, ws *Workspace) float64 {
 	limit := float64(ws.TimeoutS)
 	if d, ok := num(job, "deadline"); ok {

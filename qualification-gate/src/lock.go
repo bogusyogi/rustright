@@ -70,16 +70,10 @@ func acquireSoon(lock *OsLock) bool {
 	return false
 }
 
-// arrived is when this run came, and turns how often it has waited: the parts of one build keep the build's place in line. Each part
-// joined the back of it, and ViewRight's five waited 973 s for 16 s of work (22 December 2026).
-// A build that a test of another run starts comes just after that run, and not behind everyone who came since: Gate's own tests stood behind
-// every app for each crate they compile, ran out of their hour twice, and kept a finished fix from the Dell for four hours (23 December 2026).
+// Workspace parts keep their place. Nested test builds inherit the parent's arrival to avoid starvation.
 var arrived, turns = arrival(time.Now(), os.Getenv("GATE_ARRIVED")), atomic.Int64{}
 
-// Only one test compiler may join the compile queue. On admission,
-// protect the apps already there: they might have waited behind the
-// previous test compiler, even if it died or ran an older Gate. Take one
-// snapshot so later arrivals cannot keep pushing back a promoted test.
+// Protect queued apps, even after a test compiler dies. Later arrivals cannot postpone a promoted test.
 func afterWaitingApps(dir string, back int64) int64 {
 	waiting, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
@@ -90,8 +84,7 @@ func afterWaitingApps(dir string, back int64) int64 {
 		id, _, ok := strings.Cut(name, "-")
 		ns, err := strconv.ParseInt(id, 10, 64)
 		if ok && err == nil && len(id) == 20 && ns > 0 && ns < 1<<63-1 {
-			// The app may be from the same clock tick, plus its turn counter.
-			// Only live tickets set the floor, so stale files cannot extend it.
+			// Only live tickets count. Include the turn counter for arrivals on the same tick.
 			ticket := &OsLock{path: filepath.Join(dir, name)}
 			if ticket.acquire() {
 				ticket.discardTicket()
@@ -112,9 +105,7 @@ func arrival(came time.Time, parent string) time.Time {
 	}
 }
 
-// inTurn takes a lock in the order its runs came: each waiter holds a ticket named by its run's arrival beside the lock, and only
-// the oldest tries the lock. The ticket of a waiter that died is held by nobody, and is removed. Call leave when done waiting.
-// A waiter says on stderr what it waits for and how many are in front, and at the end how long it took.
+// Order by arrival, discard abandoned tickets & report queue position until admission.
 func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 	dir, came, said, count := l.path+".queue", time.Now(), 0, time.Time{}
 	ticketAt := func(place int64) *OsLock {
