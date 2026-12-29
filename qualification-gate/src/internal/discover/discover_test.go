@@ -708,34 +708,22 @@ func TestEachCrateHasItsOwnFormatCheck(t *testing.T) {
 	wantIn(t, "lock-root reads", strs(checkOf(t, doc, "lock-root")["reads"]), "app/Cargo.toml", "core/Cargo.toml", "crates/log/Cargo.toml")
 }
 
-// RightKit owns packaging and the release journeys build: discovery derives both from the app's files (R5 refuses them in
-// .gate.toml). Only the Tauri crate packages, not the other crates of its Cargo workspace; each crate a release-critical
-// journey's adapter builds gets a journeys step naming just its own ids, per system, so no two workspaces keep one journey.
+// RightKit owns packaging. Legacy release journey builds must never be derived.
 func TestRightKitStepsDerived(t *testing.T) {
 	doc, _, _ := run(t, kv(
 		"app/package.json", `{"scripts":{"build":"vite build"},"devDependencies":{"@rightkit/release":"0.6.120"}}`,
 		"app/pnpm-lock.yaml", "lock\n",
 		"app/index.html", "<p>\n",
 		"app/right-release.config.mjs", "export default {};\n",
-		"app/journeys.toml", "[[adapter]]\nname = \"release\"\nbuild = [\"rustright\", \"cargo\", \"test\", \"--manifest-path\", \"qa-e2e/Cargo.toml\", \"--no-run\"]\n\n"+
-			"[[journey]]\nid = \"J-1\"\nplatforms = [\"macos\"]\nadapter = \"release\"\nrelease_critical = true\n\n"+
-			"[[journey]]\nid = \"J-2\"\nplatforms = [\"windows\"]\nadapter = \"release\"\nrelease_critical = false\n\n"+
-			"[[adapter]]\nname = \"steps\"\nbuild = [\"rustright\", \"cargo\", \"test\", \"--manifest-path=qa/steps/Cargo.toml\", \"--no-run\"]\n\n"+
-			"[[journey]]\nid = \"J-3\"\nplatforms = [\"macos\"]\nadapter = \"steps\"\nrelease_critical = true\n",
 		"app/Cargo.toml", "[workspace]\nmembers = [\"src-tauri\", \"core\"]\n",
 		"app/Cargo.lock", "\n",
 		"app/src-tauri/Cargo.toml", named("app_shell"),
 		"app/src-tauri/src/main.rs", "fn main() {}\n",
 		"app/src-tauri/tauri.conf.json", `{"build":{"frontendDist":"../dist"}}`,
 		"app/core/Cargo.toml", named("app_core"),
-		"app/core/src/lib.rs", "\n",
-		"app/qa-e2e/Cargo.toml", "[package]\nname = \"app-qa-e2e\"\nversion = \"0.1.0\"\n\n[workspace]\n",
-		"app/qa-e2e/Cargo.lock", "\n",
-		"app/qa-e2e/tests/release.rs", "\n",
-		"app/qa/steps/Cargo.toml", "[package]\nname = \"steps\"\nversion = \"0.1.0\"\n\n[workspace]\n",
-		"app/qa/steps/Cargo.lock", "\n",
-		"app/qa/steps/src/lib.rs", "\n"))
-	packages, journeys := map[string][]string{}, map[string][]map[string]any{}
+		"app/core/src/lib.rs", "\n"))
+
+	packages := map[string][]string{}
 	for _, w := range doc["workspaces"].([]any) {
 		m := w.(map[string]any)
 		id := m["id"].(string)
@@ -753,7 +741,7 @@ func TestRightKitStepsDerived(t *testing.T) {
 				packages[id] = append(packages[id], st["cmd"].(string))
 			}
 			if st, ok := step.(map[string]any); ok && strings.Contains(st["cmd"].(string), "journeys-build") {
-				journeys[id] = append(journeys[id], st)
+				t.Errorf("packaging must not select QA: %v", st)
 			}
 		}
 	}
@@ -762,26 +750,6 @@ func TestRightKitStepsDerived(t *testing.T) {
 		t.Errorf("only the Tauri crate packages: %v", packages)
 	}
 	wantIn(t, "app reads", strs(workspace(t, doc, "app_shell")["reads"]), "app/right-release.config.mjs")
-	if len(journeys) != 2 {
-		t.Fatalf("each adapter's crate builds its own journeys: %v", journeys)
-	}
-	for id, steps := range journeys {
-		if want := "pnpm --dir ../.. exec right-release journeys-build --manifest journeys.toml --id J-3"; strings.HasSuffix(id, "steps") {
-			if len(steps) != 1 || steps[0]["cmd"] != want {
-				t.Errorf("qa/steps journeys = %v, want %q", steps, want)
-			}
-			continue
-		}
-		if len(steps) != 1 || steps[0]["cmd"] != "pnpm --dir .. exec right-release journeys-build --manifest journeys.toml --id J-1" ||
-			!slices.Equal(strs(steps[0]["systems"]), []string{"macos"}) || !slices.Equal(strs(steps[0]["outputs"]), []string{"journeys"}) {
-			t.Errorf("journeys = %v (windows has no release-critical journey, so no step)", steps)
-		}
-		e2e := workspace(t, doc, id)
-		if e2e["dir"] != "app/qa-e2e" || !slices.Contains(strs(e2e["setup"]), "pnpm --dir .. install --frozen-lockfile") {
-			t.Errorf("journeys workspace %s: dir %v, setup %v", id, e2e["dir"], strs(e2e["setup"]))
-		}
-		wantIn(t, "e2e reads", strs(e2e["reads"]), "app/journeys.toml")
-	}
 }
 
 func TestRightKitPackageInstallsAFolderTheSetupDoesNot(t *testing.T) {
