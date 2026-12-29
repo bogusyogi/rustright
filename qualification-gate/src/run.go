@@ -49,7 +49,7 @@ func (w *cargoTimingWriter) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	w.buf = append(w.buf, p...)
 	for {
-		at := slices.IndexByte(w.buf, '\n')
+		at := slices.Index(w.buf, '\n')
 		if at < 0 {
 			break
 		}
@@ -358,13 +358,6 @@ func runQuery(c *exec.Cmd, deadline time.Time) (int, bool) {
 	}
 	done, waitErr, finished, _ := waitStep(c, deadline, time.Time{}, "")
 	tree.endAll(c, finished)
-	if timing != nil {
-		_ = sink.Close()
-		select {
-		case <-copied:
-		case <-time.After(2 * time.Second): // something outside the tree still holds it
-		}
-	}
 	if !finished {
 		waitForExit(done)
 		return 0, false
