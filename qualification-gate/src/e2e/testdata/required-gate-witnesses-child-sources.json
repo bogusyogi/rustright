@@ -1,0 +1,6 @@
+{
+  "GATE-CHILD-SOURCES": [
+    "A directory exclusion may skip only descendants of that directory one level below a literal parent. Keep manifests, locks, adjacent names and deeper paths in the key.",
+    "TestOneDirectoryExclusionTracksTheSelectedTree"
+  ]
+}
