@@ -879,6 +879,17 @@ func standardKept(repo, sha string) map[string]bool {
 	return kept
 }
 
+// standardHistory is what of the history the standard's answer rests on, for its key: nothing unless a finding
+// claims the baseline, so the same files committed again keep their pass.
+func standardHistory(repo, sha string) (answers string) {
+	kept := sync.OnceValue(func() map[string]bool { return standardKept(repo, sha) })
+	_, _ = standardAt(repo, sha, stdHooks{keep: func(key string) bool {
+		answers += fmt.Sprintf("%s=%t ", key, kept()[key])
+		return true
+	}})
+	return answers
+}
+
 // writeRatchet records the P7-P9 figures of the files on disk in .gate-ratchet.json.
 func writeRatchet(repo string) error {
 	tree, err := filesAsked(repo, "", 0)
