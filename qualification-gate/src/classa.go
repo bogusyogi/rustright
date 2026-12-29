@@ -98,7 +98,8 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 			item.extra.Context.Fingerprints = append([][2]string{{"selected-commit", history}}, item.extra.Context.Fingerprints...)
 		}
 		if check.Standard {
-			item.extra = Extra{Dir: ".", Context: Context{Fingerprints: [][2]string{{"standard", standardRulesID}, {"gate", ownDigest()}}}}
+			history, _ := historyKey()
+			item.extra = Extra{Dir: ".", Context: Context{Fingerprints: [][2]string{{"standard", standardRulesID}, {"gate", ownDigest()}, {"history", history}}}}
 			if item.noCargo = named != nil && !slices.ContainsFunc(cfg.Workspaces, func(ws Workspace) bool {
 				return slices.Contains(named, ws.ID) && ws.Kind != "go" && ws.Kind != "node"
 			}); item.noCargo {

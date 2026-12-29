@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gate/internal/discover"
@@ -164,9 +165,9 @@ var stdCrateLocBaseline = map[string]int{
 
 type stdRatchetDoc struct {
 	Schema   string         `json:"schema"`
-	Includes map[string]int `json:"p7_includes"`
-	TestBins map[string]int `json:"p8_test_binaries"`
-	CrateLOC map[string]int `json:"p9_crate_src_loc"`
+	Includes map[string]int `json:"p7_includes,omitempty"`
+	TestBins map[string]int `json:"p8_test_binaries,omitempty"`
+	CrateLOC map[string]int `json:"p9_crate_src_loc,omitempty"`
 }
 
 func stdLineCount(body string) int {
@@ -434,9 +435,16 @@ func stdStep(raw json.RawMessage) (cmd string, outputs []string) {
 	return table.Cmd, table.Outputs
 }
 
+// stdHooks is what a caller takes from a run: keep refuses a baseline finding it says no to, counts gets the
+// P7-P9 figures a ratchet file holds.
+type stdHooks struct {
+	keep   func(string) bool
+	counts *stdRatchetDoc
+}
+
 // standardRules holds the committed files (paths from the repository's root) to the standard; repo is where
 // they are, for a path Cargo's configuration names.
-func standardRules(repo string, files map[string]bool, read func(string) string) ([]string, error) {
+func standardRules(repo string, files map[string]bool, read func(string) string, hooks ...stdHooks) ([]string, error) {
 	if files[retiredConfig] {
 		return nil, fmt.Errorf("%s", retiredMessage)
 	}
@@ -444,11 +452,15 @@ func standardRules(repo string, files map[string]bool, read func(string) string)
 	if err != nil {
 		return nil, err
 	}
-	return standardRulesOnPlan(repo, files, read, source, either(found, plan, "{}"))
+	return standardRulesOnPlan(repo, files, read, source, either(found, plan, "{}"), hooks...)
 }
 
 // standardRulesOnPlan holds the files to the standard, given the step list (JSON) they resolve to.
-func standardRulesOnPlan(repo string, files map[string]bool, read func(string) string, name, text string) ([]string, error) {
+func standardRulesOnPlan(repo string, files map[string]bool, read func(string) string, name, text string, hooks ...stdHooks) ([]string, error) {
+	var hook stdHooks
+	if len(hooks) != 0 {
+		hook = hooks[0]
+	}
 	var steps stdSteps
 	if err := json.Unmarshal([]byte(text), &steps); err != nil {
 		return nil, fmt.Errorf("%s: %v", name, err)
@@ -458,9 +470,6 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	repoSlug := standardRepoSlug(repo)
 	say := func(rule, format string, args ...any) {
 		line := rule + " " + fmt.Sprintf(format, args...)
-		if rule == "Q1" && repoSlug != "" && repoSlug != "." && suiteLegacyBaseline[sha256Hex([]byte(repoSlug + "|" + line))[:16]] {
-			return
-		}
 		if !said[line] {
 			said[line] = true
 			broken = append(broken, line)
@@ -470,7 +479,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	ratchet, hasRatchet := parseRatchetFile(files, read, say)
 	actualIncludes := map[string]int{}
 	srcBodies := map[string]string{}
-	suiteStandard(files, read, steps, say)
+	evidence := suiteStandard(files, read, steps, say)
 	releaseTools := files["qualification-gate/src/main.go"] || files["packages/release/release.mjs"]
 	native := nativeRightKit(files, read)
 	committed := func(p string) bool {
@@ -743,6 +752,27 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			}
 		}
 	}
+	if c := hook.counts; c != nil {
+		*c = stdRatchetDoc{Schema: "gate-ratchet/1", Includes: actualIncludes, TestBins: actualTestBins, CrateLOC: actualCrateLOC}
+		maps.DeleteFunc(c.TestBins, func(_ string, n int) bool { return n <= 3 })
+		maps.DeleteFunc(c.CrateLOC, func(_ string, n int) bool { return n <= 20000 })
+	}
+	// A Q1 finding is grandfathered only with the very bytes the baseline holds, and only while the history kept it.
+	if repoSlug != "" && repoSlug != "." {
+		left := broken[:0]
+		for _, line := range broken {
+			if strings.HasPrefix(line, "Q1 ") {
+				parts := slices.Sorted(slices.Values(evidence[line]))
+				key := sha256Hex([]byte(repoSlug + "|" + line + "|" + strings.Join(parts, "\x00")))[:16]
+				if suiteLegacyBaseline[key] && (hook.keep == nil || hook.keep(key)) {
+					continue
+				}
+				line += " [q1 " + key + "]"
+			}
+			left = append(left, line)
+		}
+		broken = left
+	}
 	return broken, nil
 }
 
@@ -811,15 +841,69 @@ func stdBuildScript(rel, text string, made []string, committed func(string) bool
 	}
 }
 
-// standardCommit holds a commit to the standard, read through git: what the `standard` row runs.
+// standardCommit holds a commit, or a tree of the files on disk, to the standard: what the `standard` row runs.
 func standardCommit(repo, sha string) ([]string, error) {
+	kept := sync.OnceValue(func() map[string]bool { return standardKept(repo, sha) })
+	return standardAt(repo, sha, stdHooks{keep: func(key string) bool { return kept()[key] }})
+}
+
+// standardKept is the baseline findings that origin/main and every commit after it up to the asked one hold (the
+// commit before, when nothing is after it). It is empty when that history cannot be read whole: fail closed.
+func standardKept(repo, sha string) map[string]bool {
+	tip := sha
+	if !commitExists(repo, sha) {
+		tip = "HEAD" // a tree of the files on disk lies on it
+	}
+	trunk := trunkOf(repo)
+	shallow, err := gitLine(repo, "rev-parse", "--is-shallow-repository")
+	if trunk == "" || err != nil || shallow != "false" {
+		return nil
+	}
+	list, err := gitRunUntil(repo, nil, "", 0, "rev-list", trunk+".."+tip)
+	if err != nil {
+		return nil
+	}
+	commits := strings.Fields(list)
+	if parent, err := gitLine(repo, "rev-parse", "--verify", "--quiet", tip+"^"); len(commits) == 0 && err == nil {
+		commits = []string{parent}
+	}
+	var kept map[string]bool
+	for _, commit := range append(commits, trunk) {
+		held := map[string]bool{}
+		if _, err := standardAt(repo, commit, stdHooks{keep: func(key string) bool { held[key] = true; return true }}); err != nil {
+			return nil
+		}
+		maps.DeleteFunc(held, func(key string, _ bool) bool { return kept != nil && !kept[key] })
+		kept = held
+	}
+	return kept
+}
+
+// writeRatchet records the P7-P9 figures of the files on disk in .gate-ratchet.json.
+func writeRatchet(repo string) error {
+	tree, err := filesAsked(repo, "", 0)
+	if err != nil {
+		return err
+	}
+	var counts stdRatchetDoc
+	if _, err := standardAt(repo, tree, stdHooks{counts: &counts}); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(counts, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(repo, ".gate-ratchet.json"), append(raw, '\n'), 0o644)
+}
+
+func standardAt(repo, sha string, hooks stdHooks) ([]string, error) {
 	files, blobs, err := commitFiles(repo, sha)
 	if err != nil {
 		return nil, err
 	}
 	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
-	broken, err := standardRules(realPath(repo), files, reader.read)
+	broken, err := standardRules(realPath(repo), files, reader.read, hooks)
 	if err == nil && reader.err != nil {
 		err = fmt.Errorf("could not read the commit's files: %v", reader.err)
 	}
@@ -850,15 +934,23 @@ func standardRow(repo, sha, logPath string, noCargo bool) outcome {
 	return outcome{code, time.Since(began).Seconds(), false, logPath}
 }
 
-// cmdStandard is `gate standard [repo]`: the files on disk as the `standard` row of a preflight reads them, so a change is checked before it is committed.
+// cmdStandard is `gate standard [--write-ratchet] [repo]`: the files on disk as the `standard` row of a preflight reads them, so a change is checked before it is committed.
 func cmdStandard(args []string) int {
+	asked := len(args)
+	args = slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--write-ratchet" })
 	repo, err := repoFromArgs(args)
 	if err != nil {
 		eprint(fmt.Sprintf("gate standard: not a git repository: %v", err))
 		return exitUsage
 	}
 	var broken []string
-	files, err := filesAsked(repo, "", 0)
+	var files string
+	if len(args) != asked {
+		err = writeRatchet(repo)
+	}
+	if err == nil {
+		files, err = filesAsked(repo, "", 0)
+	}
 	if err == nil {
 		broken, err = standardCommit(repo, files)
 	}

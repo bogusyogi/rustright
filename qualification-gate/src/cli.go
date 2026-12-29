@@ -73,7 +73,7 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           refresh stale Cargo.lock files in the working tree (no compile)
   gate lock [repo] --rightkit [--dry-run] [--timeout S] [--json]
                           refresh RightKit requirements & locks before qualification; --dry-run previews changes
-  gate standard [repo]    run the app standard's rules on a repository
+  gate standard [repo]    run the app standard's rules on a repository (--write-ratchet records P7-P9)
   gate doctor [repo | --set-home PATH]  the toolchain, the disk and the home this gate needs
   gate standin block FOLDER...|unblock|status
                           refuse in a .cargo folder every compile Gate did not start
