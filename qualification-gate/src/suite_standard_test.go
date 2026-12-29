@@ -111,3 +111,11 @@ func TestSuiteBuildMustProduceTheSelectedPackage(t *testing.T) {
 		t.Fatal("the Windows executable was refused")
 	}
 }
+
+func TestSuiteUnreadableJourneyManifestIsRefused(t *testing.T) {
+	const build = `{"id":"qa-go","kind":"go","dir":"qa/go","build":[]}`
+	got := suiteStandardFixture(t, "[[journey]\nid = \"open\"\n", build, nil)
+	if !strings.Contains(strings.Join(got, "\n"), "journeys.toml cannot be read") {
+		t.Fatalf("unreadable journey manifest accepted: %v", got)
+	}
+}
