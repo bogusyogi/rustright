@@ -10,7 +10,7 @@ import (
 // and once for trunk), not 50+ times.  It verifies correctness by asserting that a baseline key
 // registered in suiteLegacyBaseline is kept, and that a non-baseline finding is NOT kept.
 func TestStandardKeptMemoizesQ1(t *testing.T) {
-	r := q1Repo(t) // sets up trunk + suiteLegacyBaseline key for a retired-pin finding
+	r, _ := q1Repo(t) // sets up trunk + suiteLegacyBaseline key for a retired-pin finding
 
 	// Add 50 commits that touch only a non-Q1 file so the Q1 blob digest stays constant.
 	for i := range 50 {
@@ -38,7 +38,7 @@ func TestStandardKeptMemoizesQ1(t *testing.T) {
 // trunk but then removed on the branch, standardKept returns an empty map (not nil, not the
 // old finding).
 func TestStandardKeptEmptyWhenFindingRemovedMidHistory(t *testing.T) {
-	r := q1Repo(t)
+	r, _ := q1Repo(t)
 
 	// Remove the retired-pin file so the Q1 finding disappears.
 	r.write("package.json", "{\"name\":\"app\",\"version\":\"1.0.0\"}\n")
