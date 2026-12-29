@@ -320,6 +320,262 @@ func (r *stageRun) reportPreflight(a *parsed) int {
 	return either(r.preflight["status"] == "pass", exitOK, exitFailed)
 }
 
+var (
+	timingMu         sync.Mutex
+	crateTiming      map[string]float64
+	testBinaryTiming map[string]float64
+)
+
+func resetBuildTimings() {
+	timingMu.Lock()
+	defer timingMu.Unlock()
+	crateTiming = map[string]float64{}
+	testBinaryTiming = map[string]float64{}
+}
+
+func noteCrateTimings(crates map[string]float64) {
+	if len(crates) == 0 {
+		return
+	}
+	timingMu.Lock()
+	defer timingMu.Unlock()
+	if crateTiming == nil {
+		return
+	}
+	for k, v := range crates {
+		if v >= 0.1 {
+			crateTiming[k] = round3(crateTiming[k] + v)
+		}
+	}
+}
+
+func noteTestBinaryTiming(name string, seconds float64) {
+	if name == "" || seconds < 0.05 {
+		return
+	}
+	timingMu.Lock()
+	defer timingMu.Unlock()
+	if testBinaryTiming == nil {
+		return
+	}
+	testBinaryTiming[name] = round3(testBinaryTiming[name] + seconds)
+}
+
+func topTimings(in map[string]float64, limit int) map[string]float64 {
+	if len(in) == 0 {
+		return nil
+	}
+	type pair struct {
+		k string
+		v float64
+	}
+	list := make([]pair, 0, len(in))
+	for k, v := range in {
+		list = append(list, pair{k, v})
+	}
+	slices.SortFunc(list, func(a, b pair) int {
+		if c := cmp.Compare(b.v, a.v); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.k, b.k)
+	})
+	if len(list) > limit {
+		list = list[:limit]
+	}
+	out := make(map[string]float64, len(list))
+	for _, p := range list {
+		out[p.k] = p.v
+	}
+	return out
+}
+
+func snapshotBuildTimings() (map[string]float64, map[string]float64) {
+	timingMu.Lock()
+	defer timingMu.Unlock()
+	return topTimings(crateTiming, 10), topTimings(testBinaryTiming, 10)
+}
+
+func slowestSummary(row M) string {
+	type item struct {
+		name string
+		sec  float64
+	}
+	var all []item
+	add := func(raw any) {
+		switch m := raw.(type) {
+		case map[string]float64:
+			for k, v := range m {
+				if v >= 1 {
+					all = append(all, item{k, v})
+				}
+			}
+		case M:
+			for k := range m {
+				if v, ok := num(m, k); ok && v >= 1 {
+					all = append(all, item{k, v})
+				}
+			}
+		}
+	}
+	add(row["crate_seconds"])
+	add(row["test_binary_seconds"])
+	if len(all) == 0 {
+		return ""
+	}
+	slices.SortFunc(all, func(a, b item) int {
+		if c := cmp.Compare(b.sec, a.sec); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.name, b.name)
+	})
+	if len(all) > 3 {
+		all = all[:3]
+	}
+	parts := make([]string, len(all))
+	for i, it := range all {
+		parts[i] = fmt.Sprintf("%s %.0fs", it.name, it.sec)
+	}
+	return "; slowest: " + strings.Join(parts, ", ")
+}
+
+// cmdCheck is `gate check [repo] [--commit SHA] --workspace ID... [--json]`: Stage 1 and Class B lints/type checks only.
+// It compiles no binary, runs no tests, and stores no build or test receipt.
+func cmdCheck(a *parsed) int {
+	run, err := beginRun(a)
+	if err != nil {
+		return refused(a, err)
+	}
+	if _, err := sharedRoot(); err != nil {
+		return refused(a, refusal{err.Error()})
+	}
+	defer holdFolder("check", run.repo, run.sha).leave()
+	selected, err := run.selected(a.val["workspace"], false)
+	if err != nil {
+		return refused(a, err)
+	}
+	if run.lintsAlone() {
+		code, doc, preflight := run.lintAlone(a)
+		if preflight {
+			return run.reportPreflight(a)
+		}
+		if doc != nil {
+			if run.pins != nil {
+				doc["pins"] = run.pins
+			}
+			a.show(doc, nil)
+		}
+		return code
+	}
+	if len(selected) == 0 {
+		return refused(a, refusal{"no workspace of this commit builds on this system, so nothing would be checked"})
+	}
+	unclaim, err := held.claimBuild(run.rkey, selected)
+	if err != nil {
+		return refused(a, err)
+	}
+	defer unclaim()
+	defer leaveLane()
+	pass, err := run.preflightInTurn(false)
+	if err != nil {
+		return refused(a, err)
+	}
+	if !pass {
+		return run.reportPreflight(a)
+	}
+	release, err := run.lockBuilds(selected)
+	if err != nil {
+		return refused(a, err)
+	}
+	defer release()
+	code, doc := run.checkOnly(selected, !a.flag["json"])
+	if doc == nil {
+		return refused(a, refusal{folderProblem(run.repo, run.sha)})
+	}
+	if run.pins != nil {
+		doc["pins"] = run.pins
+	}
+	a.show(doc, nil)
+	return code
+}
+
+func (r *stageRun) checkOnly(selected []*Workspace, say bool) (int, M) {
+	resetBuildTimings()
+	r.began = either(r.began == 0, now(), r.began)
+	began := r.began
+	r.inLineBefore = inLine.Load()
+	deadline, results, code := began+r.waited+stepTimeoutS, M{}, exitOK
+	var changed []string
+	lints, ok := r.lint(deadline, say)
+	if !ok && folderProblem(r.repo, r.sha) != "" {
+		return exitUsage, nil
+	}
+	type checkPart struct {
+		job  M
+		next func() (M, bool)
+		done M
+	}
+	parts, jobs := make([]checkPart, len(selected)), make([]M, len(selected))
+	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.asked, " ")
+	for i, ws := range selected {
+		id := newID()
+		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": "b",
+			"check_only": true, "no_cache": true, "steps_digest": stepDigest, "deadline": deadline, "may_move": false, "list": list, "named": named, "history": r.cfg.history}
+		if held != nil {
+			_ = os.MkdirAll(p("jobs", id), 0o755)
+			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
+		}
+		next, stop := iter.Pull(func(yield func(M) bool) { yield(runWorkspace(job, func() { yield(nil) })) })
+		defer stop()
+		parts[i], jobs[i] = checkPart{job: job, next: next}, job
+		if !ok {
+			parts[i].done = M{"status": "fail", "steps": lints, "reason": "a lint failed, so nothing was checked"}
+		}
+	}
+	r.planCohorts("b", either(ok, selected, nil), jobs, deadline)
+	r.lintTogether("b", either(ok, selected, nil), jobs)
+	for i, ws := range selected {
+		part := &parts[i]
+		for more := true; part.done == nil && more; {
+			part.job["deadline"] = deadline
+			part.done, more = part.next()
+			deadline, _ = num(part.job, "deadline")
+		}
+		if str(part.done, "status") == "moved" {
+			return exitUsage, nil
+		}
+		result := part.done
+		results[ws.ID] = result
+		if files, _ := result["edited"].([]string); files != nil {
+			changed = files
+		}
+		if say {
+			fmt.Printf("workspace %s: %s\n", ws.ID, str(result, "status"))
+			printSteps(objs(result["steps"]), "  ")
+			if reason := str(result, "reason"); reason != "" {
+				fmt.Println("  " + reason)
+			}
+		}
+		if outcome := outcomeOf(result); outcome != "pass" && outcome != "changed" && outcome != "not-run" {
+			code = max(code, either(outcome == "code-failure", exitFailed, exitUsage))
+		}
+	}
+	leaveLane()
+	if held != nil {
+		held.leave()
+	}
+	took, waited := now()-began, deadline-began-stepTimeoutS
+	status := either(code == exitOK && changed == nil, "pass", either(code == exitOK && changed != nil, "changed", "fail"))
+	if stopping.Load() && status == "fail" {
+		status = "cancelled"
+	}
+	code = either(status == "pass", exitOK, either(status == "changed", exitChanged, max(code, exitFailed)))
+	if say {
+		fmt.Printf("checked in %.0f s, %.0f s of it in line (no binary compiled; no build pass stored)\n", took, waited)
+	}
+	return code, M{"seconds": round3(took), "in_line_seconds": round3(waited), "commit": r.sha, "tree": r.tree,
+		"status": status, "edited": changed, "preflight_digest": r.preflightDigest, "workspaces": results}
+}
+
 // cmdBuild is `gate build [repo] [--commit SHA] --workspace ID... [--to package] [--json]`: Stages 1 to 3 here.
 // It exits 0 only when preflight.json, build.json and test.json all say pass.
 func cmdBuild(a *parsed) int {
@@ -517,6 +773,7 @@ func compileQueueWaits(queue string) bool {
 // the compile lane, then Stage 3 without it. The lane went back after each, and other apps compiled between the parts of one build
 // (Adrian, 22 December 2026). It writes build.json and test.json, and gives the exit code and the document it answers with.
 func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int, M) {
+	resetBuildTimings()
 	var changed []string
 	r.began = either(r.began == 0, now(), r.began)
 	began := r.began
@@ -805,8 +1062,15 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			}
 		}
 	}
+	cratesSec, testBinSec := snapshotBuildTimings()
 	row := M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "status": status, "worked_seconds": round3(took - waited), "in_line_seconds": round3(waited), "machine_fault": machine,
 		"crates_built": built, "crates_reused": reused, "workspaces": strings.Join(asked, " "), "forecast_seconds": round3(expect), "test_seconds": testing}
+	if len(cratesSec) > 0 {
+		row["crate_seconds"] = cratesSec
+	}
+	if len(testBinSec) > 0 {
+		row["test_binary_seconds"] = testBinSec
+	}
 	record, _ := json.Marshal(row)
 	appendLine(p("logs", "builds.jsonl"), string(record))
 	if machine != "" {
@@ -819,7 +1083,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 // soFar is how long the running build has worked and how long it has waited, for the flags.
 func (r *stageRun) soFar() M {
 	waited := r.waited + inLineS() - float64(r.inLineBefore)/1e9
-	return M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "worked_seconds": now() - r.began - waited, "in_line_seconds": waited}
+	cratesSec, testBinSec := snapshotBuildTimings()
+	return M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "worked_seconds": now() - r.began - waited, "in_line_seconds": waited,
+		"crate_seconds": cratesSec, "test_binary_seconds": testBinSec}
 }
 
 // lint runs the web lints and type checks, which open Class B: they take no place in the line, and a build with a lint error never joins it.
@@ -846,7 +1112,7 @@ func onGitHub() bool { return os.Getenv("GITHUB_ACTIONS") == "true" }
 func flagsOf(row M) (flags []string) {
 	what := filepath.Base(str(row, "repo")) + " at " + short(str(row, "commit"))
 	if worked, _ := num(row, "worked_seconds"); worked >= 600 {
-		flags = append(flags, fmt.Sprintf("%s worked over 10 minutes (%.0f)", what, worked/60))
+		flags = append(flags, fmt.Sprintf("%s worked over 10 minutes (%.0f%s)", what, worked/60, slowestSummary(row)))
 	}
 	if took, _ := num(row, "preflight_seconds"); took >= 120 {
 		flags = append(flags, fmt.Sprintf("the preflight of %s took over 2 minutes (%.0f)", what, took/60))

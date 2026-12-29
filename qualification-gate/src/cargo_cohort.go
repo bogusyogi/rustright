@@ -318,7 +318,7 @@ func packCohorts(members []int, selected []*Workspace, trees []map[string]string
 }
 
 func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadline float64) {
-	if to != "build" || len(selected) < 2 || !r.cfg.Parallel || !r.batchRoot() {
+	if (to != "build" && to != "b") || len(selected) < 2 || !r.cfg.Parallel || !r.batchRoot() {
 		return
 	}
 	probes := new(batchProbes)

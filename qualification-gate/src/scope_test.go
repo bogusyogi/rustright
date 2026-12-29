@@ -291,10 +291,15 @@ func TestScopeSize(t *testing.T) {
 	// and test compilation, and one stored lookup with individual admissions.
 	// 29 December: separate target and host graphs, resolution input reuse,
 	// overlap packing and broadcast process completion.
-	const limit = 18107
+	// 29 December 2026 (v0.6.43): Adrian's rulings for `gate check` (Class B
+	// lint/typecheck without binary codegen or stored receipts), P7/P8/P9
+	// source/test/LOC ceilings with strict `.gate-ratchet.json` two-way
+	// downward enforcement, and stable per-crate & per-test-binary timing
+	// attribution in builds.jsonl and >10m flags.
+	const limit = 18820
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
-	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true}
+	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}
 	files := sourceFiles(t)
 	qaLines := 0
 	for name := range qa {
@@ -305,7 +310,7 @@ func TestScopeSize(t *testing.T) {
 		qaLines += strings.Count(text, "\n")
 		delete(files, name)
 	}
-	const qaLimit = 440
+	const qaLimit = 490
 	if qaLines > qaLimit {
 		t.Fatalf("suite QA enforcement is %d lines, over its limit of %d", qaLines, qaLimit)
 	}
@@ -374,7 +379,8 @@ func TestScopeCommands(t *testing.T) {
 	// program gate-standard, run in the gate itself.
 	// v0.6 migration S27: the verbs are the four routes, the lifecycle of a detached run, `stored`, `standard`, the
 	// workspace utilities (`fetch`, `lock`, `doctor`, `standin`) and `version`. `_detached` is how --detach starts a run.
-	want := []string{"_detached", "build", "cancel", "ci", "doctor", "fetch", "help", "lock", "preflight", "remote", "standard", "standin", "status", "stored", "version", "wait"}
+	// 29 December 2026 (v0.6.43): "check" added by Adrian's ruling — Stage 1 and Class B lint/type checks without binary codegen or build/test receipts.
+	want := []string{"_detached", "build", "cancel", "check", "ci", "doctor", "fetch", "help", "lock", "preflight", "remote", "standard", "standin", "status", "stored", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}
