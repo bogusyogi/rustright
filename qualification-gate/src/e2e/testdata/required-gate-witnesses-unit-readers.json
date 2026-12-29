@@ -1,0 +1,6 @@
+{
+  "GATE-UNIT-READERS": [
+    "Protect a shared local package until the last checkout user finishes testing, including across Gate homes. Recover abandoned reader locks and let unrelated work compile.",
+    "TestAnotherCheckoutCannotEvictAnActiveTest"
+  ]
+}
