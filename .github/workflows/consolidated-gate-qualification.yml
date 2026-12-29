@@ -97,11 +97,12 @@ jobs:
     name: Same runner, same source, both versions (${{ matrix.selection }})
     needs: pilot
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.selection == 'thirty' && 240 || 60 }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        selection: [compatible, thirty]
+        selection: [compatible, five1, five2, five3, five4, five5, five6]
     defaults:
       run:
         shell: bash

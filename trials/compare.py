@@ -150,23 +150,23 @@ if __name__ == '__main__':
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
             print('digest=' + sha(pilot.read_bytes()), file=output)
         sys.exit(0)
-    assert size in ('compatible', 'thirty')
-    names = ['rightkit-' + x for x in json.loads(Path(__file__).with_name('selection.json').read_text())[size]]
+    packs = json.loads(Path(__file__).with_name('selection.json').read_text())
+    if size == 'compatible':
+        members = packs['compatible']
+    else:
+        assert re.fullmatch(r'five[1-6]', size)
+        start = (int(size[-1]) - 1) * 5
+        assert len(set(packs['thirty'])) == len(packs['thirty']) == 30
+        members = packs['thirty'][start:start + 5]
+    names = ['rightkit-' + x for x in members]
     assert len(set(names)) == len(names)
     assert sha(pilot.read_bytes()) == os.environ['PILOT_SHA256']
     pilot.chmod(0o700)
     pilots = {'a': BASE_GATE, 'b': pilot}
     assert CANDIDATE in subprocess.check_output([pilots['b'], 'version']).decode()
     results = []
-    if size == 'thirty':
-        # Each request retains Gate's usual time limit. Prepare the compiler cache
-        # with smaller named builds. Discard their Gate receipts before timing.
-        for start in range(0, len(names), 5):
-            measure(pilots['a'], 'warmup', names[start:start+5], -start-1)
-        order = 'ab'
-    else:
-        order = 'bbaab'
-    for turn, key in enumerate(order, start=1 if size == 'thirty' else 0):
+    order = 'bbaab' if size == 'compatible' else ('aab' if int(size[-1]) % 2 else 'bba')
+    for turn, key in enumerate(order):
         results.append(measure(pilots[key], key, names, turn))
         if turn and turn % 2 == 0:
             x, y = results[-2:]
