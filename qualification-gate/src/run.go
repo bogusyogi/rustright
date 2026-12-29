@@ -2,7 +2,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -10,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +35,80 @@ type Env map[string]string
 
 // Keep the last diagnostics even after a long install log.
 type diagnosticTail struct{ bytes []byte }
+
+type cargoTimingWriter struct {
+	mu      sync.Mutex
+	buf     []byte
+	started time.Time
+	last    time.Time
+	crates  map[string]float64
+}
+
+func (w *cargoTimingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf = append(w.buf, p...)
+	for {
+		at := slices.IndexByte(w.buf, '\n')
+		if at < 0 {
+			break
+		}
+		line := strings.TrimSpace(string(w.buf[:at]))
+		w.buf = w.buf[at+1:]
+		w.observe(line, time.Now())
+	}
+	return len(p), nil
+}
+
+func (w *cargoTimingWriter) flush() map[string]float64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if line := strings.TrimSpace(string(w.buf)); line != "" {
+		w.observe(line, time.Now())
+	}
+	w.buf = nil
+	return maps.Clone(w.crates)
+}
+
+func (w *cargoTimingWriter) observe(line string, at time.Time) {
+	if !strings.HasPrefix(line, "{") {
+		if rest, ok := strings.CutPrefix(line, "Compiling "); ok {
+			if name, _, _ := strings.Cut(strings.TrimSpace(rest), " "); name != "" {
+				w.record(name, at)
+			}
+		} else if rest, ok := strings.CutPrefix(line, "Checking "); ok {
+			if name, _, _ := strings.Cut(strings.TrimSpace(rest), " "); name != "" {
+				w.record(name, at)
+			}
+		}
+		return
+	}
+	var artifact struct {
+		Reason       string `json:"reason"`
+		Fresh        *bool  `json:"fresh"`
+		PackageID    string `json:"package_id"`
+		ManifestPath string `json:"manifest_path"`
+	}
+	if json.Unmarshal([]byte(line), &artifact) == nil && artifact.Reason == "compiler-artifact" && artifact.Fresh != nil && !*artifact.Fresh {
+		if name, _ := packageOf(artifact.PackageID, artifact.ManifestPath); name != "" {
+			w.record(name, at)
+		}
+	}
+}
+
+func (w *cargoTimingWriter) record(name string, at time.Time) {
+	if w.crates == nil {
+		w.crates = map[string]float64{}
+	}
+	prev := w.last
+	if prev.IsZero() {
+		prev = w.started
+	}
+	if d := at.Sub(prev).Seconds(); d > w.crates[name] {
+		w.crates[name] = round3(d)
+	}
+	w.last = at
+}
 
 func (b *diagnosticTail) Write(p []byte) (int, error) {
 	const limit = 16 * 1024
@@ -141,7 +218,22 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		quiet(c)
 	}
 	c.Dir, c.Env = cwd, env.list()
-	c.Stdout, c.Stderr = out, out
+	// A cargo step's output is also read for its crates' times. The child still gets a file, our own pipe, never one
+	// that Wait holds open: what it leaves running must not keep a finished step waiting.
+	var timing *cargoTimingWriter
+	sink, copied := out, make(chan struct{})
+	if namesCargo.MatchString(cmd) {
+		if r, w, err := os.Pipe(); err == nil {
+			timing, sink = &cargoTimingWriter{started: started}, w
+			go func() {
+				_, _ = io.Copy(io.MultiWriter(out, timing), r)
+				close(copied)
+			}()
+			defer r.Close()
+			defer w.Close()
+		}
+	}
+	c.Stdout, c.Stderr = sink, sink
 	tree := ownTree(c)
 	defer tree.close()
 	if env["GATE_LANE"] == "test" && env["GATE_KIND"] != "go" && c.Err == nil {
@@ -168,6 +260,13 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		fmt.Fprintf(out, "\nstopped: over the %d s wall-clock cap: its own limit, or what was left of the request's work time. Time in line is not counted.\n", int(timeoutS))
 	}
 	tree.endAll(c, finished)
+	if timing != nil {
+		_ = sink.Close()
+		select {
+		case <-copied:
+		case <-time.After(2 * time.Second): // something outside the tree still holds it
+		}
+	}
 	if !finished {
 		waitForExit(done)
 		return either(cancelled, stepCancelExit, 124), since(), !cancelled
@@ -176,6 +275,9 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	if code < 0 {
 		code = 1
 		fmt.Fprintf(out, "\ngate: the program did not end by itself: %v\n", c.ProcessState) // killed: its own output says nothing of that
+	}
+	if timing != nil {
+		noteCrateTimings(timing.flush())
 	}
 	return code, since(), false
 }
@@ -256,6 +358,13 @@ func runQuery(c *exec.Cmd, deadline time.Time) (int, bool) {
 	}
 	done, waitErr, finished, _ := waitStep(c, deadline, time.Time{}, "")
 	tree.endAll(c, finished)
+	if timing != nil {
+		_ = sink.Close()
+		select {
+		case <-copied:
+		case <-time.After(2 * time.Second): // something outside the tree still holds it
+		}
+	}
 	if !finished {
 		waitForExit(done)
 		return 0, false

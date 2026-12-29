@@ -92,7 +92,7 @@ func TestStageTwoKeysHoldTheCompilersStageOneAsksNone(t *testing.T) {
 
 // Every verb answers --help and -h with the usage and exit 0: it never panics, and it never starts a stage.
 func TestEveryVerbHelpDoesNotPanic(t *testing.T) {
-	verbs := []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
+	verbs := []string{"preflight", "check", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
 	for _, verb := range verbs {
 		for _, flag := range []string{"--help", "-h"} {
 			func() {

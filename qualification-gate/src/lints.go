@@ -38,7 +38,7 @@ func (r *stageRun) lintTogether(to string, selected []*Workspace, jobs []M) {
 		if m == nil {
 			continue
 		}
-		if plan, err := workspacePlan(r.repo, r.sha, r.cfg, ws, to, true); err != nil || !plan[0].Run {
+		if plan, err := workspacePlan(r.repo, r.sha, r.cfg, ws, to, true); err != nil || (!plan[0].Run && jobs[i]["no_cache"] != true) {
 			continue
 		}
 		key := digestOf([]any{ws.Dir, ws.Setup, r.cfg.workspaceContext(ws), m[2], jobs[i]["lint_scope"]})

@@ -131,7 +131,7 @@ func TestJourneyRefusals(t *testing.T) {
 		contains(t, "a build whose named check fails", j.say(1, "build", "--workspace", "alpha", "--workspace", "beta"), "whole")
 		j.clear()
 	})
-	verbs := []string{"preflight", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
+	verbs := []string{"preflight", "check", "build", "ci", "remote", "wait", "status", "cancel", "stored", "standard", "fetch", "lock", "doctor", "standin", "version"}
 	two := func() {
 		j.clear()
 		j.plan(planOf([]map[string]any{check("one", j.note("checked"))},

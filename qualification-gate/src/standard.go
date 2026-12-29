@@ -68,7 +68,188 @@ func ownedStep(node any) string {
 }
 
 // standardRulesID is in the row's cache key: raise it when a rule changes what passes.
-const standardRulesID = "gate-standard/7"
+const standardRulesID = "gate-standard/8"
+
+var stdIncludeCall = regexp.MustCompile(`\binclude!\s*\(([^)]*)\)`)
+
+var stdIncludeBaseline = map[string]int{
+	"core/src/lib.rs": 1,
+	"crates/rightkit-agent-coding-tools/src/apply_patch/implementation.rs":             2,
+	"crates/rightkit-agent-coding-tools/src/background_shell/implementation.rs":        5,
+	"crates/rightkit-agent-coding-tools/src/lsp_tool/implementation.rs":                3,
+	"crates/rightkit-agent-coding-tools/src/mcp_tools/implementation.rs":               2,
+	"crates/rightkit-agent-coding-tools/src/read_file/implementation.rs":               4,
+	"crates/rightkit-agent-coding-tools/src/sandbox/implementation.rs":                 2,
+	"crates/rightkit-agent-coding-tools/src/schedule_cron_tool/implementation.rs":      4,
+	"crates/rightkit-agent-coding-tools/src/shell/implementation.rs":                   6,
+	"crates/rightkit-agent-coding-tools/src/task_tools/implementation.rs":              3,
+	"crates/rightkit-agent-coding-tools/src/time/implementation.rs":                    4,
+	"crates/rightkit-agent-engine-core/src/compactor.rs":                               11,
+	"crates/rightkit-agent-engine-core/src/stall_guardrail.rs":                         2,
+	"crates/rightkit-agent-server/src/api_benchmarks/surface.rs":                       7,
+	"crates/rightkit-agent-server/src/api_command_renderers_impl.rs":                   8,
+	"crates/rightkit-agent-server/src/api_contract.rs":                                 10,
+	"crates/rightkit-agent-server/src/api_execution/implementation.rs":                 8,
+	"crates/rightkit-agent-server/src/api_health.rs":                                   4,
+	"crates/rightkit-agent-server/src/api_mcp/surface.rs":                              4,
+	"crates/rightkit-agent-server/src/api_permissions.rs":                              4,
+	"crates/rightkit-agent-server/src/api_plugins/surface.rs":                          8,
+	"crates/rightkit-agent-server/src/api_recipes/surface.rs":                          6,
+	"crates/rightkit-agent-server/src/api_remote/implementation.rs":                    7,
+	"crates/rightkit-agent-server/src/api_runtime/implementation.rs":                   10,
+	"crates/rightkit-agent-server/src/api_runtime/openapi.rs":                          3,
+	"crates/rightkit-agent-server/src/api_schedules/implementation.rs":                 6,
+	"crates/rightkit-agent-server/src/api_settings.rs":                                 6,
+	"crates/rightkit-agent-server/src/api_skills/surface.rs":                           16,
+	"crates/rightkit-agent-server/src/api_specs.rs":                                    12,
+	"crates/rightkit-agent-server/src/api_specs/evidence_protocol.rs":                  6,
+	"crates/rightkit-agent-server/src/api_state.rs":                                    7,
+	"crates/rightkit-agent-server/src/api_tool_invocations/surface.rs":                 5,
+	"crates/rightkit-agent-server/src/cli_definitions.rs":                              7,
+	"crates/rightkit-agent-server/src/doctor.rs":                                       4,
+	"crates/rightkit-agent-server/src/hooks.rs":                                        1,
+	"crates/rightkit-agent-server/src/learning/surface.rs":                             3,
+	"crates/rightkit-agent-server/src/main_runtime.rs":                                 32,
+	"crates/rightkit-agent-server/src/main_runtime_run_session.rs":                     2,
+	"crates/rightkit-agent-server/src/main_runtime_server.rs":                          1,
+	"crates/rightkit-agent-server/src/orchestrator.rs":                                 12,
+	"crates/rightkit-agent-server/src/orchestrator/helpers.rs":                         1,
+	"crates/rightkit-agent-server/src/scheduler/delivery.rs":                           4,
+	"crates/rightkit-agent-server/src/scheduler/execution.rs":                          3,
+	"crates/rightkit-bot-messaging/src/telegram_poll.rs":                               4,
+	"crates/rightkit-code-audit-engine/src/native_providers/architecture/structure.rs": 2,
+	"windows/src/hub_sections_gen.rs":                                                  1,
+}
+
+var stdTestBinBaseline = map[string]int{
+	"core": 13, "crates/cutright-ui-e2e": 38,
+	"crates/rightkit-adapt": 5, "crates/rightkit-agent-coding-tools": 7, "crates/rightkit-agent-engine-protocol": 4,
+	"crates/rightkit-agent-orchestration": 14, "crates/rightkit-agent-orchestration-handoff": 6, "crates/rightkit-agent-policy": 6,
+	"crates/rightkit-agent-task-journal": 4, "crates/rightkit-agent-tools": 4, "crates/rightkit-agent-transcript": 6,
+	"crates/rightkit-agents": 13, "crates/rightkit-app-settings": 18, "crates/rightkit-automation": 5,
+	"crates/rightkit-browser": 7, "crates/rightkit-cache": 8, "crates/rightkit-channel-memory": 11,
+	"crates/rightkit-child-process": 28, "crates/rightkit-code-audit-engine": 69, "crates/rightkit-context": 4,
+	"crates/rightkit-context-runtime": 13, "crates/rightkit-crash": 5, "crates/rightkit-credentials": 5,
+	"crates/rightkit-daemon": 19, "crates/rightkit-db": 23, "crates/rightkit-disk-cleanup": 11,
+	"crates/rightkit-embed": 6, "crates/rightkit-evidence-governance": 4, "crates/rightkit-ffmpeg": 5,
+	"crates/rightkit-file-watch": 5, "crates/rightkit-fs": 34, "crates/rightkit-fsindex": 8,
+	"crates/rightkit-hooks": 5, "crates/rightkit-http": 5, "crates/rightkit-license": 5,
+	"crates/rightkit-llm": 8, "crates/rightkit-logs": 16, "crates/rightkit-mcp": 15,
+	"crates/rightkit-memory-client": 4, "crates/rightkit-models": 17, "crates/rightkit-ocr": 5,
+	"crates/rightkit-onnx": 13, "crates/rightkit-overlay-win": 4, "crates/rightkit-playback": 5,
+	"crates/rightkit-prompt-recipes": 5, "crates/rightkit-repo-graph": 30, "crates/rightkit-review": 7,
+	"crates/rightkit-sandbox": 15, "crates/rightkit-search": 9, "crates/rightkit-send": 6,
+	"crates/rightkit-sidecar": 8, "crates/rightkit-social-publish": 4, "crates/rightkit-spend": 4,
+	"crates/rightkit-tauri-shell": 17, "crates/rightkit-transcript": 5, "qa-e2e": 9,
+}
+
+var stdCrateLocBaseline = map[string]int{
+	"crates/engine": 23704, "windows": 22963,
+	"crates/rightkit-agent-coding-tools": 83435, "crates/rightkit-agent-engine-core": 44150,
+	"crates/rightkit-agent-orchestration": 52125, "crates/rightkit-agent-server": 212608,
+	"crates/rightkit-agents": 39856, "crates/rightkit-asr": 26939, "crates/rightkit-automation": 42258,
+	"crates/rightkit-browser": 21108, "crates/rightkit-chat-bridge": 44329, "crates/rightkit-child-process": 22718,
+	"crates/rightkit-code-audit-engine": 155263, "crates/rightkit-context-runtime": 77404,
+	"crates/rightkit-daemon": 36522, "crates/rightkit-device-link-core": 20148,
+	"crates/rightkit-dictation-inference": 21729, "crates/rightkit-dictation-pill": 20347,
+	"crates/rightkit-dictation-runtime": 22486, "crates/rightkit-dictation-tauri": 21368,
+	"crates/rightkit-disk-cleanup": 26772, "crates/rightkit-fs": 29664, "crates/rightkit-job-queue": 38239,
+	"crates/rightkit-license": 20606, "crates/rightkit-llm": 37588, "crates/rightkit-mail-engine": 24397,
+	"crates/rightkit-media-gen": 51804, "crates/rightkit-password-vault": 21546, "crates/rightkit-pdf": 39515,
+	"crates/rightkit-qa": 49793, "crates/rightkit-remote-gateway": 32430, "crates/rightkit-repo-graph": 83101,
+	"crates/rightkit-send": 22153, "crates/rightkit-sync": 21355, "crates/rightkit-tauri-shell": 72897,
+	"crates/rightkit-terminal-ui": 61725, "crates/rightkit-vault-sync-server": 29108,
+	"crates/rightkit-video-project": 21290,
+}
+
+type stdRatchetDoc struct {
+	Schema   string         `json:"schema"`
+	Includes map[string]int `json:"p7_includes"`
+	TestBins map[string]int `json:"p8_test_binaries"`
+	CrateLOC map[string]int `json:"p9_crate_src_loc"`
+}
+
+func stdLineCount(body string) int {
+	if body == "" {
+		return 0
+	}
+	return strings.Count(body, "\n") + either(strings.HasSuffix(body, "\n"), 0, 1)
+}
+
+func parseRatchetFile(files map[string]bool, read func(string) string, say func(string, string, ...any)) (*stdRatchetDoc, bool) {
+	if !files[".gate-ratchet.json"] {
+		return nil, false
+	}
+	var top map[string]json.RawMessage
+	raw := []byte(read(".gate-ratchet.json"))
+	if err := json.Unmarshal(raw, &top); err != nil || top == nil {
+		say("P7", ".gate-ratchet.json is invalid JSON: %v", err)
+		return nil, true
+	}
+	for k := range top {
+		if k != "schema" && k != "p7_includes" && k != "p8_test_binaries" && k != "p9_crate_src_loc" {
+			say("P7", ".gate-ratchet.json has unknown key %q", k)
+		}
+	}
+	var doc stdRatchetDoc
+	if err := json.Unmarshal(raw, &doc); err != nil || doc.Schema != "gate-ratchet/1" {
+		say("P7", ".gate-ratchet.json must declare \"schema\": \"gate-ratchet/1\"")
+		return nil, true
+	}
+	return &doc, true
+}
+
+func stdRustIncludes(text string) int {
+	var clean strings.Builder
+	inBlock := false
+	for _, line := range strings.Split(text, "\n") {
+		code := strings.TrimSpace(line)
+		for inBlock || strings.HasPrefix(code, "/*") {
+			if !inBlock {
+				code = code[2:]
+			}
+			_, rest, closed := strings.Cut(code, "*/")
+			code, inBlock = strings.TrimSpace(rest), !closed
+			if !closed {
+				break
+			}
+		}
+		if inBlock || strings.HasPrefix(code, "//") {
+			continue
+		}
+		if before, _, has := strings.Cut(code, "//"); has {
+			code = before
+		}
+		clean.WriteString(code)
+		clean.WriteByte('\n')
+	}
+	n := 0
+	for _, m := range stdIncludeCall.FindAllStringSubmatch(clean.String(), -1) {
+		if !strings.Contains(m[1], "OUT_DIR") && !strings.Contains(m[1], "env!(") {
+			n++
+		}
+	}
+	return n
+}
+
+func standardRepoSlug(repo string) string {
+	if repo == "" || repo == "." {
+		return repo
+	}
+	slug := ""
+	if origin, err := gitLine(repo, "remote", "get-url", "origin"); err == nil && origin != "" {
+		clean := strings.TrimSuffix(strings.TrimRight(strings.ReplaceAll(origin, "\\", "/"), "/"), ".git")
+		slug = strings.ToLower(clean[strings.LastIndexAny(clean, "/:")+1:])
+	}
+	if slug == "" {
+		slug = strings.ToLower(filepath.Base(repo))
+	}
+	slug = strings.TrimSuffix(slug, "-release-standard")
+	if slug == "playright" {
+		return "stream"
+	}
+	return slug
+}
 
 // Only the shared generator may name the platform signing tools. Presence
 // of the release modules does not make every other script a release tool.
@@ -274,13 +455,21 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 	}
 	var broken []string
 	said := map[string]bool{}
+	repoSlug := standardRepoSlug(repo)
 	say := func(rule, format string, args ...any) {
-		if line := rule + " " + fmt.Sprintf(format, args...); !said[line] {
+		line := rule + " " + fmt.Sprintf(format, args...)
+		if rule == "Q1" && repoSlug != "" && repoSlug != "." && suiteLegacyBaseline[sha256Hex([]byte(repoSlug + "|" + line))[:16]] {
+			return
+		}
+		if !said[line] {
 			said[line] = true
 			broken = append(broken, line)
 		}
 	}
 	all := slices.Sorted(maps.Keys(files))
+	ratchet, hasRatchet := parseRatchetFile(files, read, say)
+	actualIncludes := map[string]int{}
+	srcBodies := map[string]string{}
 	suiteStandard(files, read, steps, say)
 	releaseTools := files["qualification-gate/src/main.go"] || files["packages/release/release.mjs"]
 	native := nativeRightKit(files, read)
@@ -371,8 +560,26 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		isConfig := strings.HasSuffix(rel, ".cargo/config.toml") || strings.HasSuffix(rel, ".cargo/config")
 		isWorkflow := strings.HasPrefix(rel, ".github/workflows/") && (strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml"))
 		script := stdScripted[path.Ext(rel)] && !stdNotScripts.MatchString(rel)
-		if isConfig || isWorkflow || script || base == "Cargo.toml" || base == "rust-toolchain.toml" || base == "build.rs" {
+		inSrc := path.Ext(rel) == ".rs" && (strings.HasPrefix(rel, "src/") || strings.Contains(rel, "/src/")) && !suiteFixture(rel) &&
+			!slices.ContainsFunc(strings.Split(rel, "/"), func(seg string) bool { return seg == "tests" || seg == "benches" || seg == "examples" || seg == "docs" })
+		if isConfig || isWorkflow || script || inSrc || base == "Cargo.toml" || base == "rust-toolchain.toml" || base == "build.rs" {
 			body = read(rel)
+		}
+		if inSrc {
+			srcBodies[rel] = body
+			if n := stdRustIncludes(body); n > 0 {
+				actualIncludes[rel] = n
+			}
+			limit := stdIncludeBaseline[rel]
+			if hasRatchet {
+				limit = 0
+				if ratchet != nil {
+					limit = ratchet.Includes[rel]
+				}
+			}
+			if n := actualIncludes[rel]; n > limit {
+				say("P7", "%s splices %d non-OUT_DIR include!() fragment(s) into src/ (ceiling %d): use Rust modules or subcrates instead", rel, n, limit)
+			}
 		}
 		switch {
 		case isConfig:
@@ -468,6 +675,71 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		for _, block := range strings.Split(read(lock), "[[package]]")[1:] {
 			if m := stdLockName.FindStringSubmatch(block); !outside && m != nil && !strings.Contains(block, "\nsource = ") && !names[m[1]] {
 				say("R1", "%s: orphaned local package %s remains in Cargo.lock after its Cargo.toml was removed; refresh Cargo.lock", lock, m[1])
+			}
+		}
+	}
+	// P8 & P9: cap top-level integration-test executables (<=3) and crate src/ LOC (<=20,000), with strict downward ratchet when .gate-ratchet.json is committed.
+	if ratchet != nil {
+		for _, rel := range slices.Sorted(maps.Keys(ratchet.Includes)) {
+			if allowed, actual := ratchet.Includes[rel], actualIncludes[rel]; allowed <= 0 || actual < allowed {
+				say("P7", ".gate-ratchet.json p7_includes[%q] allows %d, actual is %d: lower or remove the stale ceiling", rel, allowed, actual)
+			}
+		}
+	}
+	crateDirs := map[string]bool{}
+	for _, rel := range pending {
+		if !suiteFixture(rel) {
+			crateDirs[path.Dir(rel)] = true
+		}
+	}
+	actualTestBins, actualCrateLOC := map[string]int{}, map[string]int{}
+	for _, dir := range slices.Sorted(maps.Keys(crateDirs)) {
+		testDir := either(dir == ".", "tests", dir+"/tests")
+		srcPrefix := either(dir == ".", "src/", dir+"/src/")
+		count, loc := 0, 0
+		for _, rel := range all {
+			if path.Dir(rel) == testDir && path.Ext(rel) == ".rs" && !suiteFixture(rel) {
+				count++
+			}
+			if after, ok := strings.CutPrefix(rel, srcPrefix); ok && path.Ext(rel) == ".rs" && !suiteFixture(rel) &&
+				!slices.ContainsFunc(strings.Split(after, "/"), func(seg string) bool { return seg == "tests" || seg == "benches" || seg == "examples" || seg == "docs" }) {
+				body, seen := srcBodies[rel]
+				if !seen {
+					body = read(rel)
+				}
+				loc += stdLineCount(body)
+			}
+		}
+		actualTestBins[dir], actualCrateLOC[dir] = count, loc
+		binLimit := max(3, stdTestBinBaseline[dir])
+		locLimit := max(20000, stdCrateLocBaseline[dir])
+		if hasRatchet {
+			binLimit, locLimit = 3, 20000
+			if ratchet != nil {
+				if v := ratchet.TestBins[dir]; v > 3 {
+					binLimit = v
+				}
+				if v := ratchet.CrateLOC[dir]; v > 20000 {
+					locLimit = v
+				}
+			}
+		}
+		if count > binLimit {
+			say("P8", "%s has %d top-level tests/*.rs binaries (ceiling %d): consolidate into one integration test binary with submodules", dir, count, binLimit)
+		}
+		if loc > locLimit {
+			say("P9", "%s has %d lines in src/ (ceiling %d): split oversized crates below 20,000 lines", dir, loc, locLimit)
+		}
+	}
+	if ratchet != nil {
+		for _, dir := range slices.Sorted(maps.Keys(ratchet.TestBins)) {
+			if allowed, actual := ratchet.TestBins[dir], actualTestBins[dir]; allowed <= 3 || !crateDirs[dir] || actual < allowed {
+				say("P8", ".gate-ratchet.json p8_test_binaries[%q] allows %d, actual is %d: lower or remove the stale ceiling", dir, allowed, actual)
+			}
+		}
+		for _, dir := range slices.Sorted(maps.Keys(ratchet.CrateLOC)) {
+			if allowed, actual := ratchet.CrateLOC[dir], actualCrateLOC[dir]; allowed <= 20000 || !crateDirs[dir] || actual < allowed {
+				say("P9", ".gate-ratchet.json p9_crate_src_loc[%q] allows %d, actual is %d: lower or remove the stale ceiling", dir, allowed, actual)
 			}
 		}
 	}

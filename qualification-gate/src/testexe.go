@@ -692,7 +692,8 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		if info, err := os.Stat(logPath); err == nil {
 			from += info.Size()
 		}
-		c2, _, out := runLogged(display, false, dir, exeEnv, logPath, left, args...)
+		c2, binSec, out := runLogged(display, false, dir, exeEnv, logPath, left, args...)
+		noteTestBinaryTiming(e.Pkg+"/"+e.Name, binSec)
 		switch {
 		case stepCancelled(c2):
 			return c2, time.Since(started).Seconds(), false, true

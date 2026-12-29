@@ -321,11 +321,49 @@ func copyOutputs(target string, step planStep) string {
 	return ""
 }
 
+// checkSteps is what `gate check` runs of a workspace: its Clippy steps. A one-pass workspace names none, for Clippy is
+// its compiler there, so each of its test steps gives one with the same selection. One that gives none is refused:
+// a check that ran nothing is no pass.
+func checkSteps(steps []planStep, onePass, noCache bool) ([]planStep, string) {
+	var only []planStep
+	seen, compiles := map[string]bool{}, false
+	for _, step := range steps {
+		compiles = compiles || step.Class != "package" && namesCargo.MatchString(step.Cmd)
+		if isLint.MatchString(step.Cmd) {
+			if noCache {
+				step.Run, step.Hit = true, false
+			}
+			only = append(only, step)
+			continue
+		}
+		c, ok := parseCargoTest(step.Cmd)
+		if !onePass || !ok {
+			continue
+		}
+		words := append(slices.Clone(c.lead), "cargo clippy")
+		words = append(words, c.sel...)
+		if !slices.Contains(c.sel, "--release") && !slices.Contains(c.sel, "--profile") {
+			words = append(words, "--release")
+		}
+		cmd := strings.Join(words, " ") + " --all-targets --no-deps --locked -- -D warnings"
+		if !seen[cmd] {
+			seen[cmd] = true
+			name := fmt.Sprintf("b:%d", len(seen))
+			only = append(only, planStep{Name: name, Class: "b", Cmd: cmd, Key: step.Key + "-check", Inputs: step.Inputs, Extra: step.Extra, Run: true})
+		}
+	}
+	if onePass && compiles && len(only) == 0 {
+		return nil, "this one-pass workspace names no `cargo test` step Gate can read, so `gate check` has nothing to lint it with: use `gate build`"
+	}
+	return only, ""
+}
+
 // Run a workspace job. At lint & compile boundaries, job["after"] selects the next part.
 func execute(job M, jobDir string, pause func()) M {
 	repo, sha := str(job, "repo"), str(job, "commit")
 	wsID, to := str(job, "workspace"), str(job, "to")
-	if repo == "" || sha == "" || wsID == "" || to == "" || stageIndex(to) < 1 {
+	checkOnly := job["check_only"] == true
+	if repo == "" || sha == "" || wsID == "" || to == "" || !checkOnly && stageIndex(to) < 1 {
 		return refuse("the job file is incomplete")
 	}
 	if _, err := treeOf(repo, sha); !isDir(repo) || err != nil {
@@ -440,8 +478,8 @@ func execute(job M, jobDir string, pause func()) M {
 			}
 		}
 	}
-	env["RUSTC_WRAPPER"] = "" // Stage 2 compiles: an empty wrapper bypasses a stale one in Cargo's config (RUSTDOC is not given: Cargo reads an empty one as a program)
-	if ws.OnePass {           // every step of the workspace, the tests too: Cargo must find in each what the others built
+	env["RUSTC_WRAPPER"] = ""     // Stage 2 compiles: an empty wrapper bypasses a stale one in Cargo's config (RUSTDOC is not given: Cargo reads an empty one as a program)
+	if ws.OnePass && !checkOnly { // every step of the workspace, the tests too: Cargo must find in each what the others built
 		env["RUSTC_WORKSPACE_WRAPPER"], env["CLIPPY_ARGS"] = "clippy-driver", "-Dwarnings__CLIPPY_HACKERY__"
 	}
 	report, prepared, failed := []M{}, 0, false
@@ -461,6 +499,13 @@ func execute(job M, jobDir string, pause func()) M {
 	// Before anything is compiled, files that changed since the checks are checked and built as they are now, in the same place in line.
 	moved := func() bool {
 		return job["may_move"] == true && !held.compiled && folderProblem(repo, sha) != ""
+	}
+	if checkOnly {
+		only, why := checkSteps(steps, ws.OnePass, job["no_cache"] == true)
+		if why != "" {
+			return refuse(why)
+		}
+		steps = only
 	}
 	if slices.ContainsFunc(steps, func(step planStep) bool { return step.Run }) {
 		if held == nil {
@@ -544,6 +589,9 @@ func execute(job M, jobDir string, pause func()) M {
 	}
 	// Report lint & type errors across all requested workspaces before compiling any app.
 	for i, steps := range [][]planStep{lints, built, testing} {
+		if checkOnly && i > 0 {
+			break
+		}
 		if compile(steps, i == 2) {
 			return M{"status": "moved"}
 		}
@@ -551,6 +599,17 @@ func execute(job M, jobDir string, pause func()) M {
 		job["failed"], linted = failed, true
 		pause()
 		failed = failed || str(job, "after") != ""
+	}
+	if checkOnly {
+		if web && rust {
+			leaveLane()
+		}
+		failed = slices.ContainsFunc(report, stopped)
+		if after := str(job, "after"); after != "" && !failed {
+			return M{"status": "not-run", "steps": report, "reason": "not checked further: " + after + " failed first"}
+		}
+		return M{"status": either(failed, "fail", either(job["changed"] != nil, "changed", "pass")), "edited": job["changed"], "steps": report, "target": target,
+			"steps_from": source, "toolchain": digestOf(cfg.workspaceContext(ws))}
 	}
 	if web && rust {
 		leaveLane() // it is built and tested in one go, and its tests compile nothing
@@ -791,6 +850,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 	ws *Workspace, sha, target string, retained ...map[string]bool) []M {
 	report, repo := []M{}, str(job, "repo")
 	tree, _ := treeOf(repo, sha)
+	noCache := job["no_cache"] == true
 	for n, step := range steps {
 		entry := M{"name": step.Name, "cmd": step.Cmd, "key": step.Key}
 		if len(step.Outputs) > 0 {
@@ -811,10 +871,12 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			logPath := filepath.Join(jobDir, fmt.Sprintf("%02d-%s.log", n+1, strings.ReplaceAll(step.Name, ":", "-")))
 			marker := filepath.Join(target, ".gate-last-built.json")
-			if err := settled(func() error { return os.Remove(cachePath(step.Key)) }); err != nil && !os.IsNotExist(err) {
-				entry["status"], entry["tail"] = "fail", "could not invalidate cached pass: "+err.Error()
-			} else if err := targetStep(marker, step, ""); err != nil {
-				entry["status"], entry["tail"] = "fail", "could not invalidate target pass: "+err.Error()
+			if !noCache {
+				if err := settled(func() error { return os.Remove(cachePath(step.Key)) }); err != nil && !os.IsNotExist(err) {
+					entry["status"], entry["tail"] = "fail", "could not invalidate cached pass: "+err.Error()
+				} else if err := targetStep(marker, step, ""); err != nil {
+					entry["status"], entry["tail"] = "fail", "could not invalidate target pass: "+err.Error()
+				}
 			}
 			if entry["status"] == "fail" {
 				report = append(report, entry)
@@ -881,7 +943,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 				ok = problem == ""
 			}
-			if ok && !mixed {
+			if ok && !mixed && !noCache {
 				if err := targetStep(marker, step, step.Key); err != nil {
 					problem = "could not persist target pass: " + err.Error()
 				} else if problem = copyOutputs(target, step); problem != "" {
@@ -894,7 +956,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if ok && mixed {
 				entry["status"], entry["reason"], entry["edited"] = "changed", "files-changed", job["changed"]
 			} else if ok {
-				if step.Class != "package" { // publish a new package verdict only after the phase's product seals are checked
+				if !noCache && step.Class != "package" { // publish a new package verdict only after the phase's product seals are checked
 					cachePut(step.Key, step.Class, stepIdent(str(job, "repo_key"), ws.ID, step.Name), sha, str(job, "id"), seconds, str(job, "dirty_anchor"))
 				}
 				entry["status"] = "pass"
