@@ -869,35 +869,31 @@ func keptQ1File(rel string) bool {
 }
 
 // q1LinesAt returns the set of Q1 finding lines (from suiteStandard, which calls suiteRetired
-// internally) that are present in suiteLegacyBaseline for the given files, using the repo slug
-// for key computation.
+// internally) present in the given files. It returns all Q1 lines regardless of whether their key
+// is in suiteLegacyBaseline — that check is done per-commit at the tip in standardRulesOnPlan.
+// Returns nil when the commit has the retired gate.json (fail-closed, same as standardRules).
 func q1LinesAt(read func(string) string, repoSlug string, files map[string]bool) map[string]bool {
 	if repoSlug == "" || repoSlug == "." {
 		return nil
 	}
+	if files[retiredConfig] { // retired gate.json: standardRules refuses this commit entirely
+		return nil
+	}
 	said := map[string]bool{}
-	var q1Lines []string
+	result := map[string]bool{}
 	say := func(rule, format string, args ...any) {
 		line := rule + " " + fmt.Sprintf(format, args...)
 		if !said[line] {
 			said[line] = true
 			if strings.HasPrefix(line, "Q1 ") {
-				q1Lines = append(q1Lines, line)
+				result[line] = true
 			}
 		}
 	}
 	plan, _, found, _ := discover.Discover(files, read)
 	var steps stdSteps
 	_ = json.Unmarshal([]byte(either(found, plan, "{}")), &steps)
-	evidence := suiteStandard(files, read, steps, say)
-	result := map[string]bool{}
-	for _, line := range q1Lines {
-		parts := slices.Sorted(slices.Values(evidence[line]))
-		key := sha256Hex([]byte(repoSlug + "|" + line + "|" + strings.Join(parts, "\x00")))[:16]
-		if suiteLegacyBaseline[key] {
-			result[line] = true
-		}
-	}
+	suiteStandard(files, read, steps, say)
 	return result
 }
 
@@ -916,15 +912,19 @@ var historyProcessCache sync.Map
 // Fast path: runs only suiteStandard+suiteRetired (the Q1 checks), never stdCode or P7-P9.
 // Memoizes by a digest of the blob hashes of Q1-relevant files so commits that touch no Q1 file
 // cost ~0 ms. Distinct digests are evaluated concurrently with a bounded worker pool.
-// Results are also cached at process level so repeated calls for the same (repo, sha) are O(0).
+// Results are also cached at process level so repeated calls for the same (repo, trunk, sha) are O(0).
 func standardKept(repo, sha string) map[string]bool {
-	key := repo + "|" + sha
+	trunk := trunkOf(repo)
+	if trunk == "" {
+		trunk, _ = gitLine(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master^{commit}")
+	}
+	key := repo + "|" + trunk + "|" + sha
 	if v, ok := keptProcessCache.Load(key); ok {
 		m, _ := v.(map[string]bool)
-		return m // typed nil and nil interface both return nil map
+		return m
 	}
 	result := standardKeptImpl(repo, sha)
-	keptProcessCache.Store(key, result) // nil map is a valid value; Load returns it as interface{}(nil) which casts to nil map
+	keptProcessCache.Store(key, result)
 	return result
 }
 

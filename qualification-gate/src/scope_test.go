@@ -298,7 +298,9 @@ func TestScopeSize(t *testing.T) {
 	// attribution in builds.jsonl and >10m flags.
 	// 18,900, 29 December 2026 (v0.6.43): the Q1 history check, `gate standard --write-ratchet` and the
 	// test compile linking apart from the stored products.
-	const limit = 18900
+	// 19,200, 30 December 2026 (v0.6.44): gate standard --commit, process caches for kept/history,
+	// Q1-only history walk (no stdCode/P7-P9), and concurrent blob fetching.
+	const limit = 19200
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}

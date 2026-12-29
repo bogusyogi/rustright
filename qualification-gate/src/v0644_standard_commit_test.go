@@ -8,8 +8,8 @@ import (
 // not the files currently on disk.
 func TestStandardCommitFlagHonored(t *testing.T) {
 	r := newRepo(t)
-	// Commit a file that the standard is happy with.
-	r.write("Cargo.toml", "[package]\nname=\"app\"\nversion=\"0.1.0\"\nedition=\"2021\"\n")
+	// Commit a file that triggers no standard rules (no Rust, no Q1, no scripts).
+	r.write("README.md", "hello\n")
 	sha := r.commit()
 
 	// Verify that --commit <sha> passes (reading the committed file).
