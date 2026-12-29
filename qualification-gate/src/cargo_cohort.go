@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"gate/internal/discover"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -98,10 +100,71 @@ func readFeatureTree(raw, mode string) map[string]string {
 	return out
 }
 
+func isLocalPathPkg(id string) bool {
+	trimmed := strings.TrimSuffix(id, " (proc-macro)")
+	_, loc, ok := strings.Cut(trimmed, " (")
+	return ok && !strings.Contains(loc, "://")
+}
+
+func readDepthFeatureTree(raw, mode string) map[string]string {
+	out := map[string]string{}
+	sets := map[string][]string{}
+	obligated := map[string]bool{}
+	localAtDepth := map[int]bool{}
+	seen := 0
+	for _, line := range splitLines(raw) {
+		if line == "" || strings.HasPrefix(line, "$ ") || strings.TrimSpace(line) == "Blocking waiting for file lock on package cache" {
+			continue
+		}
+		digits := 0
+		for digits < len(line) && line[digits] >= '0' && line[digits] <= '9' {
+			digits++
+		}
+		if digits == 0 {
+			return nil
+		}
+		depth, err := strconv.Atoi(line[:digits])
+		if err != nil {
+			return nil
+		}
+		id, features, ok := strings.Cut(strings.TrimSuffix(line[digits:], " (*)"), "|")
+		if !ok || !strings.Contains(id, " v") {
+			return nil
+		}
+		seen++
+		if mode == "normal,build,dev" {
+			out["normal,build,dev:"+id] = "*"
+		}
+		if !slices.Contains(sets[id], features) {
+			sets[id] = append(sets[id], features)
+		}
+		local := isLocalPathPkg(id)
+		localAtDepth[depth] = depth == 0 || local
+		if depth <= 1 || local || localAtDepth[depth-1] {
+			obligated[id] = true
+		}
+	}
+	if seen == 0 {
+		return nil
+	}
+	for id := range obligated {
+		list := sets[id]
+		slices.Sort(list)
+		out["obligated,"+mode+":"+id] = strings.Join(list, "||")
+	}
+	return out
+}
+
 func (f cargoFeatures) featureTree(cwd string, env Env, names []string, dir string, deadline float64) map[string]string {
 	out := map[string]string{}
-	for _, edges := range []string{"normal,build", "normal,build,dev"} {
-		args := []string{"cargo", "tree", "--quiet", "--locked", "--offline", "--prefix", "none", "--format", "{p}|{f}", "--edges", edges}
+	queries := [][3]string{
+		{"normal,no-proc-macro", "none", "target"},
+		{"normal,dev,no-proc-macro", "none", "target,dev"},
+		{"normal,build", "depth", "normal,build"},
+		{"normal,build,dev", "depth", "normal,build,dev"},
+	}
+	for _, q := range queries {
+		args := []string{"cargo", "tree", "--quiet", "--locked", "--offline", "--prefix", q[1], "--format", "{p}|{f}", "--edges", q[0]}
 		if target := env["CARGO_BUILD_TARGET"]; target != "" {
 			args = append(args, "--target", target)
 		}
@@ -111,7 +174,12 @@ func (f cargoFeatures) featureTree(cwd string, env Env, names []string, dir stri
 		if code != 0 || late {
 			return nil
 		}
-		tree := readFeatureTree(readText(log), edges)
+		var tree map[string]string
+		if q[1] == "depth" {
+			tree = readDepthFeatureTree(readText(log), q[2])
+		} else {
+			tree = readFeatureTree(readText(log), q[2])
+		}
 		if len(tree) == 0 {
 			return nil
 		}
@@ -141,10 +209,24 @@ type featureProof struct {
 	Digest string            `json:"digest"`
 }
 
+func cargoGraphInputDigest(files map[string]bool, blobs map[string]string) string {
+	var entries []string
+	for f := range files {
+		base := path.Base(f)
+		if base == "Cargo.toml" || base == "Cargo.lock" || base == "rust-toolchain" || base == "rust-toolchain.toml" || strings.Contains("/"+f, "/.cargo/config") {
+			entries = append(entries, "blob:"+f+"="+blobs[f])
+		} else if strings.HasSuffix(f, ".rs") {
+			entries = append(entries, "rs:"+f)
+		}
+	}
+	slices.Sort(entries)
+	return digestOf(entries)
+}
+
 // Graphs are planning inputs, never cached execution verdicts. Don't accept
 // a partial write, a different target or an older command template.
-func (r *stageRun) resolveCohort(f cargoFeatures, env Env, names []string, dir string, deadline float64, context string) map[string]string {
-	key := digestOf([]any{"cargo-tree/3", r.rkey, r.tree, r.repo, context, f.selection(names), env["CARGO_BUILD_TARGET"], env["CARGO_HOME"]})
+func (r *stageRun) resolveCohort(f cargoFeatures, env Env, names []string, dir string, deadline float64, context, graphInputs string) map[string]string {
+	key := digestOf([]any{"cargo-tree/4", r.rkey, graphInputs, r.repo, context, f.selection(names), env["CARGO_BUILD_TARGET"], env["CARGO_HOME"]})
 	file := sharedPath("cargo-graphs", key+".json")
 	proof := readState[featureProof](file)
 	if proof.Key == key && len(proof.Graph) > 0 && proof.Digest == digestOf(proof.Graph) {
@@ -175,11 +257,12 @@ func (r *stageRun) batchRoot() bool {
 
 var targetAtCompile = regexp.MustCompile(`(?:option_)?env\s*!\s*[(\[{]\s*r?#*"CARGO_TARGET_DIR"`)
 
-func privateCargoInputs(repo, sha string, deadline float64) ([]string, bool) {
+func privateCargoInputs(repo, sha string, deadline float64) ([]string, string, bool) {
 	files, blobs, err := commitFiles(repo, sha, deadline)
 	if err != nil {
-		return nil, false
+		return nil, "", false
 	}
+	graphInputs := cargoGraphInputDigest(files, blobs)
 	reader := &blobReader{repo: repo, blobs: blobs, deadline: deadline}
 	var paths, macros []string
 	for f := range files {
@@ -202,7 +285,7 @@ func privateCargoInputs(repo, sha string, deadline float64) ([]string, bool) {
 		}
 	}
 	reader.close()
-	return paths, reader.err == nil
+	return paths, graphInputs, reader.err == nil
 }
 func usesPrivateInput(ws *Workspace, paths []string) bool {
 	for _, read := range ws.Reads {
@@ -212,6 +295,82 @@ func usesPrivateInput(ws *Workspace, paths []string) bool {
 		}
 	}
 	return false
+}
+
+func widensFeatures(base, other string) bool {
+	if other == "" || other == base {
+		return false
+	}
+	var have []string
+	for _, group := range strings.Split(base, "||") {
+		for _, feat := range strings.Split(group, ",") {
+			if feat != "" && !slices.Contains(have, feat) {
+				have = append(have, feat)
+			}
+		}
+	}
+	for _, group := range strings.Split(other, "||") {
+		for _, feat := range strings.Split(group, ",") {
+			if feat != "" && !slices.Contains(have, feat) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func ownPackageWidened(selfGraph, otherGraph map[string]string, pkg string) bool {
+	for _, mode := range []string{"target:", "target,dev:", "obligated,normal,build:", "obligated,normal,build,dev:"} {
+		prefix := mode + pkg + " v"
+		for k, base := range selfGraph {
+			if !strings.HasPrefix(k, prefix) || !isLocalPathPkg(strings.TrimPrefix(k, mode)) {
+				continue
+			}
+			if other, ok := otherGraph[k]; ok && widensFeatures(base, other) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func packCohorts(members []int, selected []*Workspace, trees []map[string]string) []*cargoCohort {
+	order := slices.DeleteFunc(slices.Clone(members), func(i int) bool { return len(trees[i]) == 0 })
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(len(trees[b]), len(trees[a])) })
+	var groups []*cargoCohort
+	for _, i := range order {
+		graph := trees[i]
+		var best *cargoCohort
+		bestOverlap := -1
+		for _, candidate := range groups {
+			if !compatibleTree(candidate.features, graph) {
+				continue
+			}
+			overlap := 0
+			for k := range graph {
+				if _, ok := candidate.features[k]; ok {
+					overlap++
+				}
+			}
+			if overlap > bestOverlap {
+				bestOverlap, best = overlap, candidate
+			}
+		}
+		if best == nil {
+			best = &cargoCohort{features: map[string]string{}}
+			groups = append(groups, best)
+		}
+		maps.Copy(best.features, graph)
+		best.names = append(best.names, selected[i].ID)
+	}
+	pos := map[string]int{}
+	for idx, i := range members {
+		pos[selected[i].ID] = idx
+	}
+	for _, g := range groups {
+		slices.SortFunc(g.names, func(a, b string) int { return cmp.Compare(pos[a], pos[b]) })
+	}
+	return groups
 }
 
 func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadline float64) {
@@ -252,7 +411,7 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 	if len(ids) < 2 || folderProblem(r.repo, r.sha) != "" {
 		return
 	}
-	private, ok := privateCargoInputs(r.repo, r.sha, deadline)
+	private, graphInputs, ok := privateCargoInputs(r.repo, r.sha, deadline)
 	if !ok {
 		return
 	}
@@ -269,29 +428,30 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 			slots <- struct{}{}
 			wg.Go(func() {
 				defer func() { <-slots }()
-				trees[i] = r.resolveCohort(features, env, []string{selected[i].ID}, p("jobs", str(jobs[i], "id")), deadline, key)
+				trees[i] = r.resolveCohort(features, env, []string{selected[i].ID}, p("jobs", str(jobs[i], "id")), deadline, key, graphInputs)
 			})
 		}
 		wg.Wait()
-		var groups []*cargoCohort
-		for _, i := range members {
-			graph := trees[i]
-			if len(graph) == 0 {
-				continue
+		groups := packCohorts(members, selected, trees)
+		plainPeers := slices.DeleteFunc(slices.Clone(members), func(i int) bool {
+			return features[selected[i].ID] != "" || len(trees[i]) == 0
+		})
+		sharedPlainScope := "plain:" + key
+		canSharePlainLint := func(i int) bool {
+			if features[selected[i].ID] != "" || len(trees[i]) == 0 {
+				return false
 			}
-			var g *cargoCohort
-			for _, candidate := range groups {
-				if compatibleTree(candidate.features, graph) {
-					g = candidate
-					break
+			for _, j := range plainPeers {
+				if j != i && ownPackageWidened(trees[i], trees[j], selected[i].ID) {
+					return false
 				}
 			}
-			if g == nil {
-				g = &cargoCohort{features: map[string]string{}}
-				groups = append(groups, g)
+			return true
+		}
+		for _, i := range plainPeers {
+			if canSharePlainLint(i) {
+				jobs[i]["lint_scope"] = sharedPlainScope
 			}
-			maps.Copy(g.features, graph)
-			g.names = append(g.names, selected[i].ID)
 		}
 		for _, g := range groups {
 			for _, names := range cohortChunks(g.names, 8000, "cargo clippy", " --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings") {
@@ -303,10 +463,14 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 				for _, name := range names {
 					maps.Copy(expected, trees[ids[name]])
 				}
-				if !maps.Equal(expected, r.resolveCohort(features, env, names, dir, deadline, key)) {
+				if !maps.Equal(expected, r.resolveCohort(features, env, names, dir, deadline, key, graphInputs)) {
 					continue
 				}
 				scope := digestOf(names)
+				allSharePlain := !slices.ContainsFunc(names, func(name string) bool { return !canSharePlainLint(ids[name]) })
+				if allSharePlain {
+					scope = sharedPlainScope
+				}
 				steps := map[string]*jointCargo{}
 				for _, name := range names {
 					job := jobs[ids[name]]

@@ -66,6 +66,14 @@ func TestJourneyNamedRightKitBatch(t *testing.T) {
 		if strings.Contains(got, "|tree ") || !strings.Contains(got, "|build ") {
 			t.Fatalf("expected graph reuse and a fresh build, got %s", got)
 		}
+		beforeEdit := len(readText(t, calls))
+		j.write("crates/a/src/lib.rs", "pub fn value() -> u32 {\n    2\n}\n\n#[test]\nfn value_is_two() {\n    assert_eq!(value(), 2);\n}\n")
+		editedSHA := j.commit("edit Rust source without changing Cargo manifests or lockfile")
+		j.ask(0, "build", "--commit", editedSHA, "--workspace", "rightkit-a", "--workspace", "rightkit-b")
+		afterEdit := readText(t, calls)[beforeEdit:]
+		if strings.Contains(afterEdit, "|tree ") || !strings.Contains(afterEdit, "|build ") {
+			t.Fatalf("expected source-only edit to reuse manifest feature graph, got %s", afterEdit)
+		}
 	})
 	j.step("explicit package features stay qualified", func(t *testing.T) {
 		before := len(readText(t, calls))

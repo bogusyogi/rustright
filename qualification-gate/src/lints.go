@@ -13,7 +13,7 @@ import (
 // jointLint is one Clippy command for the crates of a build that are linted alike. Linted one by one, each crate chose the features of
 // its libraries alone, and Cargo made 177 libraries 451 times in one build (23 December 2026). It answers for lints alone, and only for a
 // crate that is clean: one with an error is judged by its own command, so what another crate's features do to it is never its error. Resolver 3
-// batches also require equivalent standalone feature graphs before sharing a lint.
+// batches share a qualified lint per cohort, and unbatched feature-free crates whose own features stay unchanged still share one clean lint pass.
 type jointLint struct {
 	features cargoFeatures
 	names    []string

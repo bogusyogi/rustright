@@ -69,3 +69,135 @@ func TestCargoCohortDoctestTimeout(t *testing.T) {
 		t.Fatal("a timed out doctest fell back to compilation")
 	}
 }
+
+func TestCargoCohortHostTargetDecouplingAndTransitiveProcMacro(t *testing.T) {
+	rawA := strings.Join([]string{
+		"0rightkit-a v0.1.0 (/repo/crates/a)|default",
+		"1async-trait v0.1.92 (proc-macro)|",
+		"2syn v3.0.10|clone-impls,default,derive,parsing,printing,proc-macro",
+		"1libc v0.2.191|default,extra_traits,std",
+		"2cc v1.11.0|",
+		"3libc v0.2.191|default,std",
+	}, "\n")
+	rawB := strings.Join([]string{
+		"0rightkit-b v0.1.0 (/repo/crates/b)|default",
+		"1tokio-macros v2.7.2 (proc-macro)|",
+		"2syn v3.0.10|clone-impls,default,derive,full,parsing,printing,proc-macro,visit-mut",
+		"1libc v0.2.191|default,extra_traits,std",
+		"2cc v1.11.0|",
+		"3libc v0.2.191|default,std",
+	}, "\n")
+	treeA := readDepthFeatureTree(rawA, "normal,build,dev")
+	treeB := readDepthFeatureTree(rawB, "normal,build,dev")
+	if len(treeA) == 0 || len(treeB) == 0 {
+		t.Fatalf("decoupled host/target lines rejected single crate: a=%v b=%v", treeA, treeB)
+	}
+	if treeA["normal,build,dev:syn v3.0.10"] != "*" || treeA["normal,build,dev:cc v1.11.0"] != "*" {
+		t.Fatalf("missing transitive build/dev closure marker: %v", treeA)
+	}
+	if !compatibleTree(treeA, treeB) {
+		t.Fatalf("transitive registry proc-macro syn split compatible crates: a=%v b=%v", treeA, treeB)
+	}
+	rawWidenedDirect := strings.Join([]string{
+		"0rightkit-b v0.1.0 (/repo/crates/b)|default",
+		"1async-trait v0.1.92 (proc-macro)|extra",
+	}, "\n")
+	if compatibleTree(treeA, readDepthFeatureTree(rawWidenedDirect, "normal,build,dev")) {
+		t.Fatal("accepted widened direct proc-macro feature")
+	}
+	rawLocalHelper := strings.Join([]string{
+		"0rightkit-a v0.1.0 (/repo/crates/a)|default",
+		"1build-helper v0.1.0 (/repo/crates/build-helper)|",
+		"2helper-reg v1.0.0|",
+	}, "\n")
+	rawWidenedViaLocalHelper := strings.Join([]string{
+		"0rightkit-b v0.1.0 (/repo/crates/b)|default",
+		"1build-helper v0.1.0 (/repo/crates/build-helper)|",
+		"2helper-reg v1.0.0|extra",
+	}, "\n")
+	if compatibleTree(readDepthFeatureTree(rawLocalHelper, "normal,build,dev"), readDepthFeatureTree(rawWidenedViaLocalHelper, "normal,build,dev")) {
+		t.Fatal("accepted widened direct dependency of a local workspace helper crate")
+	}
+	if isLocalPathPkg("git-dep v0.1.0 (https://github.com/example/git-dep#1234)") {
+		t.Fatal("treated git URL dependency as local path package")
+	}
+}
+
+func TestCargoGraphInputDigestIgnoresRustSourceEdits(t *testing.T) {
+	files := map[string]bool{
+		"Cargo.toml":          true,
+		"Cargo.lock":          true,
+		"crates/a/Cargo.toml": true,
+		"crates/a/src/lib.rs": true,
+	}
+	blobs1 := map[string]string{
+		"Cargo.toml":          "b-root",
+		"Cargo.lock":          "b-lock",
+		"crates/a/Cargo.toml": "b-manifest",
+		"crates/a/src/lib.rs": "b-src-1",
+	}
+	blobs2 := map[string]string{
+		"Cargo.toml":          "b-root",
+		"Cargo.lock":          "b-lock",
+		"crates/a/Cargo.toml": "b-manifest",
+		"crates/a/src/lib.rs": "b-src-2",
+	}
+	d1 := cargoGraphInputDigest(files, blobs1)
+	d2 := cargoGraphInputDigest(files, blobs2)
+	if d1 == "" || d1 != d2 {
+		t.Fatalf(".rs content edit invalidated graph input digest: %s vs %s", d1, d2)
+	}
+	blobs3 := map[string]string{
+		"Cargo.toml":          "b-root",
+		"Cargo.lock":          "b-lock-changed",
+		"crates/a/Cargo.toml": "b-manifest",
+		"crates/a/src/lib.rs": "b-src-2",
+	}
+	if cargoGraphInputDigest(files, blobs3) == d1 {
+		t.Fatal("Cargo.lock change did not invalidate graph input digest")
+	}
+	filesWithNewTarget := map[string]bool{
+		"Cargo.toml":            true,
+		"Cargo.lock":            true,
+		"crates/a/Cargo.toml":   true,
+		"crates/a/src/lib.rs":   true,
+		"crates/a/tests/int.rs": true,
+	}
+	blobsWithNewTarget := map[string]string{
+		"Cargo.toml":            "b-root",
+		"Cargo.lock":            "b-lock",
+		"crates/a/Cargo.toml":   "b-manifest",
+		"crates/a/src/lib.rs":   "b-src-2",
+		"crates/a/tests/int.rs": "b-test",
+	}
+	if cargoGraphInputDigest(filesWithNewTarget, blobsWithNewTarget) == d1 {
+		t.Fatal("new Rust target path did not invalidate graph input digest")
+	}
+}
+
+func TestCargoCohortBestFitPackingAndOwnWidened(t *testing.T) {
+	selected := []*Workspace{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	trees := []map[string]string{
+		{"target:s1 v1.0.0": "std", "target:s2 v1.0.0": "std", "target:s3 v1.0.0": "std"},
+		{"target:x v1.0.0": "one"},
+		{"target:s1 v1.0.0": "std", "target:s2 v1.0.0": "std", "target:s3 v1.0.0": "std", "target:x v1.0.0": "two"},
+	}
+	groups := packCohorts([]int{0, 1, 2}, selected, trees)
+	if len(groups) != 2 || strings.Join(groups[0].names, " ") != "a c" || strings.Join(groups[1].names, " ") != "b" {
+		t.Fatalf("best-fit failed to cluster heavy overlapping crates first: %+v %+v", groups[0], groups[1])
+	}
+	self := map[string]string{"target:own_quiet v0.1.0 (/repo/own_quiet)": ""}
+	widened := map[string]string{"target:own_quiet v0.1.0 (/repo/own_quiet)": "extra"}
+	subset := map[string]string{"target:own_quiet v0.1.0 (/repo/own_quiet)": ""}
+	if !ownPackageWidened(self, widened, "own_quiet") {
+		t.Fatal("missed sibling widening selected package's own features")
+	}
+	if ownPackageWidened(widened, subset, "own_quiet") {
+		t.Fatal("treated narrower sibling subset as widening selected package's own features")
+	}
+	selfMacro := map[string]string{"obligated,normal,build:own_macro v0.1.0 (/repo/own_macro) (proc-macro)": ""}
+	widenedMacro := map[string]string{"obligated,normal,build:own_macro v0.1.0 (/repo/own_macro) (proc-macro)": "extra"}
+	if !ownPackageWidened(selfMacro, widenedMacro, "own_macro") {
+		t.Fatal("missed sibling widening selected local proc-macro's own features")
+	}
+}
