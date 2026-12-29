@@ -197,8 +197,9 @@ func badPath(path string) bool {
 
 // The producer's id names a folder of .gate-inputs: one plain name, never a path (reviewer O24, 13 December).
 var (
-	inputProducer = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
-	goPin         = regexp.MustCompile(`^go1\.\d+\.\d+$`)
+	inputProducer  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	goPin          = regexp.MustCompile(`^go1\.\d+\.\d+$`)
+	childExclusion = regexp.MustCompile(`^([a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)+\*/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$`)
 )
 
 // inputProblems holds each input to one output another workspace declares, of a step that stores outputs (b, build
@@ -376,13 +377,12 @@ func parseConfig(text, name string) (*Config, error) {
 			problems = append(problems, where+`: 'kind' is "cargo", "go" or "node"`)
 		}
 		if !check.Standard {
-			// An entry is one exact file or folder. A pattern named no path, so its check never ran again after its first pass; and "!path" takes
-			// a file or folder out of a folder the check reads (RightKit, 23 December 2026: a version raise reran its scripts' tests in every build).
+			// Reads are literal. Only an exclusion can skip a directory in each immediate child, e.g. !crates/*/src.
 			var skips []string
 			check.Reads = slices.DeleteFunc(check.Reads, func(entry string) bool {
 				path, skip := strings.CutPrefix(entry, "!")
-				if strings.ContainsAny(path, "*?[") || skip && path == "" {
-					problems = append(problems, fmt.Sprintf("%s: 'reads' entry %q names nothing: an entry is one exact file or folder, never a pattern", where, entry))
+				if strings.ContainsAny(path, "*?[") && !(skip && childExclusion.MatchString(path)) || skip && path == "" {
+					problems = append(problems, fmt.Sprintf("%s: 'reads' entry %q names nothing: use an exact path or an exclusion like !crates/*/src", where, entry))
 				} else if skip {
 					skips = append(skips, path)
 				}

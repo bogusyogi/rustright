@@ -56,13 +56,10 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 			continue
 		}
 		selected = append(selected, check)
-		for _, read := range check.Reads {
-			if name := cleanOrDot(read); !slices.Contains(union, name) {
-				union = append(union, name)
-			}
-		}
+		union = append(union, check.Reads...)
 	}
-	pairs, err := objectIDs(repo, sha, union)
+	slices.Sort(union)
+	pairs, err := objectIDs(repo, sha, slices.Compact(union))
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +108,11 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		for _, read := range check.Reads {
 			name := cleanOrDot(read)
 			id, inside := ids[name], func(path, folder string) bool {
+				if parent, leaf, wildcard := strings.Cut(folder, "/*/"); wildcard {
+					tail, under := strings.CutPrefix(path, parent+"/")
+					_, rest, child := strings.Cut(tail, "/")
+					return under && child && strings.HasPrefix(rest, leaf+"/")
+				}
 				return folder == "." || path == folder || strings.HasPrefix(path, folder+"/")
 			}
 			if slices.ContainsFunc(check.Skips, func(skip string) bool { return inside(skip, name) }) { // a folder's own id is of all its files
