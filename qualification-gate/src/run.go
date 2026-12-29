@@ -186,25 +186,31 @@ func toolMissing(code int, tail string) bool {
 }
 
 // Wait for an already-started detached run independently of its launcher.
-func detachedDone(c *exec.Cmd, err error) (<-chan error, error) {
+func detachedDone(c *exec.Cmd, err error) (<-chan struct{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	gone := make(chan error, 1)
-	go func() { gone <- c.Wait(); close(gone) }()
-	return gone, nil
+	return observeExit(c, new(error)), nil
+}
+
+// Publish the wait result before the only notification, a close visible to every observer.
+func observeExit(c *exec.Cmd, result *error) <-chan struct{} {
+	gone := make(chan struct{})
+	go func() { *result = c.Wait(); close(gone) }()
+	return gone
 }
 
 // A late exit stays observable to cleanup after the caller ends its process tree.
-func waitStep(c *exec.Cmd, deadline, started time.Time, log string) (<-chan error, error, bool, bool) {
-	done, _ := detachedDone(c, nil)
+func waitStep(c *exec.Cmd, deadline, started time.Time, log string) (<-chan struct{}, error, bool, bool) {
+	var err error
+	done := observeExit(c, &err)
 	limit := time.After(time.Until(deadline))
 	poll := time.NewTicker(either(log == "", 100*time.Millisecond, 300*time.Millisecond))
 	defer poll.Stop()
 	say, next := time.After(10*time.Second), 10*time.Second
 	for {
 		select {
-		case err := <-done:
+		case <-done:
 			return done, err, log == "" || time.Now().Before(deadline), false
 		case <-limit:
 			return done, nil, false, false
@@ -221,7 +227,7 @@ func waitStep(c *exec.Cmd, deadline, started time.Time, log string) (<-chan erro
 	}
 }
 
-func waitForExit(done <-chan error) {
+func waitForExit(done <-chan struct{}) {
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second):

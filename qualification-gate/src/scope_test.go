@@ -289,7 +289,9 @@ func TestScopeSize(t *testing.T) {
 	// Concurrent registry timings and exact pnpm release-age selectors.
 	// 29 December 2026: named Cargo resolution, output isolation, grouped format
 	// and test compilation, and one stored lookup with individual admissions.
-	const limit = 18017
+	// 29 December: separate target and host graphs, resolution input reuse,
+	// overlap packing and broadcast process completion.
+	const limit = 18107
 	total := 0
 	for _, text := range sourceFiles(t) {
 		total += strings.Count(text, "\n")

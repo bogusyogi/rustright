@@ -92,11 +92,14 @@ func TestCargoCohortHostTargetDecouplingAndTransitiveProcMacro(t *testing.T) {
 	if len(treeA) == 0 || len(treeB) == 0 {
 		t.Fatalf("decoupled host/target lines rejected single crate: a=%v b=%v", treeA, treeB)
 	}
-	if treeA["normal,build,dev:syn v3.0.10"] != "*" || treeA["normal,build,dev:cc v1.11.0"] != "*" {
-		t.Fatalf("missing transitive build/dev closure marker: %v", treeA)
+	if treeA["normal,build,dev:syn v3.0.10"] == "" || treeA["normal,build,dev:libc v0.2.191"] != "default,extra_traits,std||default,std" {
+		t.Fatalf("lost transitive host or target features: %v", treeA)
 	}
-	if !compatibleTree(treeA, treeB) {
-		t.Fatalf("transitive registry proc-macro syn split compatible crates: a=%v b=%v", treeA, treeB)
+	if compatibleTree(treeA, treeB) {
+		t.Fatal("a transitive proc-macro feature change must not qualify a joint build")
+	}
+	if !compatibleTree(treeA, readDepthFeatureTree(rawA, "normal,build,dev")) {
+		t.Fatal("equivalent host and target feature sets should share")
 	}
 	rawWidenedDirect := strings.Join([]string{
 		"0rightkit-b v0.1.0 (/repo/crates/b)|default",
@@ -117,9 +120,6 @@ func TestCargoCohortHostTargetDecouplingAndTransitiveProcMacro(t *testing.T) {
 	}, "\n")
 	if compatibleTree(readDepthFeatureTree(rawLocalHelper, "normal,build,dev"), readDepthFeatureTree(rawWidenedViaLocalHelper, "normal,build,dev")) {
 		t.Fatal("accepted widened direct dependency of a local workspace helper crate")
-	}
-	if isLocalPathPkg("git-dep v0.1.0 (https://github.com/example/git-dep#1234)") {
-		t.Fatal("treated git URL dependency as local path package")
 	}
 }
 
@@ -189,15 +189,15 @@ func TestCargoCohortBestFitPackingAndOwnWidened(t *testing.T) {
 	self := map[string]string{"target:own_quiet v0.1.0 (/repo/own_quiet)": ""}
 	widened := map[string]string{"target:own_quiet v0.1.0 (/repo/own_quiet)": "extra"}
 	subset := map[string]string{"target:own_quiet v0.1.0 (/repo/own_quiet)": ""}
-	if !ownPackageWidened(self, widened, "own_quiet") {
+	if compatibleTree(self, widened) {
 		t.Fatal("missed sibling widening selected package's own features")
 	}
-	if ownPackageWidened(widened, subset, "own_quiet") {
-		t.Fatal("treated narrower sibling subset as widening selected package's own features")
+	if compatibleTree(widened, subset) {
+		t.Fatal("a narrower dependency still changes the other package in the joint build")
 	}
-	selfMacro := map[string]string{"obligated,normal,build:own_macro v0.1.0 (/repo/own_macro) (proc-macro)": ""}
-	widenedMacro := map[string]string{"obligated,normal,build:own_macro v0.1.0 (/repo/own_macro) (proc-macro)": "extra"}
-	if !ownPackageWidened(selfMacro, widenedMacro, "own_macro") {
+	selfMacro := map[string]string{"normal,build:own_macro v0.1.0 (/repo/own_macro) (proc-macro)": ""}
+	widenedMacro := map[string]string{"normal,build:own_macro v0.1.0 (/repo/own_macro) (proc-macro)": "extra"}
+	if compatibleTree(selfMacro, widenedMacro) {
 		t.Fatal("missed sibling widening selected local proc-macro's own features")
 	}
 }

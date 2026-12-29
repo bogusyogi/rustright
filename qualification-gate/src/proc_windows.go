@@ -172,7 +172,7 @@ func killRun(pid int) {
 	_, _, _ = capture(c, 30*time.Second)
 }
 
-func spawnDetached(argv []string, env []string) (<-chan error, error) {
+func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	start := func(flags uint32) (*exec.Cmd, error) {
 		c := exec.Command(argv[0], argv[1:]...)
 		c.Env = env

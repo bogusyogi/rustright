@@ -182,7 +182,7 @@ func killRun(pid int) {
 	endGroup(pid)
 }
 
-func spawnDetached(argv []string, env []string) (<-chan error, error) {
+func spawnDetached(argv []string, env []string) (<-chan struct{}, error) {
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Env = env
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

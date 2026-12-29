@@ -100,18 +100,11 @@ func readFeatureTree(raw, mode string) map[string]string {
 	return out
 }
 
-func isLocalPathPkg(id string) bool {
-	trimmed := strings.TrimSuffix(id, " (proc-macro)")
-	_, loc, ok := strings.Cut(trimmed, " (")
-	return ok && !strings.Contains(loc, "://")
-}
-
+// Keep the complete host closure, including transitive registry dependencies.
+// The separate target projections below prevent a host feature from masking a target change.
 func readDepthFeatureTree(raw, mode string) map[string]string {
 	out := map[string]string{}
 	sets := map[string][]string{}
-	obligated := map[string]bool{}
-	localAtDepth := map[int]bool{}
-	seen := 0
 	for _, line := range splitLines(raw) {
 		if line == "" || strings.HasPrefix(line, "$ ") || strings.TrimSpace(line) == "Blocking waiting for file lock on package cache" {
 			continue
@@ -123,34 +116,20 @@ func readDepthFeatureTree(raw, mode string) map[string]string {
 		if digits == 0 {
 			return nil
 		}
-		depth, err := strconv.Atoi(line[:digits])
-		if err != nil {
+		if _, err := strconv.Atoi(line[:digits]); err != nil {
 			return nil
 		}
 		id, features, ok := strings.Cut(strings.TrimSuffix(line[digits:], " (*)"), "|")
 		if !ok || !strings.Contains(id, " v") {
 			return nil
 		}
-		seen++
-		if mode == "normal,build,dev" {
-			out["normal,build,dev:"+id] = "*"
-		}
 		if !slices.Contains(sets[id], features) {
 			sets[id] = append(sets[id], features)
 		}
-		local := isLocalPathPkg(id)
-		localAtDepth[depth] = depth == 0 || local
-		if depth <= 1 || local || localAtDepth[depth-1] {
-			obligated[id] = true
-		}
 	}
-	if seen == 0 {
-		return nil
-	}
-	for id := range obligated {
-		list := sets[id]
+	for id, list := range sets {
 		slices.Sort(list)
-		out["obligated,"+mode+":"+id] = strings.Join(list, "||")
+		out[mode+":"+id] = strings.Join(list, "||")
 	}
 	return out
 }
@@ -210,23 +189,21 @@ type featureProof struct {
 }
 
 func cargoGraphInputDigest(files map[string]bool, blobs map[string]string) string {
-	var entries []string
+	// Preserve target discovery paths & arbitrary config includes, even outside .cargo.
+	inputs := make(map[string]string, len(files))
 	for f := range files {
-		base := path.Base(f)
-		if base == "Cargo.toml" || base == "Cargo.lock" || base == "rust-toolchain" || base == "rust-toolchain.toml" || strings.Contains("/"+f, "/.cargo/config") {
-			entries = append(entries, "blob:"+f+"="+blobs[f])
-		} else if strings.HasSuffix(f, ".rs") {
-			entries = append(entries, "rs:"+f)
+		inputs[f] = blobs[f]
+		if strings.HasSuffix(f, ".rs") || strings.HasSuffix(f, ".md") {
+			inputs[f] = ""
 		}
 	}
-	slices.Sort(entries)
-	return digestOf(entries)
+	return digestOf(inputs)
 }
 
 // Graphs are planning inputs, never cached execution verdicts. Don't accept
 // a partial write, a different target or an older command template.
 func (r *stageRun) resolveCohort(f cargoFeatures, env Env, names []string, dir string, deadline float64, context, graphInputs string) map[string]string {
-	key := digestOf([]any{"cargo-tree/4", r.rkey, graphInputs, r.repo, context, f.selection(names), env["CARGO_BUILD_TARGET"], env["CARGO_HOME"]})
+	key := digestOf([]any{"cargo-tree/5", r.rkey, graphInputs, r.repo, context, f.selection(names), env["CARGO_BUILD_TARGET"], env["CARGO_HOME"]})
 	file := sharedPath("cargo-graphs", key+".json")
 	proof := readState[featureProof](file)
 	if proof.Key == key && len(proof.Graph) > 0 && proof.Digest == digestOf(proof.Graph) {
@@ -248,19 +225,26 @@ func (r *stageRun) batchRoot() bool {
 		return false
 	}
 	d, err := discover.ParseTOML(text)
-	if err != nil {
-		return false
-	}
 	root, _ := d["workspace"].(map[string]any)
-	return root["resolver"] == "3"
+	return err == nil && root["resolver"] == "3"
 }
 
 var targetAtCompile = regexp.MustCompile(`(?:option_)?env\s*!\s*[(\[{]\s*r?#*"CARGO_TARGET_DIR"`)
 
 func privateCargoInputs(repo, sha string, deadline float64) ([]string, string, bool) {
-	files, blobs, err := commitFiles(repo, sha, deadline)
+	entries, err := commitEntries(repo, sha, deadline)
 	if err != nil {
 		return nil, "", false
+	}
+	files, blobs := map[string]bool{}, map[string]string{}
+	for f, entry := range entries {
+		if entry[0] == "tree" {
+			continue
+		}
+		if entry[2] != "100644" && entry[2] != "100755" {
+			return nil, "", false
+		}
+		files[f], blobs[f] = true, entry[1]
 	}
 	graphInputs := cargoGraphInputDigest(files, blobs)
 	reader := &blobReader{repo: repo, blobs: blobs, deadline: deadline}
@@ -288,50 +272,10 @@ func privateCargoInputs(repo, sha string, deadline float64) ([]string, string, b
 	return paths, graphInputs, reader.err == nil
 }
 func usesPrivateInput(ws *Workspace, paths []string) bool {
-	for _, read := range ws.Reads {
+	return slices.ContainsFunc(ws.Reads, func(read string) bool {
 		read = cleanOrDot(read)
-		if read == "." || slices.ContainsFunc(paths, func(f string) bool { return read == f || strings.HasPrefix(f, read+"/") }) {
-			return true
-		}
-	}
-	return false
-}
-
-func widensFeatures(base, other string) bool {
-	if other == "" || other == base {
-		return false
-	}
-	var have []string
-	for _, group := range strings.Split(base, "||") {
-		for _, feat := range strings.Split(group, ",") {
-			if feat != "" && !slices.Contains(have, feat) {
-				have = append(have, feat)
-			}
-		}
-	}
-	for _, group := range strings.Split(other, "||") {
-		for _, feat := range strings.Split(group, ",") {
-			if feat != "" && !slices.Contains(have, feat) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func ownPackageWidened(selfGraph, otherGraph map[string]string, pkg string) bool {
-	for _, mode := range []string{"target:", "target,dev:", "obligated,normal,build:", "obligated,normal,build,dev:"} {
-		prefix := mode + pkg + " v"
-		for k, base := range selfGraph {
-			if !strings.HasPrefix(k, prefix) || !isLocalPathPkg(strings.TrimPrefix(k, mode)) {
-				continue
-			}
-			if other, ok := otherGraph[k]; ok && widensFeatures(base, other) {
-				return true
-			}
-		}
-	}
-	return false
+		return read == "." || slices.ContainsFunc(paths, func(f string) bool { return read == f || strings.HasPrefix(f, read+"/") })
+	})
 }
 
 func packCohorts(members []int, selected []*Workspace, trees []map[string]string) []*cargoCohort {
@@ -433,26 +377,6 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 		}
 		wg.Wait()
 		groups := packCohorts(members, selected, trees)
-		plainPeers := slices.DeleteFunc(slices.Clone(members), func(i int) bool {
-			return features[selected[i].ID] != "" || len(trees[i]) == 0
-		})
-		sharedPlainScope := "plain:" + key
-		canSharePlainLint := func(i int) bool {
-			if features[selected[i].ID] != "" || len(trees[i]) == 0 {
-				return false
-			}
-			for _, j := range plainPeers {
-				if j != i && ownPackageWidened(trees[i], trees[j], selected[i].ID) {
-					return false
-				}
-			}
-			return true
-		}
-		for _, i := range plainPeers {
-			if canSharePlainLint(i) {
-				jobs[i]["lint_scope"] = sharedPlainScope
-			}
-		}
 		for _, g := range groups {
 			for _, names := range cohortChunks(g.names, 8000, "cargo clippy", " --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings") {
 				if len(names) < 2 || len(features.selection(names)) > 7800 {
@@ -467,10 +391,6 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 					continue
 				}
 				scope := digestOf(names)
-				allSharePlain := !slices.ContainsFunc(names, func(name string) bool { return !canSharePlainLint(ids[name]) })
-				if allSharePlain {
-					scope = sharedPlainScope
-				}
 				steps := map[string]*jointCargo{}
 				for _, name := range names {
 					job := jobs[ids[name]]
