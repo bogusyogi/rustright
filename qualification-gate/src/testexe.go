@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 // Stage 2 retains Cargo artifacts and runs doctests; Stage 3 only runs retained programs.
@@ -220,11 +221,13 @@ func noRunCommand(cmd string) (string, cargoTest, bool) {
 }
 
 type cargoMessage struct {
-	Reason       string `json:"reason"`
-	Success      bool   `json:"success"`
-	PackageID    string `json:"package_id"`
-	ManifestPath string `json:"manifest_path"`
-	Executable   string `json:"executable"`
+	Env          [][2]string `json:"env"`
+	Paths        []string    `json:"linked_paths"`
+	Reason       string      `json:"reason"`
+	Success      bool        `json:"success"`
+	PackageID    string      `json:"package_id"`
+	ManifestPath string      `json:"manifest_path"`
+	Executable   string      `json:"executable"`
 	Target       struct {
 		Name    string   `json:"name"`
 		Kind    []string `json:"kind"`
@@ -253,13 +256,14 @@ func packageOf(id, manifest string) (name, version string) {
 	return filepath.Base(filepath.Dir(manifest)), ""
 }
 
-func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
+func readNoRunLog(logPath, cwd string, launch ...*nativeLaunch) (exes []testExe, lib bool, err error) {
 	f, err := os.Open(logPath)
 	if err != nil {
 		return nil, false, err
 	}
 	var out strings.Builder
 	terminal := 0
+	env, artifacts := map[string]map[string]string{}, map[string]string{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 1<<26)
 	for sc.Scan() {
@@ -281,9 +285,24 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 		switch {
 		case m.Reason == "build-finished" || terminal != 0 && m.Reason == "compiler-artifact" && m.Profile.Test && m.Executable != "":
 			terminal = either(terminal == 0 && m.Success, 1, 2)
+		case m.Reason == "build-script-executed" && len(launch) > 0:
+			values := map[string]string{}
+			for _, pair := range m.Env {
+				values[pair[0]] = pair[1]
+			}
+			env[m.PackageID] = values
+			for _, path := range m.Paths {
+				if _, dir, ok := strings.Cut(path, "="); ok {
+					path = dir
+				}
+				if path != "" {
+					launch[0].Paths = append(launch[0].Paths, path)
+				}
+			}
 		case m.Reason == "compiler-message":
 			fmt.Fprintln(&out, strings.TrimSuffix(m.Message.Rendered, "\n"))
 		case m.Reason == "compiler-artifact" && m.Profile.Test && m.Executable != "":
+			artifacts[m.Executable] = m.PackageID
 			dir := filepath.Dir(m.ManifestPath)
 			if rel, e := filepath.Rel(cwd, dir); e == nil && !strings.HasPrefix(rel, "..") {
 				dir = rel
@@ -300,6 +319,12 @@ func readNoRunLog(logPath, cwd string) (exes []testExe, lib bool, err error) {
 	_ = f.Close()
 	if err := sc.Err(); err != nil || terminal != 1 {
 		return nil, false, either(err != nil, err, fmt.Errorf("expected one successful Cargo build-finished message"))
+	}
+	if len(launch) > 0 {
+		launch[0].Env = map[string]map[string]string{}
+		for exe, pkg := range artifacts {
+			launch[0].Env[exe] = env[pkg]
+		}
 	}
 	return exes, lib, os.WriteFile(logPath, []byte(out.String()), 0o644)
 }
@@ -357,12 +382,9 @@ func doctestSelection(logPath, cwd string, c cargoTest) (bool, []string) {
 }
 
 func keepTestExes(c cargoTest, target, cwd, logPath string, env Env, left func() float64) string {
-	launch, err := readNativeLaunch(logPath)
-	if err != nil {
-		return "could not read Cargo launch evidence: " + err.Error()
-	}
+	var launch nativeLaunch
 	enabled, excludedDocs := doctestSelection(logPath, cwd, c)
-	exes, lib, err := readNoRunLog(logPath, cwd)
+	exes, lib, err := readNoRunLog(logPath, cwd, &launch)
 	lib = lib || enabled
 	if err != nil {
 		return "the gate could not read Cargo's messages: " + err.Error()
@@ -533,6 +555,10 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		}
 	}()
 	appendLine(logPath, fmt.Sprintf("$ %s\ngate: %d test executable(s) from the build", cmd, len(run)))
+	linked := set.Launch.Paths
+	if runtime.GOOS == "windows" {
+		linked = windowsDLLDirs(linked)
+	}
 	for _, e := range run {
 		if cancelled := endOnStop && stopping.Load(); cancelled || time.Since(started).Seconds() >= timeoutS {
 			appendLine(logPath, either(cancelled, "gate: stopped before the next retained test executable", "gate: no time remained before the next retained test executable"))
@@ -549,8 +575,12 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		for k, v := range set.Launch.Env[e.Exe] {
 			exeEnv[k] = v
 		}
-		dirs := append([]string{filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir}, set.Launch.Paths...)
+		dirs := append([]string{filepath.Dir(e.Exe), filepath.Dir(filepath.Dir(e.Exe)), set.LibDir}, linked...)
 		exeEnv = withPath(withPath(exeEnv, libraryVariable, dirs...), "PATH", noCargoDir())
+		if runtime.GOOS == "windows" {
+			n := len(utf16.Encode([]rune(exeEnv["PATH"])))
+			appendLine(logPath, fmt.Sprintf("gate: retained PATH length %d UTF-16 units%s", n, either(n > 8191, ", exceeds 8191, cmd.exe may ignore PATH", "")))
+		}
 		args = append(append([]string{}, set.Launch.Runner...), args...)
 		// Runner arguments can come from private Cargo configuration.
 		left, display := timeoutS-time.Since(started).Seconds(), strings.Join(append(append([]string{e.Exe}, c.filters...), c.tail...), " ")
@@ -593,6 +623,24 @@ func testExesKept(target, cmd string, requireProof ...bool) bool {
 	return (len(c.kinds) != 0 && !slices.Contains(c.kinds, "all") || hasTestMetadata(*set)) && (!set.Lib || all[c.docKey()].hasDocs()) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool {
 		return !isFile(e.Exe) || set.Hashes != nil && (set.Hashes[e.Exe] == "" || fileDigest(e.Exe) != set.Hashes[e.Exe])
 	})
+}
+
+// Cargo reports static link directories too. Keep loader order without crowding cmd.exe out of PATH.
+func windowsDLLDirs(paths []string) []string {
+	var dirs []string
+	seen := map[string]bool{}
+	for _, dir := range paths {
+		key := strings.ToLower(filepath.Clean(dir))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		entries, err := os.ReadDir(dir)
+		if err != nil && !os.IsNotExist(err) || slices.ContainsFunc(entries, func(e os.DirEntry) bool { return !e.IsDir() && strings.EqualFold(filepath.Ext(e.Name()), ".dll") }) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
 }
 
 func withPath(env Env, name string, dirs ...string) Env { // env is the caller's private child environment
