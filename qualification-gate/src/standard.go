@@ -901,6 +901,14 @@ func q1LinesAt(read func(string) string, repoSlug string, files map[string]bool)
 	return result
 }
 
+// keptProcessCache memoizes standardKept results within one process invocation.
+// Key: repo + "|" + sha. Value: map[string]bool (may be nil for the fail-closed case).
+var keptProcessCache sync.Map
+
+// historyProcessCache memoizes standardHistory results within one process invocation.
+// Key: repo + "|" + sha. Value: string.
+var historyProcessCache sync.Map
+
 // standardKept is the Q1 findings, whatever their bytes, that origin/main and every commit after
 // it up to the asked one hold (the commit before, when nothing is after it). It is empty when
 // that history cannot be read whole: fail closed.
@@ -908,7 +916,19 @@ func q1LinesAt(read func(string) string, repoSlug string, files map[string]bool)
 // Fast path: runs only suiteStandard+suiteRetired (the Q1 checks), never stdCode or P7-P9.
 // Memoizes by a digest of the blob hashes of Q1-relevant files so commits that touch no Q1 file
 // cost ~0 ms. Distinct digests are evaluated concurrently with a bounded worker pool.
+// Results are also cached at process level so repeated calls for the same (repo, sha) are O(0).
 func standardKept(repo, sha string) map[string]bool {
+	key := repo + "|" + sha
+	if v, ok := keptProcessCache.Load(key); ok {
+		m, _ := v.(map[string]bool)
+		return m // typed nil and nil interface both return nil map
+	}
+	result := standardKeptImpl(repo, sha)
+	keptProcessCache.Store(key, result) // nil map is a valid value; Load returns it as interface{}(nil) which casts to nil map
+	return result
+}
+
+func standardKeptImpl(repo, sha string) map[string]bool {
 	tip := sha
 	if !commitExists(repo, sha) {
 		tip = "HEAD" // a tree of the files on disk lies on it
@@ -1022,12 +1042,19 @@ func standardKept(repo, sha string) map[string]bool {
 
 // standardHistory is what of the history the standard's answer rests on, for its key: nothing unless a finding
 // claims the baseline, so the same files committed again keep their pass.
-func standardHistory(repo, sha string) (answers string) {
+// Results are cached at process level so repeated calls for the same (repo, sha) cost ~0 ms.
+func standardHistory(repo, sha string) string {
+	key := repo + "|" + sha
+	if v, ok := historyProcessCache.Load(key); ok {
+		return v.(string)
+	}
+	var answers string
 	kept := sync.OnceValue(func() map[string]bool { return standardKept(repo, sha) })
 	_, _ = standardAt(repo, sha, stdHooks{keep: func(line string) bool {
 		answers += fmt.Sprintf("%s=%t ", line, kept()[line])
 		return true
 	}})
+	historyProcessCache.Store(key, answers)
 	return answers
 }
 
@@ -1136,25 +1163,46 @@ func standardRow(repo, sha, logPath string, noCargo bool) outcome {
 	return outcome{code, time.Since(began).Seconds(), false, logPath}
 }
 
-// cmdStandard is `gate standard [--write-ratchet] [repo]`: the files on disk as the `standard` row of a preflight reads them, so a change is checked before it is committed.
+// cmdStandard is `gate standard [repo] [--commit SHA] [--write-ratchet]`: the files on disk as the
+// `standard` row of a preflight reads them (default), or at a specific committed SHA (--commit).
+// --write-ratchet is refused with --commit; unknown flags are rejected.
 func cmdStandard(args []string) int {
-	asked := len(args)
-	args = slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--write-ratchet" })
-	repo, err := repoFromArgs(args)
+	a, err := parseArgs(args, []string{"commit"}, []string{"write-ratchet"})
+	if err != nil || len(a.pos) > 1 {
+		eprint(either(err != nil, "gate standard: "+err.Error(), "usage: gate standard [repo] [--commit SHA] [--write-ratchet]"))
+		return exitUsage
+	}
+	commitSHA := a.one("commit", "")
+	writeRatchetAsked := a.flag["write-ratchet"]
+	if commitSHA != "" && writeRatchetAsked {
+		eprint("gate standard: --commit and --write-ratchet cannot be used together")
+		return exitUsage
+	}
+	repo, err := repoFromArgs(a.pos)
 	if err != nil {
 		eprint(fmt.Sprintf("gate standard: not a git repository: %v", err))
 		return exitUsage
 	}
 	var broken []string
-	var files string
-	if len(args) != asked {
+	if writeRatchetAsked {
 		err = writeRatchet(repo)
 	}
 	if err == nil {
-		files, err = filesAsked(repo, "", 0)
-	}
-	if err == nil {
-		broken, err = standardCommit(repo, files)
+		if commitSHA != "" {
+			var resolved string
+			resolved, err = gitLine(repo, "rev-parse", "--verify", commitSHA+"^{commit}")
+			if err != nil {
+				eprint(fmt.Sprintf("gate standard: --commit %s: no such commit", commitSHA))
+				return exitUsage
+			}
+			broken, err = standardCommit(repo, resolved)
+		} else {
+			var diskSHA string
+			diskSHA, err = filesAsked(repo, "", 0)
+			if err == nil {
+				broken, err = standardCommit(repo, diskSHA)
+			}
+		}
 	}
 	if err != nil {
 		eprint("gate standard: " + err.Error())
