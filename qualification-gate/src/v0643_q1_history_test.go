@@ -59,6 +59,19 @@ func TestQ1ChangedPinOrCommandFails(t *testing.T) {
 	}
 }
 
+// A parent holding the same finding in other bytes is no removal: the baseline alone judges the bytes.
+func TestQ1EarlierBytesAreNoRemoval(t *testing.T) {
+	r, first := q1Repo(t)
+	r.write("package.json", strings.Replace(q1Held, "1.0.0", "0.9.0", 1))
+	r.commit()
+	r.write("package.json", q1Held)
+	last := r.commit()
+	r.git("update-ref", "refs/remotes/origin/main", last)
+	if got := q1Lines(t, r, last); len(got) != 0 || last == first {
+		t.Fatalf("held bytes after other bytes must pass: %q", got)
+	}
+}
+
 func TestQ1RemovedFindingCannotComeBack(t *testing.T) {
 	r, first := q1Repo(t)
 	r.write("package.json", `{}`)
