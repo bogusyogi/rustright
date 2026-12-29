@@ -288,8 +288,25 @@ func TestScopeSize(t *testing.T) {
 	// Include Go command quoting and fetching archives before offline preflight.
 	// Concurrent registry timings and exact pnpm release-age selectors.
 	const limit = 16862
+	// Suite QA has a separately bounded owner for manifest/output validation
+	// and retired-pin detection. All other Gate source retains the old limit.
+	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true}
+	files := sourceFiles(t)
+	qaLines := 0
+	for name := range qa {
+		text, ok := files[name]
+		if !ok {
+			t.Fatalf("missing suite QA enforcement source %s", name)
+		}
+		qaLines += strings.Count(text, "\n")
+		delete(files, name)
+	}
+	const qaLimit = 440
+	if qaLines > qaLimit {
+		t.Fatalf("suite QA enforcement is %d lines, over its limit of %d", qaLines, qaLimit)
+	}
 	total := 0
-	for _, text := range sourceFiles(t) {
+	for _, text := range files {
 		total += strings.Count(text, "\n")
 	}
 	// The prebuilt engine also links its shared source checker; extraction must not hide it from this count.

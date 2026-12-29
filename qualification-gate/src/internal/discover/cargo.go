@@ -104,9 +104,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	if over.releaseApp && app == nil {
 		return nil, nil, "", fmt.Errorf("workspace %s: release_app needs right-release.config.json or .mjs and a package.json pinning @rightkit/release 0.6.120 or later at or above it", ws.ID)
 	}
-	journeySetup, journeys, journeyReads := f.journeySteps(dir, crate)
-	setup = append(setup, journeySetup...)
-	reads = collapse(append(append(append(append(reads, more...), packReads...), journeyReads...), over.extraReads...))
+	reads = collapse(append(append(append(reads, more...), packReads...), over.extraReads...))
 	ws.Reads, ws.OnePass, ws.HostTarget = reads, over.onePass, true
 	feat := either(over.features != "", " --features "+over.features, "")
 	targets := either(hasLib, "--lib --bins --tests", "--bins --tests")
@@ -130,7 +128,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		sel := " -p " + name + feat
 		compile := either(len(app) > 0, nil, wrap("cargo build"+sel+" --locked --release")) // the app build compiles the crate itself
 		noRunCmd := "cargo test" + sel + " --locked --release --no-run" + either(harness, "", " "+targets)
-		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(append(compile, app...), journeys...)
+		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(compile, app...)
 		tested := harness || over.onePass || f.hasTests(crate, own)
 		if over.onePass {
 			b = wrap(noRunCmd)
@@ -152,7 +150,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	return fmtReads, collapse(lock), name, nil
 }
 
-// RightKit owns packaging and the release journeys build (R5): they are derived from right-release.config and journeys.toml.
+// RightKit owns packaging (R5), derived from right-release.config.
 var rightKitSystems, rightKitConfigs = [][2]string{{"mac", "macos"}, {"win", "windows"}}, []string{"right-release.config.json", "right-release.config.mjs"}
 
 // above is the nearest folder from dir up to the root holding name and a package.json, with pnpm's --dir to it; "" if none.
@@ -306,48 +304,6 @@ func (f *finder) releaseSteps(id, dir, crate string, setup []any, wanted bool) (
 			Systems: []string{sys[1]}, Outputs: []string{"app"}})
 	}
 	return steps, []string{config, path.Join(at, "package.json")}
-}
-
-// journeySteps builds, per system, the release-critical journeys whose adapter builds this crate (--manifest-path, else the
-// manifest's folder), naming each id, into its outputs (journeys/<id>), where right-release qa reads them back.
-func (f *finder) journeySteps(dir, crate string) (setup, build []any, reads []string) {
-	at, manifest, flag := f.above(dir, "journeys.toml")
-	doc, err := parseTOML(f.read(manifest))
-	critical, list, adapters := map[any]string{}, []any(nil), map[any]string{}
-	if manifest != "" && err != nil {
-		f.unread = fmt.Errorf("%s cannot be read, so its journeys would not be built: %v", manifest, err)
-	} else if manifest != "" {
-		list, _ = doc["journey"].([]any)
-		all, _ := doc["adapter"].([]any)
-		for _, item := range all {
-			a, _ := item.(map[string]any)
-			argv, _ := a["build"].([]any)
-			adapters[a["name"]] = at
-			for i, arg := range argv {
-				if v, ok := strings.CutPrefix(fmt.Sprint(arg), "--manifest-path="); ok || arg == "--manifest-path" && i+1 < len(argv) {
-					adapters[a["name"]] = path.Dir(path.Join(at, either(ok, v, fmt.Sprint(argv[min(i+1, len(argv)-1)]))))
-				}
-			}
-		}
-	}
-	for _, item := range list {
-		if j, ok := item.(map[string]any); ok && j["release_critical"] == true && adapters[j["adapter"]] == crate {
-			systems, _ := j["platforms"].([]any)
-			for _, system := range systems {
-				critical[system] += " --id " + fmt.Sprint(j["id"])
-			}
-		}
-	}
-	for _, sys := range rightKitSystems {
-		if ids := critical[sys[1]]; ids != "" {
-			build = append(build, outStep{Cmd: "pnpm " + flag + "exec right-release journeys-build --manifest journeys.toml" + ids, Systems: []string{sys[1]}, Outputs: []string{"journeys"}})
-		}
-	}
-	if lock := path.Join(at, "pnpm-lock.yaml"); len(build) > 0 && f.files[lock] {
-		setup = []any{outStep{Cmd: "pnpm " + flag + "install --frozen-lockfile", Reads: []string{path.Join(at, "package.json"), lock},
-			Outputs: []string{path.Join(relative(dir, at), "node_modules")}}}
-	}
-	return setup, build, either(len(build) > 0, []string{manifest}, nil)
 }
 
 // mayBeTest is what a test or a macro that writes tests looks like, in an attribute or a macro's name and not in a string. Anything like one counts.
