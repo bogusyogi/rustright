@@ -12,21 +12,29 @@ import (
 func suiteLegacyPins(files map[string]bool, read func(string) string) map[string]string {
 	pins := map[string]string{}
 	add := func(file, section, name string, value any) {
-		data, err := json.Marshal(value)
-		if err == nil {
+		if data, err := json.Marshal(value); err == nil {
 			pins[file+"\x00"+section+"\x00"+name+"\x00"+string(data)] = file + ": " + name
 		}
 	}
 	for file := range files {
-		if suiteFixture(file) {
+		base := path.Base(file)
+		if base != "Cargo.toml" && base != "Cargo.lock" && base != "package.json" || suiteFixture(file) {
 			continue
 		}
-		base := path.Base(file)
 		var doc map[string]any
 		if base == "Cargo.toml" || base == "Cargo.lock" {
 			text := read(file)
 			if !strings.Contains(text, "rightkit-qa") && !strings.Contains(text, "rightkit-control") && !strings.Contains(text, "qa-native") {
 				continue
+			}
+			if base == "Cargo.lock" && strings.Contains(text, "[[package]]") {
+				var slim strings.Builder
+				for _, b := range strings.Split(text, "[[package]]")[1:] {
+					if strings.Contains(b, "rightkit-qa") || strings.Contains(b, "rightkit-control") {
+						slim.WriteString("[[package]]" + b)
+					}
+				}
+				text = slim.String()
 			}
 			var err error
 			if doc, err = discover.ParseTOML(text); err != nil {
@@ -57,11 +65,10 @@ func suiteLegacyPins(files map[string]bool, read func(string) string) map[string
 				if sub, ok := table["workspace"].(map[string]any); ok {
 					visit(sub, scope+"workspace/")
 				}
-				if targets, ok := table["target"].(map[string]any); ok {
-					for name, sub := range targets {
-						if t, ok := sub.(map[string]any); ok {
-							visit(t, scope+"target/"+name+"/")
-						}
+				targets, _ := table["target"].(map[string]any)
+				for name, sub := range targets {
+					if t, ok := sub.(map[string]any); ok {
+						visit(t, scope+"target/"+name+"/")
 					}
 				}
 			}

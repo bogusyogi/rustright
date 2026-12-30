@@ -85,14 +85,18 @@ type document struct {
 }
 
 type finder struct {
-	files map[string]bool
-	read  func(string) string
-	dirs  map[string]bool // every folder that holds a committed file
-	cfg   *gateConfig
-	used  map[string]bool
-	all   []string            // every committed file, sorted
-	names map[string][]string // a crate's named files (named), once
-	apps  map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
+	files     map[string]bool
+	read      func(string) string
+	dirs      map[string]bool // every folder that holds a committed file
+	cfg       *gateConfig
+	used      map[string]bool
+	all       []string            // every committed file, sorted
+	manifests []string            // committed Cargo.toml paths, sorted
+	rsFiles   map[string][]string // committed .rs paths by owning crate
+	toml      map[string]string   // tomlText per manifest, once
+	paths     map[string][]string // pathValue targets per manifest, once
+	names     map[string][]string // a crate's named files (named), once
+	apps      map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
 
 	installs []any // what the lints need installed first (lintChecks)
 	unread   error // a file that says what to build and could not be read: the repository is refused
@@ -121,10 +125,15 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		return texts[rel]
 	}
 	f := &finder{files: files, read: cached, cfg: cfg, dirs: map[string]bool{}, used: map[string]bool{}, all: sortedKeys(files),
-		names: map[string][]string{}}
-	for name := range files {
+		rsFiles: map[string][]string{}, toml: map[string]string{}, paths: map[string][]string{}, names: map[string][]string{}}
+	for _, name := range f.all {
 		for d := path.Dir(name); d != "."; d = path.Dir(d) {
 			f.dirs[d] = true
+		}
+		if path.Base(name) == "Cargo.toml" {
+			f.manifests = append(f.manifests, name)
+		} else if strings.HasSuffix(name, ".rs") {
+			f.rsFiles[f.owner(name)] = append(f.rsFiles[f.owner(name)], name)
 		}
 	}
 	workspaces, checks, err := f.build()
@@ -296,7 +305,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		if f.cfg.includeGo && base == "go.mod" {
 			mods = append(mods, dir)
 		} else if base == "Cargo.lock" && f.files[path.Join(dir, "Cargo.toml")] && !f.ignored(dir) &&
-			rustRoot.MatchString(tomlText(f.read(path.Join(dir, "Cargo.toml")))) {
+			rustRoot.MatchString(f.cleanToml(path.Join(dir, "Cargo.toml"))) {
 			roots = append(roots, dir)
 		}
 	}

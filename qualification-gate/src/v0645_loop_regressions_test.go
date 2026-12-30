@@ -843,6 +843,8 @@ b = ["go vet ./..."]
 // 2. A 100-commit branch history walk (`standardKept`) must memoize identical Q1 trees without per-commit
 //    Q1 re-evaluation, while `keptQ1File` tracks `.go`, `.json`, and `pnpm-lock.yaml` changes.
 func TestLoop10_StandardCommitIgnoresDirtyWorktreeAndScalesHistory(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
 	for _, q1Path := range []string{"qa/journey_test.go", "src-tauri/tauri.conf.json", "pnpm-lock.yaml"} {
 		if !keptQ1File(q1Path) {
 			t.Fatalf("keptQ1File(%q) = false; Q1 history walk would miss changes to %s", q1Path, q1Path)
