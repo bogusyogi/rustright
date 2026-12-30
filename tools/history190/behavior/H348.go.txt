@@ -1,0 +1,56 @@
+package e2e_test
+
+import (
+	"os"
+    "strings"
+	"path/filepath"
+	"testing"
+)
+
+func TestH348(t *testing.T) {
+	requireCargo(t)
+	j := newJourney(t)
+	names := []string{"many_a", "many_b", "many_c", "many_d"}
+	list, asked := "", []string{"build"}
+	for _, name := range names {
+		id := j.ownCrate(name)
+		list, asked = list+", \""+name+"\"", append(asked, "--workspace", id)
+		j.write(name+"/Cargo.toml", crate(id))
+		j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+	}
+	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = ["+list[2:]+"]\n"+release)
+	ownPin := pin + "# " + filepath.Base(j.tmp) + "\n"
+    j.write("rust-toolchain.toml", ownPin)
+	j.write(".gitignore", "target/\n")
+	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
+    // Warm discovery before comparing batch reads. Each build must use its
+    // own installation-capable step list even if preflight ran first.
+    j.ask(0, append([]string(nil), asked...)...)
+    installed := false
+    files, err := filepath.Glob(filepath.Join(j.sharedDir("toolchains"), "*", "rust-toolchain.toml"))
+    if err != nil { t.Fatal(err) }
+    for _, file := range files {
+        if text, _ := os.ReadFile(file); string(text) == ownPin {
+            dir := filepath.Dir(file)
+            t.Cleanup(func(){ _ = os.RemoveAll(dir) })
+            if _, err := os.Stat(filepath.Join(dir, ".installed")); err == nil { installed = true }
+        }
+    }
+    if !installed { t.Fatal("H348: build reused preflight's step list and skipped pinned toolchain installation") }
+    trace := filepath.Join(j.tmp, "git-trace.json")
+    reads := func(n string, ids ...string) int {
+        for _, name := range names {
+            j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    "+n+"\n}\n")
+        }
+        _ = os.Remove(trace)
+        j.env["GIT_TRACE2_EVENT"] = trace
+        defer delete(j.env, "GIT_TRACE2_EVENT")
+        j.ask(0, ids...)
+        count := strings.Count(readText(t, trace), `"cat-file","--batch"]`)
+        if count==0 { t.Fatal("Git trace did not record the step-list read") }
+        return count
+    }
+    one := reads("2", asked[:3:3]...)
+    four := reads("3", asked...)
+    if four > one { t.Fatalf("H348: step-list reads increased from %d to %d for four crates",one,four) }
+}

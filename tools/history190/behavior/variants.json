@@ -591,6 +591,10 @@
       }
     ]
   },
+  "H139": {
+    "default": "H139.go.txt",
+    "older": []
+  },
   "H140": {
     "default": "H140.go.txt",
     "older": []
@@ -621,6 +625,21 @@
   "H145": {
     "default": "H145.go.txt",
     "older": []
+  },
+  "H145a": {
+    "default": "H145a.current.go.txt",
+    "older": [
+      {
+        "path": ".gate.toml",
+        "sha256": "5953e86872d0045165826ae748969375e8cef62080ca08cf97f628e17bdf1871",
+        "probe": "H145a.go.txt"
+      },
+      {
+        "path": ".gate.toml",
+        "sha256": "b94812b6f55835b3eba3fb067d877e8f6aee40abf4281e684e2f5abd13e917f4",
+        "probe": "H145a.fixed.go.txt"
+      }
+    ]
   },
   "H145b": {
     "default": "H145b.go.txt",
@@ -993,6 +1012,18 @@
   },
   "H347": {
     "default": "H347.go.txt",
+    "older": []
+  },
+  "H348": {
+    "default": "H348.go.txt",
+    "older": []
+  },
+  "H349": {
+    "default": "H349.go.txt",
+    "older": []
+  },
+  "H349b": {
+    "default": "H349b.go.txt",
     "older": []
   },
   "H350": {

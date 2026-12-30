@@ -1,0 +1,85 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
+
+// H145a is the production boundary changed by the historical fix: a runnable
+// Node fixture with no Cargo command and no Cargo.toml is non-compiling,
+// so it must execute while another job owns the compile lane.
+func TestH145a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	oldShared := sharedRoot
+	sharedDir := t.TempDir()
+	sharedRoot = func() (string, error) { return sharedDir, nil }
+	oldHeld := held
+	held = nil
+	lane := laneLock()
+	laneHeld := lane.acquire()
+	if !laneHeld { t.Fatal("fixture: could not reserve compile lane") }
+	t.Cleanup(func() {
+		if laneHeld { lane.release(); laneHeld = false }
+		if held != nil { held.leave(); held = nil }
+		held = oldHeld
+		sharedRoot = oldShared
+	})
+	r := newRepo(t)
+	r.write(".gitignore", "h145a-marker.txt\n")
+	r.write("ws/package.json", "{}\n")
+	r.write(".gate.toml", "[[check]]\nid=\"check\"\ncmd=\"echo check\"\nreads=[\".gate.toml\"]\n[workspace.ws]\ndir=\"ws\"\nkind=\"node\"\nextra_reads=[\".gate.toml\"]\nb=[\"echo done > h145a-marker.txt\"]\ntests=[]\n")
+	sha := r.commit()
+	cfg, _, err := resolveConfig(r.dir, sha)
+	if err != nil { t.Fatal("fixture: resolve fixture: ", err) }
+	if len(cfg.Workspaces) != 1 || cfg.Workspaces[0].Kind != "node" {
+		t.Fatalf("fixture: fixture did not resolve as one Node workspace: %#v", cfg.Workspaces)
+	}
+	items, err := H145a_planChecks(t, r.dir, sha, cfg)
+	if err != nil { t.Fatal("fixture: plan checks: ", err) }
+	if len(items) == 0 { t.Fatal("fixture: no admitting check was planned") }
+	for _, item := range items { H145a_cachePut(item, sha) }
+	job := M{"repo": r.dir, "commit": sha, "workspace": "ws", "to": "build", "steps_digest": cfg.digest(), "class_a_ok": true, "deadline": now() + 30}
+	done := make(chan M, 1)
+	go func() { done <- H145a_execute(job, t.TempDir()) }()
+    select {
+    case got := <-done:
+        lane.release()
+        laneHeld = false
+        if str(got,"status")!="pass" { t.Fatal("fixture failed: ",got) }
+        if _, err := os.Stat(filepath.Join(r.dir,"ws","h145a-marker.txt")); err != nil { t.Fatal("build command did not run: ",err) }
+    case <-time.After(15*time.Second):
+        lane.release()
+        laneHeld = false
+        t.Fatal("inconclusive: non-compiling fixture did not finish under lane hold: ", <-done)
+    }
+}
+
+func H145a_planChecks(t *testing.T, repo, sha string, cfg *Config) ([]*planItem, error) {
+	t.Helper()
+	v := reflect.ValueOf(planChecks)
+	args := []reflect.Value{reflect.ValueOf(repo), reflect.ValueOf(sha), reflect.ValueOf(cfg)}
+	if v.Type().NumIn() >= 4 { args = append(args, reflect.ValueOf([]string{"ws"})) }
+	if v.Type().NumIn() >= 5 { args = append(args, reflect.ValueOf(false)) }
+	out := v.Call(args)
+	if !out[1].IsNil() { return nil, out[1].Interface().(error) }
+	return out[0].Interface().([]*planItem), nil
+}
+
+func H145a_cachePut(item *planItem, sha string) {
+	v := reflect.ValueOf(cachePut)
+	if v.Type().NumIn() == 7 {
+		v.Call([]reflect.Value{reflect.ValueOf(item.key), reflect.ValueOf("check"), reflect.ValueOf(item.check.ID), reflect.ValueOf(sha), reflect.ValueOf("H145a"), reflect.ValueOf(float64(0)), reflect.ValueOf("")})
+		return
+	}
+	v.Call([]reflect.Value{reflect.ValueOf(item.key), reflect.ValueOf("check"), reflect.ValueOf(item.check.ID), reflect.ValueOf(sha), reflect.ValueOf("H145a"), reflect.ValueOf(float64(0)), reflect.ValueOf(item.check.Cmd), reflect.ValueOf(item.inputs), reflect.ValueOf(item.extra)})
+}
+
+func H145a_execute(job M, dir string) M {
+	v := reflect.ValueOf(execute)
+	args := []reflect.Value{reflect.ValueOf(job), reflect.ValueOf(dir)}
+	if v.Type().NumIn() == 3 { args = append(args, reflect.ValueOf(func() {})) }
+	return v.Call(args)[0].Interface().(M)
+}

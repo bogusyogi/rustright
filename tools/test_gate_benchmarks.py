@@ -32,6 +32,33 @@ def paired_deltas(rows, *, warm=False, isolated=False):
     return values
 
 
+def hosted_deltas(rows):
+    """Drop each runner's cold build, then pair adjacent warm runs in either order."""
+    jobs = defaultdict(list)
+    for row in rows:
+        jobs[row["job"]].append(row)
+    result = {}
+    for job, runs in jobs.items():
+        warm = runs[1:]
+        if not warm or len(warm) % 2:
+            raise ValueError("incomplete hosted comparison")
+        result[job] = []
+        for i in range(0, len(warm), 2):
+            pair = warm[i:i + 2]
+            if {r["engine"] for r in pair} != {"a", "b"}:
+                raise ValueError("unmatched engines")
+            if len({int(r["compilation_events"]) for r in pair}) != 1:
+                raise ValueError("different compilation counts")
+            times = {}
+            for r in pair:
+                build, overhead = float(r["elapsed_build_test"]), float(r["preflight_and_overhead"])
+                if not (math.isfinite(build + overhead) and build > 0 and overhead >= 0):
+                    raise ValueError("invalid hosted timing")
+                times[r["engine"]] = build + overhead
+            result[job].append(round(times["b"] - times["a"], 3))
+    return result
+
+
 class BenchmarkEvidence(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -39,6 +66,19 @@ class BenchmarkEvidence(unittest.TestCase):
         with (DATA / "benchmark-samples.csv").open(newline="") as f:
             for row in csv.DictReader(f):
                 cls.samples[row["experiment"]].append(row)
+
+    def test_hosted_pairs_include_preflight_and_reverse_order(self):
+        path = Path(__file__).parent / "history190/benchmarks/52492616838.csv"
+        with path.open(newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(hosted_deltas(rows), {
+            "162401877040": [5.121, -7.180],  # Three crates
+            "162401877088": [0.565, -0.428],  # Two crates
+        })
+        for change in [dict(job="other"), dict(engine="a"), dict(compilation_events="105"),
+                       dict(preflight_and_overhead="nan")]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                hosted_deltas([*rows[:2], {**rows[2], **change}, *rows[3:]])
 
     def test_installed_comparison_only_exercises_single_selectors(self):
         rows = self.samples["installed40"]

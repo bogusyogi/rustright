@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "rustright",
-  "version": "20261230-behavior-5",
-  "frozen": "20261230-behavior-5 2ce95a8dfa5ba38e8ae987de92383a3a65168dcf49b55a8879a930e31faa5feb",
+  "version": "20261230-behavior-6",
+  "frozen": "20261230-behavior-6 2ce95a8dfa5ba38e8ae987de92383a3a65168dcf49b55a8879a930e31faa5feb",
   "cases": [
     {
       "id": "H001",
@@ -2520,7 +2520,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H139",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H139.go.txt"
+        ],
+        "failure": "H139 behavior failed",
+        "passed": "H139 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H140",
@@ -2719,7 +2738,28 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H145a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145a.current.go.txt",
+          "tools/history190/behavior/H145a.fixed.go.txt",
+          "tools/history190/behavior/H145a.go.txt"
+        ],
+        "failure": "H145a behavior failed",
+        "passed": "H145a behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H145b",
@@ -4631,7 +4671,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H348",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H348.go.txt"
+        ],
+        "failure": "H348 behavior failed",
+        "passed": "H348 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H349",
@@ -4648,7 +4707,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H349",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H349.go.txt"
+        ],
+        "failure": "H349 behavior failed",
+        "passed": "H349 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H349b",
@@ -4665,7 +4743,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H349b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H349b.go.txt"
+        ],
+        "failure": "H349b behavior failed",
+        "passed": "H349b behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H350",

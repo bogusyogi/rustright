@@ -1,0 +1,78 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
+
+// H139 exercises real broker entry point with historical non-Cargo fixture.
+// Compile lane is held by another owner; node workspace must run without it.
+func TestH139(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	oldShared := sharedRoot
+	root := t.TempDir()
+	sharedRoot = func() (string, error) { return root, nil }
+	t.Cleanup(func() { sharedRoot = oldShared })
+	oldHeld := held
+	held = nil
+	t.Cleanup(func() { if held != nil { held.leave() }; held = oldHeld })
+	r := newRepo(t)
+	r.write(".gitignore", "h139-marker.txt\n")
+	r.write("ws/package.json", "{}\n")
+	r.write(".gate.toml", "[[check]]\nid=\"check\"\ncmd=\"echo check\"\nreads=[\".gate.toml\"]\n[workspace.ws]\ndir=\"ws\"\nkind=\"node\"\nextra_reads=[\".gate.toml\"]\nb=[\"echo done > h139-marker.txt\"]\ntests=[]\n")
+	sha := r.commit()
+	cfg, _, err := resolveConfig(r.dir, sha)
+	if err != nil { t.Fatal(err) }
+	if len(cfg.Workspaces) != 1 || cfg.Workspaces[0].Kind != "node" {
+		t.Fatalf("H139: fixture did not resolve as one node workspace: %#v", cfg.Workspaces)
+	}
+	items, err := H139_planChecks(t, r.dir, sha, cfg)
+	if err != nil { t.Fatal(err) }
+	for _, item := range items { H139_cachePut(item, sha) }
+	lane := laneLock()
+	if !lane.acquire() { t.Fatal("H139: could not reserve compile lane") }
+	job := M{"repo": r.dir, "commit": sha, "workspace": "ws", "to": "build", "steps_digest": cfg.digest(), "class_a_ok": true, "deadline": now() + 30}
+	done := make(chan M, 1)
+	go func() { done <- H139_execute(job, t.TempDir()) }()
+    select {
+    case got := <-done:
+        lane.release()
+
+        if str(got,"status")!="pass" { t.Fatal("fixture failed: ",got) }
+        if _, err := os.Stat(filepath.Join(r.dir,"ws","h139-marker.txt")); err != nil { t.Fatal("build command did not run: ",err) }
+    case <-time.After(15*time.Second):
+        lane.release()
+
+        t.Fatal("inconclusive: non-compiling fixture did not finish under lane hold: ", <-done)
+    }
+}
+
+func H139_planChecks(t *testing.T, repo, sha string, cfg *Config) ([]*planItem, error) {
+	t.Helper()
+	v := reflect.ValueOf(planChecks)
+	args := []reflect.Value{reflect.ValueOf(repo), reflect.ValueOf(sha), reflect.ValueOf(cfg)}
+	if v.Type().NumIn() >= 4 { args = append(args, reflect.ValueOf([]string{"ws"})) }
+	if v.Type().NumIn() >= 5 { args = append(args, reflect.ValueOf(false)) }
+	out := v.Call(args)
+	if !out[1].IsNil() { return nil, out[1].Interface().(error) }
+	return out[0].Interface().([]*planItem), nil
+}
+
+func H139_execute(job M, dir string) M {
+	v := reflect.ValueOf(execute)
+	args := []reflect.Value{reflect.ValueOf(job), reflect.ValueOf(dir)}
+	if v.Type().NumIn() == 3 { args = append(args, reflect.ValueOf(func() {})) }
+	return v.Call(args)[0].Interface().(M)
+}
+
+func H139_cachePut(item *planItem, sha string) {
+	v := reflect.ValueOf(cachePut)
+	if v.Type().NumIn() == 7 {
+		v.Call([]reflect.Value{reflect.ValueOf(item.key), reflect.ValueOf("check"), reflect.ValueOf(item.check.ID), reflect.ValueOf(sha), reflect.ValueOf("H139"), reflect.ValueOf(float64(0)), reflect.ValueOf("")})
+		return
+	}
+	v.Call([]reflect.Value{reflect.ValueOf(item.key), reflect.ValueOf("check"), reflect.ValueOf(item.check.ID), reflect.ValueOf(sha), reflect.ValueOf("H139"), reflect.ValueOf(float64(0)), reflect.ValueOf(item.check.Cmd), reflect.ValueOf(item.inputs), reflect.ValueOf(item.extra)})
+}

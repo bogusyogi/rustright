@@ -28,3 +28,12 @@ legion regression check --register tools/history190/behavior/register.json
 ```
 
 H050a instruments the historical queue fixture with a six-second hold after its build step starts. H118a exercises a delayed workspace. H121a requires the specific unused-import compiler diagnostic. Compatibility fixtures run only in temporary Git exports.
+
+## Reading the final results
+
+Of 133 rows, 122 reproduced in RustRight & 10 passed on the earlier revision too. H125a has its own RightKit replay above. The 750 RustRight observations cover 121 applicable cases on Mac & 129 on Dell, each on three revisions. They include the following controls.
+
+* H052a–c, H139, H143, H152, H175a & H349b cover test changes whose prior behavior also passed. H123a covers a rename. H145a's historical non-compiling job already ran while the compile lane was held.
+* H031b & H032 record historical Cargo invocations. The current probes exercise the successor retry selection & chunking logic. H348 tests a fresh toolchain pin and compares one-crate and four-crate reads. H349 starts before the feature isolation repair, when joint builds existed.
+
+Run `python3 tools/test_gate_benchmarks.py` to check the hosted observations from [run 52492616838](https://github.com/bogusyogi/rustright/actions/runs/52492616838). The first build of each job warmed the runner. Including preflight & overhead, three-crate candidate minus control was +5.121 s then −7.180 s. These samples cannot establish the performance of a large publish.
