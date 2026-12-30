@@ -171,13 +171,24 @@ tests = ["git status --porcelain"]
 		}
 	}()
 
-	// Start child build under inherited GATE_ARRIVED=parentNs (< laterAppNs), then release initial holder.
+	// Start child build under inherited GATE_ARRIVED=parentNs (< laterAppNs), wait until its ticket joins the queue, then release initial holder.
 	buildDone := make(chan int, 1)
 	go func() {
 		buildDone <- cliMain([]string{"build", r.dir, "--commit", sha, "--workspace", "child"})
 	}()
 
-	time.Sleep(80 * time.Millisecond)
+	joinDeadline := time.Now().Add(10 * time.Second)
+	for {
+		if entries, err := os.ReadDir(queueDir); err == nil && len(entries) >= 2 {
+			break
+		}
+		if time.Now().After(joinDeadline) {
+			heldInitial = false
+			holder.release()
+			t.Fatal("child build did not join compile-lane queue within 10s")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	heldInitial = false
 	holder.release()
 
