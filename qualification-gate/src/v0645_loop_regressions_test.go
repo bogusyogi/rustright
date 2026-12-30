@@ -344,6 +344,7 @@ edition = "2021"
 [features]
 default = []
 target_feat = []
+dev_feat = []
 extra_feat = []
 `)
 	write("crates/shared/src/lib.rs", "pub fn s() -> u32 { 1 }\n")
@@ -373,6 +374,9 @@ edition = "2021"
 [dependencies]
 helper = { path = "../helper" }
 shared = { path = "../shared", features = ["target_feat"] }
+
+[dev-dependencies]
+shared = { path = "../shared", features = ["target_feat", "dev_feat"] }
 `, leaf))
 		write("crates/"+leaf+"/src/lib.rs", "pub fn run() -> u32 { helper::h() }\n")
 	}
