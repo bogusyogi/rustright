@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.43"
+var version = "0.6.44"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -73,7 +73,8 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           refresh stale Cargo.lock files in the working tree (no compile)
   gate lock [repo] --rightkit [--dry-run] [--timeout S] [--json]
                           refresh RightKit requirements & locks before qualification; --dry-run previews changes
-  gate standard [repo]    run the app standard's rules on a repository (--write-ratchet records P7-P9)
+  gate standard [repo] [--commit SHA] [--write-ratchet]
+                          run the app standard's rules on a repository; --commit SHA checks that commit instead of disk files; --write-ratchet records P7-P9 (not with --commit)
   gate doctor [repo | --set-home PATH]  the toolchain, the disk and the home this gate needs
   gate standin block FOLDER...|unblock|status
                           refuse in a .cargo folder every compile Gate did not start
