@@ -427,7 +427,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			t.Fatal("leaving the ticket of a waiter that died")
 		}
 		a := begin("A", j.envBox)
-		j.awaits("A-build")
+		a.reaches("A-build runs", func() bool { return ran("A-build") })
 
 		// A preflight compiles nothing, so any number run at once, beside a build of their own repository too.
 		const preflights = 6
@@ -487,8 +487,8 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			t.Errorf("a build was ended for waiting in line: %v", state)
 		}
 		letGo(t, holdBuild) // A's compile ends, and the line moves on before its tests
-		j.awaits("A-test")
-		j.awaits("D-build")
+		a.reaches("A-test runs", func() bool { return ran("A-test") })
+		fourth.reaches("D-build runs", func() bool { return ran("D-build") })
 		if !exists(holdTests) {
 			t.Error("A's tests ended before B compiled")
 		}
@@ -577,7 +577,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		d.write("src.txt", "again\n")
 		d.plan(cfg("D2", noHold, noHold))
 		cancelled := begin("B", b)
-		j.awaits("B2-build")
+		cancelled.reaches("B2-build runs", func() bool { return ran("B2-build") })
 		killed := begin("C", c)
 		waiting(t, 1)
 		last := begin("D", d)
@@ -586,7 +586,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 		if cancelled.ends() == 0 {
 			t.Error("a cancelled build ended as a pass")
 		}
-		j.awaits("C2-build")
+		killed.reaches("C2-build runs", func() bool { return ran("C2-build") })
 		// Cargo was ended before it recorded what it compiled: such a unit passed for built in the next build, with test programs of older code.
 		half := filepath.Join(j.buildDir(), "release", "build", j.ownCrate("half"))
 		t.Cleanup(func() { _ = os.RemoveAll(half) })
@@ -629,7 +629,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			c.write("src.txt", "behind a build that fails: "+label+"\n")
 			c.plan(cfg(label+"-behind", noHold, noHold))
 			cut := begin("B", b)
-			j.awaits(label + "-build")
+			cut.reaches(label+"-build runs", func() bool { return ran(label+"-build") })
 			next := begin("C", c)
 			waiting(t, 1)
 			letGo(t, holdB)
@@ -900,7 +900,7 @@ func TestJourneyManyProjectsInOneLine(t *testing.T) {
 			return r
 		}
 		first := holder.start(holder.repo, both...)
-		j.awaits("holder-build")
+		first.reaches("holder-build runs", func() bool { return ran("holder-build") })
 		second := join(later, 1)
 		child := join(inner, 2, "GATE_ARRIVED="+parent) // asked last, as the build a test starts is
 		letGo(t, holdLine)

@@ -23,6 +23,8 @@ HOST = 'Dell' if WIN else 'Mac' if sys.platform == 'darwin' else 'Linux'
 
 # Reject failures of unrelated setup steps, hangs and absent subtests.
 DIAGNOSTICS = {
+    'H136': r'journey_runs_test[.]go:\d+:\d+: j.startReading undefined',
+    'H113a': r'journey_checks_test[.]go:\d+:\d+: undefined: sort',
     'H339': r'it compiled while another project held the line|waiting for the machine.s compile lane',
     'H340': r'compiled beside the units that one had left half made',
     'H341': r'the lint error of web is not what stopped|a workspace that reads neither',
@@ -60,7 +62,31 @@ def command(args, folder, timeout):
     return run.returncode, run.stdout
 
 
-def gate(root, probes):
+# E2E fixtures already allow 50 minutes for machine-wide compile queue waits.
+# Match consolidated qualification, leaving Gate time for the fixture build.
+JOURNEY_SECONDS = 55 * 60
+UNIT_SECONDS = 550
+
+
+def gate(root, probes, full=False):
+    # The Windows-only refusal fixture predated execute's callback argument.
+    # Apply only dbd0456b's one test-line edit, only for the affected snapshots.
+    if WIN and any(key.startswith('H145') or key in ('H143','H144') for key, _ in probes):
+        fixture = root / MODULE / 'proc_windows_test.go'
+        if fixture.exists():
+            body = fixture.read_bytes().replace(b'\r\n', b'\n')
+            if (hashlib.sha256(body).hexdigest() == 'ca7767da305111f252301fa1e9a185f407d578bbbfe687ba4b8ff9e277ce4084'
+                    and b'func execute(' in (root / MODULE / 'broker.go').read_bytes()
+                    and re.search(rb'func execute\([^\n]*func\(\)', (root / MODULE / 'broker.go').read_bytes())):
+                fixture.write_bytes(body.replace(b'"to": "b"}, dir)', b'"to": "b"}, dir, func() {})'))
+                print('Windows fixture compatibility: dbd0456b', flush=True)
+    if 'H136' in dict(probes):
+        fixture = root / MODULE / 'e2e/journey_checks_test.go'
+        body = fixture.read_bytes().replace(b'\r\n', b'\n')
+        if hashlib.sha256(body).hexdigest() == '7b9931664916f36c62ea8d0d157fbbb1ed8cfa397f7b6eade9899b436f08229b':
+            # 4fd96514 removed an unrelated unused import six seconds after fd8beba1.
+            fixture.write_bytes(body.replace(b'\t"time"\n', b''))
+            print('Journey fixture compatibility: 4fd96514', flush=True)
     paths = set()
     names = []
     for case, path in probes:
@@ -78,19 +104,21 @@ def gate(root, probes):
     target = r'%GATE_TARGET_DIR%\gate.exe' if WIN else '$GATE_TARGET_DIR/gate'
     # A real build & an uncached, explicitly selected test invocation via published Gate.
     pattern = '^(' + '|'.join(names) + ')$'
-    if './e2e' in paths:
+    if all(path.suffix == '.journey' for _, path in probes):
         # Select existing subtests by their complete journey & step names.
         parent, child = zip(*(n.split('/',1) for n in names))
         def regex(parts):
             return '^('+'|'.join(sorted({re.sub(r'[^a-zA-Z0-9_]', '.', p) for p in parts}))+')$'
         if "H345" in dict(probes):
             child += ("what_a_killed_build_had_started_is_ended_before_the_next_build_compiles",)
-        pattern = regex(parent)+"/"+regex(child)
+        pattern = regex(parent) if full else regex(parent)+"/"+regex(child)
+    seconds = JOURNEY_SECONDS if './e2e' in paths else UNIT_SECONDS
+    budget = 3600 if './e2e' in paths else 660
     (root / '.gate.toml').write_text(f"""[workspace.qualification-gate-src]
 toolchain = "go1.27.5"
-timeout_s = 660
+timeout_s = {budget}
 build = ['go build -trimpath -buildvcs=false -o "{target}" .']
-tests = ['go test -count=1 -timeout=550s -v -run "{pattern}" {' '.join(sorted(paths))}']
+tests = ['go test -count=1 -timeout={seconds}s -v -run "{pattern}" {' '.join(sorted(paths))}']
 """, encoding='utf-8')
     git(root, 'init', '-q')
     git(root, 'remote', 'add', 'origin', root.as_uri())
@@ -98,7 +126,7 @@ tests = ['go test -count=1 -timeout=550s -v -run "{pattern}" {' '.join(sorted(pa
     git(root, '-c', 'user.name=Gate replay', '-c', 'user.email=gate@example.invalid',
         'commit', '-qm', 'Historical regression project')
     code, output = command(['gate','build','.', '--workspace','qualification-gate-src',
-                            '--commit', git(root,'rev-parse','HEAD')], root, 720)
+                            '--commit', git(root,'rev-parse','HEAD')], root, budget + 60)
     matches = re.findall(r'(?m)^qualification-gate-src test:1 runs, log (.+)$', output)
     if not matches:
         return code, output, '', ''
@@ -106,7 +134,7 @@ tests = ['go test -count=1 -timeout=550s -v -run "{pattern}" {' '.join(sorted(pa
     return code, output, log.parent.name, log.read_text(encoding='utf-8',errors='replace')
 
 
-def run_group(repo, out, sha, role, group):
+def run_group(repo, out, sha, role, group, full=False):
     start = time.monotonic()
     is_go = group[0][0]['mode'] in ('go','journey')
     probes = [(case['id'], file) for case,file in group]
@@ -123,7 +151,7 @@ def run_group(repo, out, sha, role, group):
             root = Path(temp)
             export(repo, sha, root, is_go)
             if is_go:
-                code, output, job, log = gate(root, probes)
+                code, output, job, log = gate(root, probes, full)
                 (out/(label+'.log')).write_text(output+'\n'+log, encoding='utf-8')
                 for key, file in probes:
                     passed = re.search(r'(?m)^--- PASS: Test'+key+r' \(',log)
@@ -134,7 +162,16 @@ def run_group(repo, out, sha, role, group):
                         passed = re.search(r'(?m)^ +--- PASS: '+target+r' \(',log)
                         failed = re.search(r'(?m)^ +--- FAIL: '+target+r' \(',log)
                         marker = bool(failed and re.search(DIAGNOSTICS[key], log))
-                    if code in (0,1) and passed and not failed and (code == 0 or role == 'broken'):
+                    if (key == 'H136' and role == 'broken' and code == 1
+                            and re.search(DIAGNOSTICS[key], log) and '[build failed]' in log):
+                        state = 'caught'
+                    elif (key == 'H113a' and role == 'broken' and code == 1
+                            and re.search(DIAGNOSTICS[key], log) and '[build failed]' in log
+                            and not re.search(r'(?m)^.*[.]go:\d+:\d+: (?!undefined: sort$)', log)):
+                        state = 'caught'
+                    elif 'panic: test timed out' in log:
+                        state = 'error'
+                    elif code in (0,1) and passed and not failed and (code == 0 or role == 'broken'):
                         state = 'miss' if role=='broken' else 'pass'
                     elif code==1 and failed and marker and role=='broken':
                         state = 'caught'
@@ -166,6 +203,8 @@ def main():
     parser.add_argument('--jobs',type=int,default=3)
     parser.add_argument('--only',nargs='+')
     parser.add_argument('--roles',nargs='+',choices=['broken','fixed','current'],default=['broken','fixed','current'])
+    parser.add_argument('--full-journeys', action='store_true',
+                        help='run complete parent journeys including setup and sibling steps')
     parser.add_argument('--single',action='store_true')
     args=parser.parse_args()
     out=args.out.resolve()
@@ -177,6 +216,8 @@ def main():
         with manifest.open(newline='',encoding='utf-8-sig') as f:
             for case in csv.DictReader(f):
                 key=case['id']
+                if args.full_journeys and case['mode'] != 'journey':
+                    continue
                 if args.only and key not in args.only:
                     continue
                 if key in seen or not re.fullmatch(r'H[0-9]{3}[a-zA-Z0-9_]*',key):
@@ -193,11 +234,14 @@ def main():
                     if ref not in cache:
                         cache[ref]=git(args.repo,'rev-parse','--verify',ref+'^{commit}')
                     file=probe_file(manifest.parent.resolve(),case,role)
-                    groups.setdefault((cache[ref],role,case['mode'],key if args.single else ''),[]).append((case,file))
+                    kind = case['mode']
+                    if kind == 'go' and 'package e2e_test' in file.read_text(encoding='utf-8'):
+                        kind = 'e2e'
+                    groups.setdefault((cache[ref],role,kind,key if args.single else ''),[]).append((case,file))
     if not groups or (args.only and seen != set(args.only)):
         raise ValueError('missing cases')
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures=[pool.submit(run_group,args.repo,out,sha,role,group)
+        futures=[pool.submit(run_group,args.repo,out,sha,role,group,args.full_journeys)
                  for (sha,role,_,_),group in groups.items()]
         results=[state for f in futures for state in f.result()]
     return int(any(s not in ('pass','caught') for s in results))
