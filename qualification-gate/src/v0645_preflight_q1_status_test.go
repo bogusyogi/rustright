@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -140,6 +139,18 @@ func TestQ1RustBranchSkipsUnwatchedBlobs(t *testing.T) {
 	}
 }
 
+func TestBuildPreflightHoldHelper(t *testing.T) {
+	inFile, holdFile := os.Getenv("GATE_TEST_IN_FILE"), os.Getenv("GATE_TEST_HOLD_FILE")
+	if inFile == "" {
+		return
+	}
+	_ = os.WriteFile(inFile, []byte("ok"), 0o644)
+	for isFile(holdFile) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	fmt.Println("fp-v1")
+}
+
 func TestBuildPreflightReportsRunningNotWaitingInFolderStatus(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
@@ -164,16 +175,17 @@ func TestBuildPreflightReportsRunningNotWaitingInFolderStatus(t *testing.T) {
 	}
 	defer os.Remove(holdPreflight)
 
-	fpCmd := fmt.Sprintf("sh -c 'echo ok > %q; while [ -f %q ]; do sleep 0.02; done; echo fp-v1'", filepath.ToSlash(inPreflight), filepath.ToSlash(holdPreflight))
-	if runtime.GOOS == "windows" {
-		inEsc := strings.ReplaceAll(inPreflight, "'", "''")
-		holdEsc := strings.ReplaceAll(holdPreflight, "'", "''")
-		fpCmd = fmt.Sprintf("powershell -NoProfile -Command \"Set-Content -LiteralPath '%s' -Value ok; while (Test-Path -LiteralPath '%s') { Start-Sleep -Milliseconds 20 }; Write-Output fp-v1\"", inEsc, holdEsc)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Setenv("GATE_TEST_IN_FILE", inPreflight)
+	t.Setenv("GATE_TEST_HOLD_FILE", holdPreflight)
+	fpCmd := fmt.Sprintf("\"%s\" -test.run=TestBuildPreflightHoldHelper", exe)
 
 	r := newRepo(t)
 	r.write("package.json", "{\"name\":\"status-probe\",\"version\":\"1.0.0\"}\n")
-	r.write(".gate.toml", fmt.Sprintf("fingerprints = [%q]\n\n[workspace.app]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\".gate.toml\"]\nbuild = [\"git status --porcelain\"]\ntests = [\"git status --porcelain\"]\n", fpCmd))
+	r.write(".gate.toml", fmt.Sprintf("env = [\"GATE_TEST_IN_FILE\", \"GATE_TEST_HOLD_FILE\"]\nfingerprints = [%q]\n\n[workspace.app]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\".gate.toml\"]\nbuild = [\"git status --porcelain\"]\ntests = [\"git status --porcelain\"]\n", fpCmd))
 	sha := r.commit()
 
 	a, err := parseArgs([]string{r.dir, "--commit", sha, "--workspace", "app"}, []string{"commit", "workspace"}, nil)
