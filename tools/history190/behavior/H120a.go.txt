@@ -1,0 +1,24 @@
+package main
+
+import "testing"
+
+func TestH120a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	changed, failed := newID(), newID()
+	for id, code := range map[string]int{changed: exitChanged, failed: exitFailed} {
+		state := runState(code)
+		if err := writeJSON(detachFile(id), M{"run_id": id, "route": "build", "state": state, "status": state, "exit_code": code}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := cmdWait([]string{changed, "--timeout", "3"}); got != exitChanged {
+		t.Fatalf("single edited run: %d", got)
+	}
+	if state := runState(exitChanged); state != "changed" {
+		t.Errorf("H120a: edited build reported as %q", state)
+	}
+	if got := cmdWait([]string{failed, changed, "--timeout", "3"}); got != exitFailed {
+		t.Fatalf("H120a: edited build masked a failed build: %d", got)
+	}
+}

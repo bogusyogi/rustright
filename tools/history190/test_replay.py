@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +31,26 @@ class ReplayTests(unittest.TestCase):
                 patch.object(replay, 'run_group', side_effect=run):
             self.assertEqual(replay.main(), 0)
         self.assertCountEqual(groups, [{'H339', 'H341', 'H342'}, {'H340'}])
+
+    def test_revisions_of_one_crate_never_overlap(self):
+        running = threading.Lock()
+        roles = []
+
+        def run(repo, out, sha, role, group, full):
+            self.assertTrue(running.acquire(blocking=False), 'concurrent use of the same crate')
+            try:
+                roles.append(role)
+                # Release the GIL so another worker can attempt to enter.
+                threading.Event().wait(0.05)
+            finally:
+                running.release()
+            return ['caught' if role == 'broken' else 'pass']
+
+        argv = ['replay.py', '--out', str(self.root), '--full-journeys', '--only', 'H339']
+        with patch('sys.argv', argv), patch.object(replay, 'git', return_value='abc'), \
+                patch.object(replay, 'run_group', side_effect=run):
+            self.assertEqual(replay.main(), 0)
+        self.assertCountEqual(roles, ['broken', 'fixed', 'current'])
 
     def test_gate_helpers_have_private_temp_directories(self):
         def inspect(args, folder, timeout, env):

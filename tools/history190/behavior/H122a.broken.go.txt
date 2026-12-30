@@ -1,0 +1,33 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestH122a(t *testing.T) {
+	r := newRepo(t)
+	r.write("src/a.txt", "committed\n")
+	r.write("package.json", `{"name":"ws","private":true}`)
+	r.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+	r.write(".gitignore", "node_modules/\nstarted\n")
+	r.write(".gate.toml", `[workspace.ws]
+dir = "."
+kind = "node"
+extra_reads = ["src"]
+build = ["node -e \"require('fs').writeFileSync('started','x');setTimeout(()=>{},5000)\""]
+`)
+	r.commit()
+	t.Setenv("GATE_HOME", t.TempDir())
+	done := make(chan int, 1)
+	go func() { done <- cliMain([]string{"build", r.dir, "--workspace", "ws"}) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for { if _, err := os.Stat(filepath.Join(r.dir, "started")); err == nil { break }; if time.Now().After(deadline) { t.Fatal("H122a: build marker did not appear") }; time.Sleep(25 * time.Millisecond) }
+	r.write("src/a.txt", "somebody's edit\n")
+	r.write("other.txt", "another edit\n")
+	r.git("add", "-A")
+	r.git("commit", "-q", "-m", "edit while build works")
+	if code := <-done; code != 5 { t.Fatalf("H122a: edited build exit=%d, want 5", code) }
+}

@@ -1,0 +1,47 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestH105(t *testing.T) {
+    // This fixture runs a stub and observes real broker pause callbacks.
+    root, previous := t.TempDir(), sharedRoot
+    sharedRoot = func() (string, error) { return root, nil }
+    t.Cleanup(func(){ sharedRoot = previous })
+    saved := held
+    held = nil
+    defer func(){ leaveLane(); if held != nil { held.leave() }; held = saved }()
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
+	r.write("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/probe\"]\n[profile.release]\nstrip = \"symbols\"\n")
+	r.write("app/Cargo.lock", "version = 4\n\n[[package]]\nname = \"probe\"\nversion = \"0.1.0\"\n")
+	r.write("app/crates/probe/Cargo.toml", "[package]\nname=\"probe\"\nversion=\"0.1.0\"\nedition=\"2021\"\n")
+	r.write("app/crates/probe/src/lib.rs", "pub fn probe() {}\n")
+	r.write(".gate.toml", "[workspace.app]\ndir = \"app\"\nb = [\"cargo clippy --workspace --locked --release\"]\nbuild = [\"cargo build --workspace --locked --release\"]\n")
+	sha := r.commit()
+	bin := t.TempDir()
+	if runtime.GOOS == "windows" {
+		if err := os.WriteFile(filepath.Join(bin, "cargo.cmd"), []byte("@echo off\r\nexit /b 0\r\n"), 0o755); err != nil { t.Fatal(err) }
+	} else {
+		path := filepath.Join(bin, "cargo")
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil { t.Fatal(err) }
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg, _, err := resolveConfig(r.dir, sha)
+	if err != nil || len(cfg.Workspaces) == 0 { t.Fatalf("fixture: native Cargo discovery failed: cfg=%v err=%v", cfg, err) }
+	ws := cfg.Workspaces[0]
+	rkey, err := repoKey(r.dir)
+	if err != nil { t.Fatal(err) }
+	preflight, err := classARun(r.dir, sha, cfg, []string{ws.ID}, false, rkey, t.TempDir(), now()+60)
+	if err != nil || str(preflight, "status") != "pass" { t.Fatalf("fixture: production preflight failed: %v %v", preflight, err) }
+	pauses := 0
+	result := execute(M{"id": "h105", "repo": r.dir, "commit": sha, "workspace": ws.ID, "to": "build", "steps_digest": cfg.digest(), "deadline": now() + 60}, t.TempDir(), func() { pauses++ })
+	if str(result, "status") != "pass" { t.Fatalf("fixture: production build failed: %v", result) }
+	if pauses < 2 { t.Fatalf("H105: compile lane did not release after lint and compile phases: pauses=%d", pauses) }
+}

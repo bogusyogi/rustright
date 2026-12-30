@@ -11,12 +11,24 @@
     "default": "H003.go.txt",
     "older": []
   },
+  "H004": {
+    "default": "H004.go.txt",
+    "older": []
+  },
   "H005": {
     "default": "H005.go.txt",
     "older": []
   },
   "H006": {
     "default": "H006.go.txt",
+    "older": []
+  },
+  "H014": {
+    "default": "H014.go.txt",
+    "older": []
+  },
+  "H027": {
+    "default": "H027.go.txt",
     "older": []
   },
   "H030": {
@@ -46,6 +58,36 @@
         "path": "qualification-gate/src/broker.go",
         "sha256": "13d3081434b647ac55b2038b887d33ba67947fc3a2d726cb005bcdd7a1d10aa3",
         "probe": "H031.go.txt"
+      }
+    ]
+  },
+  "H031b": {
+    "default": "H031b.current.go.txt",
+    "older": [
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "46c351175b6814020ce8e362977e507ddc0b9d561d282b2f6cef8be350a69bbb",
+        "probe": "H031b.go.txt"
+      },
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "13d3081434b647ac55b2038b887d33ba67947fc3a2d726cb005bcdd7a1d10aa3",
+        "probe": "H031b.go.txt"
+      }
+    ]
+  },
+  "H032": {
+    "default": "H032.current.go.txt",
+    "older": [
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "9a5551b8688739a54a24ade7749ab3649a0bcfd4334dadcea1e34c61d3b6e614",
+        "probe": "H032.go.txt"
+      },
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "46c351175b6814020ce8e362977e507ddc0b9d561d282b2f6cef8be350a69bbb",
+        "probe": "H032.go.txt"
       }
     ]
   },
@@ -142,6 +184,14 @@
       }
     ]
   },
+  "H050a": {
+    "default": "H050a.journey",
+    "older": []
+  },
+  "H050b": {
+    "default": "H050b.go.txt",
+    "older": []
+  },
   "H052a": {
     "default": "H052a.current.go.txt",
     "older": [
@@ -229,6 +279,10 @@
     "default": "H072.go.txt",
     "older": []
   },
+  "H074": {
+    "default": "H074.go.txt",
+    "older": []
+  },
   "H076a": {
     "default": "H076a.go.txt",
     "older": []
@@ -283,16 +337,84 @@
       }
     ]
   },
+  "H096": {
+    "default": "H096.go.txt",
+    "older": [
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "881947b8e335e4fd3fb872afadd624142342dc5ce70c819037373f4f10a2a1fb",
+        "probe": "H096.old.go.txt"
+      },
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "be95562c998d9a203be6e53c48f0641244301dcd136ca049fb12b2146df8f79f",
+        "probe": "H096.fixed.go.txt"
+      }
+    ]
+  },
+  "H099": {
+    "default": "H099.go.txt",
+    "older": []
+  },
   "H100": {
     "default": "H100.go.txt",
     "older": []
+  },
+  "H102": {
+    "default": "H102.current.journey",
+    "older": [
+      {
+        "path": "qualification-gate/src/e2e/journey_crates_test.go",
+        "sha256": "d6759049164e9800ffe8af7564564673c86bcf594dcb9b29008a3f20ebec42a3",
+        "probe": "H102.journey"
+      },
+      {
+        "path": "qualification-gate/src/e2e/journey_crates_test.go",
+        "sha256": "5fb57c365720e9b1a31498467e6d8753f7f2b79a6e010b8f8dc2f0009e0e42bd",
+        "probe": "H102.journey"
+      }
+    ]
+  },
+  "H103": {
+    "default": "H103.current.go.txt",
+    "older": [
+      {
+        "path": "qualification-gate/src/e2e/journey_refusals_test.go",
+        "sha256": "33e33180cff6f12cf9eea1243c4aceecc53a03c859c3419ccc9820aef1df7ed1",
+        "probe": "H103.go.txt"
+      },
+      {
+        "path": "qualification-gate/src/e2e/journey_refusals_test.go",
+        "sha256": "54cccf4f021db9f1e514918fd69ea496b15630d70ed7cba68df32adcd9a49d4a",
+        "probe": "H103.go.txt"
+      }
+    ]
   },
   "H104": {
     "default": "H104.go.txt",
     "older": []
   },
+  "H105": {
+    "default": "H105.go.txt",
+    "older": [
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "6f6b7fbe580d6db410c465aa59dddf82c713069081b5e4a36aeb0c9bfb73a125",
+        "probe": "H105.old.go.txt"
+      },
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "2d9106ce8ef6bbfac4f4ec27fd8342541c7308db3e6a661bb6c27e5f884b3fc7",
+        "probe": "H105.fixed.go.txt"
+      }
+    ]
+  },
   "H107": {
     "default": "H107.go.txt",
+    "older": []
+  },
+  "H109a": {
+    "default": "H109a.go.txt",
     "older": []
   },
   "H110a": {
@@ -349,9 +471,62 @@
     "default": "H117a.go.txt",
     "older": []
   },
+  "H118a": {
+    "default": "H118a.journey",
+    "older": []
+  },
+  "H120a": {
+    "default": "H120a.go.txt",
+    "older": []
+  },
   "H121a": {
     "default": "H121a.journey",
     "older": []
+  },
+  "H122a": {
+    "default": "H122a.current.go.txt",
+    "older": [
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "09f3ff62bfe914ba1242ac5857c889290c423ecb8abafb56fd5b12fcbdc348e0",
+        "probe": "H122a.broken.go.txt"
+      },
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "c28fefe6131987ab193e443c36b8c1b12e1faf278be8b6d7f356d47a5e2227d0",
+        "probe": "H122a.go.txt"
+      }
+    ]
+  },
+  "H123a": {
+    "default": "H123a.current.go.txt",
+    "older": [
+      {
+        "path": "qualification-gate/src/e2e/journey_queue_test.go",
+        "sha256": "e2e2365d8d7c9367a7fc5a81c4eddd063d13c2ca54fc8a8f912a2b17b8f96ae3",
+        "probe": "H123a.go.txt"
+      },
+      {
+        "path": "qualification-gate/src/e2e/journey_queue_test.go",
+        "sha256": "5ae51bb29c38cdd220da883f2c50414677552ed8be35c5eeb1a559aa0a007572",
+        "probe": "H123a.go.txt"
+      }
+    ]
+  },
+  "H124a": {
+    "default": "H124a.current.go.txt",
+    "older": [
+      {
+        "path": "qualification-gate/src/cli.go",
+        "sha256": "241fb2d90dbbe01943e30d4ee18d721367520d2890584b94199f56a17351ae23",
+        "probe": "H124a.go.txt"
+      },
+      {
+        "path": "qualification-gate/src/cli.go",
+        "sha256": "93c3c81e780b155058a5864b768a80194b82c9817f9e26595397201856dacc98",
+        "probe": "H124a.go.txt"
+      }
+    ]
   },
   "H131": {
     "default": "H131.current.go.txt",
@@ -435,16 +610,16 @@
       }
     ]
   },
+  "H143": {
+    "default": "H143.go.txt",
+    "older": []
+  },
   "H144": {
     "default": "H144.go.txt",
     "older": []
   },
   "H145": {
     "default": "H145.go.txt",
-    "older": []
-  },
-  "H145a": {
-    "default": "H145a.go.txt",
     "older": []
   },
   "H145b": {
@@ -608,6 +783,10 @@
     "default": "H151.go.txt",
     "older": []
   },
+  "H152": {
+    "default": "H152.go.txt",
+    "older": []
+  },
   "H153": {
     "default": "H153.go.txt",
     "older": []
@@ -660,6 +839,10 @@
   },
   "H168": {
     "default": "H168.go.txt",
+    "older": []
+  },
+  "H170a": {
+    "default": "H170a.go.txt",
     "older": []
   },
   "H171": {
@@ -807,6 +990,25 @@
   "H324": {
     "default": "H324.go.txt",
     "older": []
+  },
+  "H347": {
+    "default": "H347.go.txt",
+    "older": []
+  },
+  "H350": {
+    "default": "H350.go.txt",
+    "older": [
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "13d3081434b647ac55b2038b887d33ba67947fc3a2d726cb005bcdd7a1d10aa3",
+        "probe": "H350.old.go.txt"
+      },
+      {
+        "path": "qualification-gate/src/broker.go",
+        "sha256": "52115406709a1f5b91117eb19156662d253abd69188c81ecff88caa2aff0bb63",
+        "probe": "H350.old.go.txt"
+      }
+    ]
   },
   "H351": {
     "default": "H351.go.txt",

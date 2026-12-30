@@ -1,0 +1,26 @@
+package e2e_test
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// H103 executes only the journey subtest changed by the historical commit.
+// GITHUB_ACTIONS simulates hosted CI on each host.
+// The broken revision skips this rule; fixed revision runs its real Gate build.
+func TestH103(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil { t.Fatal(err) }
+	cmd := exec.Command(exe, "-test.v", "-test.run=^TestJourneyRefusals$/^a_repository_that_also_has_CI_is_built_here_like_any_other$", "-test.timeout=55m")
+	cmd.Env = append(os.Environ(), "GITHUB_ACTIONS=true")
+	out, err := cmd.CombinedOutput()
+	text := string(out)
+	if strings.Contains(text, "--- SKIP: TestJourneyRefusals/") {
+		t.Fatalf("H103: CI-only journey rule was skipped under simulated CI: %s", text)
+	}
+	if err != nil || !strings.Contains(text, "--- PASS: TestJourneyRefusals/") {
+		t.Fatalf("fixture: CI-only journey rule did not run and pass: %v %s", err, text)
+	}
+}

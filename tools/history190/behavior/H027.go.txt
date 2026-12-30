@@ -1,0 +1,23 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestH027(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "go"+exeSuffix), []byte("no program"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ws := Workspace{ID: "go", Dir: ".", Kind: "go", Toolchain: "go1.27.5"}
+	r := newRepo(t)
+	r.write("go.mod", "module example.com/m\ngo 1.27.5\n")
+	cfg := &Config{repo: r.dir, sha: r.commit(), probeOnly: true, Workspaces: []Workspace{ws}, Checks: []Check{{ID: "vet", Dir: ".", Kind: "go"}}}
+	if err := cfg.checkGoPins(); err == nil || !strings.HasSuffix(err.Error(), goSilent) {
+		t.Fatalf("H027: silent Go preflight misclassified: %v", err)
+	}
+}

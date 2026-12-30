@@ -1,0 +1,104 @@
+package e2e_test
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Reproduce a failed Rust workspace followed by a real queued build. The
+// failing part must surrender the lane before later parts are compiled.
+func TestH074(t *testing.T) {
+	j := newJourney(t)
+	j.step("H074 failed part with queued build", func(t *testing.T) {
+		noHold := filepath.Join(j.tmp, "h074-no-hold")
+		holdBuild := filepath.Join(j.tmp, "h074-hold-build")
+		holdTests := filepath.Join(j.tmp, "h074-hold-tests")
+		holdChecks := filepath.Join(j.tmp, "h074-hold-checks")
+		makePlan := func(label, hold string) map[string]any {
+			note := func(name string) string { return stepCmd("step", j.ledger, label+name, "src.txt", "0") }
+			one := func(id string, more map[string]any) map[string]any {
+				more["kind"], more["b"] = "cargo", []string{stepCmd("pass", "cargo")}
+				return space(id, more)
+			}
+			return planOf([]map[string]any{check("ok", note("-check")+" && "+stepCmd("hold", holdChecks), "reads", []string{"src.txt"})},
+				one("ws", map[string]any{"build": []string{note("-build") + " && " + stepCmd("hold", hold)}, "tests": []string{stepCmd("pass")}}),
+				one("more", map[string]any{"build": []string{note("-more")}, "tests": []string{stepCmd("pass")}}))
+		}
+		j.write("src.txt", "A\n")
+		standardStub(j.write)
+		j.plan(makePlan("A", holdBuild))
+		j.commit("H074 warmup project")
+		b := layBox(j.project("repo-H074-B"), "B", noHold, makePlan)
+		c := layBox(j.project("repo-H074-C"), "C", noHold, makePlan)
+		both := []string{"build", "--workspace", "ws", "--workspace", "more"}
+		queue := j.sharedDir("compile-lane.lock.queue")
+		ours := map[string]bool{}
+		begin := func(label string, b *envBox) *run {
+			r := b.startWith(b.asProfile(label), nil, b.repo, both...)
+			ours[strconv.Itoa(r.cmd.Process.Pid)] = true
+			return r
+		}
+		waiting := func(want int) {
+			ok := false
+			for i := 0; i < 120; i++ {
+				tickets, _ := os.ReadDir(queue)
+				count := 0
+				for _, d := range tickets {
+					pid := d.Name()[strings.LastIndex(d.Name(), "-")+1:]
+					if ours[pid] {
+						count++
+					}
+				}
+				if count == want {
+					ok = true
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			if !ok {
+				t.Fatalf("fixture: expected %d queued build(s)", want)
+			}
+		}
+		_, _ = j.held(holdBuild), j.held(holdTests)
+		a := begin("A", j.envBox)
+		j.awaits("A-build")
+
+		plan := makePlan("B3", noHold)
+		spaces := plan["workspaces"].([]map[string]any)
+		spaces[1]["build"] = []string{stepCmd("step", j.ledger, "B3-build", "src.txt", "0") + " && " + stepCmd("fail", "1")}
+		spaces[0]["build"] = []string{stepCmd("step", j.ledger, "B3-later", "src.txt", "0")}
+		b.write("src.txt", "B3\n")
+		b.plan(plan)
+		cut := begin("B", b)
+		waiting(1)
+		cRun := begin("C", c)
+		waiting(2)
+		if err := os.Remove(holdBuild); err != nil {
+			t.Fatal(err)
+		}
+		j.awaits("B3-build")
+		if cut.ends() == 0 {
+			t.Fatal("fixture: failed workspace ended as a pass")
+		}
+		cRun.passes("queued build after failed part")
+		cut.guard.Lock()
+		said := cut.stdout.String()
+		cut.guard.Unlock()
+		if strings.Contains(j.noted(), "B3-later") || !strings.Contains(said, "stopped after more failed: another build waited") {
+			t.Fatalf("H074: failed part kept compiling or omitted incomplete-list report; output=%s notes=%s", said, j.noted())
+		}
+		_ = os.Remove(holdTests)
+		a.passes("lead build")
+	})
+}
+
+func layBox(b *envBox, label, hold string, makePlan func(string, string) map[string]any) *envBox {
+	b.write("src.txt", label+"\n")
+	standardStub(b.write)
+	b.plan(makePlan(label, hold))
+	return b
+}

@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "rustright",
-  "version": "20261230-behavior-2",
-  "frozen": "20261230-behavior-2 844a15ccb80359cac8fb3c2f9162fa2b86766c2b5e9c7e8a3e880e96690024ee",
+  "version": "20261230-behavior-5",
+  "frozen": "20261230-behavior-5 2ce95a8dfa5ba38e8ae987de92383a3a65168dcf49b55a8879a930e31faa5feb",
   "cases": [
     {
       "id": "H001",
@@ -127,7 +127,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H004",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H004.go.txt"
+        ],
+        "failure": "H004 behavior failed",
+        "passed": "H004 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H005",
@@ -216,7 +235,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H014",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H014.go.txt"
+        ],
+        "failure": "H014 behavior failed",
+        "passed": "H014 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H027",
@@ -233,7 +271,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H027",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H027.go.txt"
+        ],
+        "failure": "H027 behavior failed",
+        "passed": "H027 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H030",
@@ -324,7 +381,27 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H031b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H031b.current.go.txt",
+          "tools/history190/behavior/H031b.go.txt"
+        ],
+        "failure": "H031b behavior failed",
+        "passed": "H031b behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H032",
@@ -341,7 +418,27 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H032",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H032.current.go.txt",
+          "tools/history190/behavior/H032.go.txt"
+        ],
+        "failure": "H032 behavior failed",
+        "passed": "H032 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H036",
@@ -654,7 +751,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H050a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H050a.journey"
+        ],
+        "failure": "H050a behavior failed",
+        "passed": "H050a behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H050b",
@@ -671,7 +787,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H050b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H050b.go.txt"
+        ],
+        "failure": "H050b behavior failed",
+        "passed": "H050b behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H052a",
@@ -982,7 +1117,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H074",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H074.go.txt"
+        ],
+        "failure": "H074 behavior failed",
+        "passed": "H074 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H076a",
@@ -1289,7 +1443,28 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H096",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H096.fixed.go.txt",
+          "tools/history190/behavior/H096.go.txt",
+          "tools/history190/behavior/H096.old.go.txt"
+        ],
+        "failure": "H096 behavior failed",
+        "passed": "H096 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H099",
@@ -1306,7 +1481,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H099",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H099.go.txt"
+        ],
+        "failure": "H099 behavior failed",
+        "passed": "H099 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H100",
@@ -1359,7 +1553,27 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H102",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H102.current.journey",
+          "tools/history190/behavior/H102.journey"
+        ],
+        "failure": "H102 behavior failed",
+        "passed": "H102 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H103",
@@ -1376,7 +1590,27 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H103",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H103.current.go.txt",
+          "tools/history190/behavior/H103.go.txt"
+        ],
+        "failure": "H103 behavior failed",
+        "passed": "H103 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H104",
@@ -1429,7 +1663,28 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H105",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H105.fixed.go.txt",
+          "tools/history190/behavior/H105.go.txt",
+          "tools/history190/behavior/H105.old.go.txt"
+        ],
+        "failure": "H105 behavior failed",
+        "passed": "H105 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H107",
@@ -1482,7 +1737,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H109a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H109a.go.txt"
+        ],
+        "failure": "H109a behavior failed",
+        "passed": "H109a behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H110a",
@@ -1789,7 +2063,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H118a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H118a.journey"
+        ],
+        "failure": "H118a behavior failed",
+        "passed": "H118a behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H120a",
@@ -1806,7 +2099,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H120a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H120a.go.txt"
+        ],
+        "failure": "H120a behavior failed",
+        "passed": "H120a behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H121a",
@@ -1859,7 +2171,28 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H122a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H122a.broken.go.txt",
+          "tools/history190/behavior/H122a.current.go.txt",
+          "tools/history190/behavior/H122a.go.txt"
+        ],
+        "failure": "H122a behavior failed",
+        "passed": "H122a behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H123a",
@@ -1876,7 +2209,27 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H123a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H123a.current.go.txt",
+          "tools/history190/behavior/H123a.go.txt"
+        ],
+        "failure": "H123a behavior failed",
+        "passed": "H123a behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H124a",
@@ -1893,7 +2246,27 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H124a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H124a.current.go.txt",
+          "tools/history190/behavior/H124a.go.txt"
+        ],
+        "failure": "H124a behavior failed",
+        "passed": "H124a behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H125a",
@@ -2238,7 +2611,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H143",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H143.go.txt"
+        ],
+        "failure": "H143 behavior failed",
+        "passed": "H143 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H144",
@@ -2327,26 +2719,7 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ],
-      "check": {
-        "test": "behavior_H145a",
-        "command": [
-          "python3",
-          "tools/history190/behavior_case.py",
-          "{case}",
-          "{test}",
-          "{result}"
-        ],
-        "files": [
-          "tools/history190/behavior_case.py",
-          "tools/history190/replay.py",
-          "tools/history190/behavior/variants.json",
-          "tools/history190/behavior/H145a.go.txt"
-        ],
-        "failure": "H145a behavior failed",
-        "passed": "H145a behavior passed",
-        "timeout_seconds": 3600
-      }
+      ]
     },
     {
       "id": "H145b",
@@ -3132,7 +3505,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H152",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H152.go.txt"
+        ],
+        "failure": "H152 behavior failed",
+        "passed": "H152 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H153",
@@ -3440,7 +3832,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H170a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H170a.go.txt"
+        ],
+        "failure": "H170a behavior failed",
+        "passed": "H170a behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H171",
@@ -4184,7 +4595,26 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H347",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H347.go.txt"
+        ],
+        "failure": "H347 behavior failed",
+        "passed": "H347 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H348",
@@ -4211,7 +4641,7 @@
       "expected": "crate features are not merged into joint lint command",
       "observed": "joint lint feature state leaked between crates",
       "entry": "Gate regression H349 in tools/history190/behavior",
-      "broken": "42b9b5d49dbb1695cd15d465a13c4206b135116f",
+      "broken": "bb944f6b0a905f6a927b2db6fc5e5231590b84a3",
       "fixed": "64ab91c76a5b7dc8620a89dcacf0018d611b2dd6",
       "impact": "medium",
       "recurrence": 1,
@@ -4252,7 +4682,27 @@
       "sources": [
         "tools/history190/audit.csv",
         "tools/history190/probes/cases.csv"
-      ]
+      ],
+      "check": {
+        "test": "behavior_H350",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H350.go.txt",
+          "tools/history190/behavior/H350.old.go.txt"
+        ],
+        "failure": "H350 behavior failed",
+        "passed": "H350 behavior passed",
+        "timeout_seconds": 3600
+      }
     },
     {
       "id": "H351",

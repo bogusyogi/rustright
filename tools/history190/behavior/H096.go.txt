@@ -1,0 +1,61 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestH096(t *testing.T) {
+    // The only Cargo on this test's PATH is a target recorder. No crate is compiled.
+    root, previous := t.TempDir(), sharedRoot
+    sharedRoot = func() (string, error) { return root, nil }
+    t.Cleanup(func(){ sharedRoot = previous })
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
+	r.write("app/Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"crates/probe\"]\n[profile.release]\nstrip = \"symbols\"\n")
+	r.write("app/Cargo.lock", "version = 4\n\n[[package]]\nname = \"probe\"\nversion = \"0.1.0\"\n")
+	r.write("app/crates/probe/Cargo.toml", "[package]\nname=\"probe\"\nversion=\"0.1.0\"\nedition=\"2021\"\n")
+	r.write("app/crates/probe/src/lib.rs", "pub fn probe() {}\n")
+	r.write(".gate.toml", "env = [\"RR_PROBE_OUT\"]\n[workspace.app]\ndir = \"app\"\nb = [\"cargo build --workspace --locked --release\"]\nbuild = [\"cargo build --workspace --locked --release\"]\n")
+	sha := r.commit()
+	out := filepath.Join(t.TempDir(), "target.txt")
+	bin := t.TempDir()
+	if runtime.GOOS == "windows" {
+		body := "@echo off\r\nif not \"%RR_PROBE_OUT%\"==\"\" echo %CARGO_BUILD_TARGET%>\"%RR_PROBE_OUT%\"\r\n"
+		if err := os.WriteFile(filepath.Join(bin, "cargo.cmd"), []byte(body), 0o755); err != nil { t.Fatal(err) }
+	} else {
+		body := "#!/bin/sh\nif [ -n \"$RR_PROBE_OUT\" ]; then printf '%s' \"$CARGO_BUILD_TARGET\" > \"$RR_PROBE_OUT\"; fi\n"
+		path := filepath.Join(bin, "cargo")
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil { t.Fatal(err) }
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("RR_PROBE_OUT", out)
+	cfg, _, err := resolveConfig(r.dir, sha)
+	if err != nil || len(cfg.Workspaces) == 0 { t.Fatalf("fixture: native Cargo discovery failed: cfg=%v err=%v", cfg, err) }
+	ws := cfg.Workspaces[0]
+	if len(ws.Build) == 0 || len(ws.B) == 0 { t.Fatalf("fixture: discovery emitted no Cargo build/lint steps: %+v", ws) }
+	rkey, err := repoKey(r.dir)
+	if err != nil { t.Fatal(err) }
+	preflight, err := classARun(r.dir, sha, cfg, []string{ws.ID}, false, rkey, t.TempDir(), now()+60)
+	if err != nil || str(preflight, "status") != "pass" { t.Fatalf("fixture: production preflight failed: %v %v", preflight, err) }
+	saved := held
+    held = nil
+    defer func(){ leaveLane(); if held != nil { held.leave() }; held = saved }()
+    result := execute(M{"id": "h096", "repo": r.dir, "commit": sha, "workspace": ws.ID, "to": "build", "steps_digest": cfg.digest(), "deadline": now() + 60}, t.TempDir(), func() {})
+	if str(result, "status") != "pass" { t.Fatalf("fixture: production build failed: %v", result) }
+	got := strings.TrimSpace(string(mustRead(t, out)))
+	probe, err := exec.Command("rustc", "-vV").Output()
+	if err != nil { t.Fatal(err) }
+	_, host, ok := strings.Cut(string(probe), "\nhost: ")
+	if !ok { t.Fatalf("fixture: rustc did not report host triple: %q", probe) }
+	host, _, _ = strings.Cut(host, "\n")
+	if got != host { t.Fatalf("H096: Cargo target was not machine host triple: got %q want %q", got, host) }
+}
+
+func mustRead(t *testing.T, path string) []byte { t.Helper(); raw, err := os.ReadFile(path); if err != nil { t.Fatal(err) }; return raw }

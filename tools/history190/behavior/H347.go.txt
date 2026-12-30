@@ -1,0 +1,105 @@
+package e2e_test
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// nativeCargoCalls replaces historical cargoCalls, whose old revisions used a
+// POSIX shell and explicitly refused Windows. The generated native subprocess
+// records argv and delegates to real Cargo on both hosts.
+func nativeCargoCalls(t *testing.T, b *envBox) string {
+	t.Helper()
+	real, err := exec.LookPath("cargo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(b.tmp, "cargo-native-shim")
+	calls := filepath.Join(b.tmp, "cargo-calls.log")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(dir, "main.go")
+	shim := filepath.Join(dir, "cargo"+exeExt)
+	body := `package main
+
+import (
+    "os"
+    "os/exec"
+    "path/filepath"
+    "strings"
+)
+
+const calls = %s
+const realCargo = %s
+
+func main() {
+    f, _ := os.OpenFile(calls, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+    if f != nil {
+        _, _ = f.WriteString(os.Getenv("CARGO_TARGET_DIR") + "|" + os.Getenv("CARGO_BUILD_BUILD_DIR") + "|" + strings.Join(os.Args[1:], " ") + "\n")
+        _ = f.Close()
+    }
+    // Keep same edit stimulus semantics as historical recordCargo.
+    // H347 does not provide edits.txt; this branch is inert here.
+    _, _ = os.ReadFile(filepath.Join(filepath.Dir(os.Args[0]), "edits.txt"))
+    c := exec.Command(realCargo, os.Args[1:]...)
+    c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+    if err := c.Run(); err != nil {
+        if e, ok := err.(*exec.ExitError); ok { os.Exit(e.ExitCode()) }
+        os.Exit(1)
+    }
+}
+`
+	body = fmt.Sprintf(body, strconv.Quote(calls), strconv.Quote(real))
+	if err := os.WriteFile(source, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "build", "-trimpath", "-o", shim, source)
+	cmd.Env = os.Environ()
+	if raw, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("native Cargo shim build: %v\n%s", err, raw)
+	}
+	b.env["PATH"] = dir + string(os.PathListSeparator) + b.env["PATH"]
+	return calls
+}
+
+func TestH347(t *testing.T) {
+	requireCargo(t)
+	j := newJourney(t)
+	names := []string{"many_bad", "many_clean", "many_plain", "many_top"}
+	list, asked := "", []string{"build"}
+	for _, name := range names {
+		id := j.ownCrate(name)
+		list, asked = list+", \""+name+"\"", append(asked, "--workspace", id)
+		j.write(name+"/Cargo.toml", crate(id)+either(name == "many_top", "\n[dependencies]\n"+j.ownCrate("many_bad")+" = { path = \"../many_bad\" }\n", ""))
+		j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
+	}
+	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = ["+list[2:]+"]\n"+release)
+	j.write("rust-toolchain.toml", pin)
+	j.write(".gitignore", "target/\n")
+	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
+	calls := nativeCargoCalls(t, j.envBox)
+	j.write("many_bad/src/lib.rs", "pub fn one() -> u32 {\n    return 1;\n}\n")
+	doc := j.ask(1, asked...)
+	for _, name := range names {
+		steps, _ := at(doc, "build", "workspaces", j.ownCrate(name), "steps").([]any)
+		if len(steps) == 0 || fmt.Sprint(at(steps[0], "status")) == "" {
+			t.Fatalf("H347: missing lint result for %s", name)
+		}
+	}
+	var commands []string
+	for _, line := range strings.Split(readText(t, calls), "\n") {
+		if _, args, _ := strings.Cut(line, "|clippy "); args != "" {
+			command, _, _ := strings.Cut(args, " --all-targets")
+			commands = append(commands, command)
+		}
+	}
+	if len(commands) < 2 || !strings.Contains(commands[0], "many_bad") || !strings.Contains(commands[0], "many_clean") || !strings.Contains(commands[1], "many_clean") || !strings.Contains(commands[1], "many_plain") {
+		t.Fatalf("H347: clean crates were not linted together after failed crate: %v", commands)
+	}
+}

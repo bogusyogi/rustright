@@ -1,0 +1,20 @@
+package discover
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestH014(t *testing.T) {
+	files := rustRepo()
+	files[".gate.toml"] = "doc_tests = true\n"
+	doc, _, _ := run(t, files)
+	ordinary := strings.Join(strs(workspace(t, doc, "rk-core")["b"]), "\n")
+	quiet := strings.Join(strs(workspace(t, doc, "rk-log")["b"]), "\n")
+	if !strings.Contains(ordinary, "--no-run") || !strings.Contains(quiet, "--doc") {
+		t.Fatalf("invalid test & library fixtures: %q %q", ordinary, quiet)
+	}
+	if strings.Contains(ordinary, "--doc") {
+		t.Fatalf("H014: extra doctest step alongside test compilation: %s", ordinary)
+	}
+}

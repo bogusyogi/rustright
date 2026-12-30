@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sys
 
+from behavior.rightkit.run import REVISIONS
 from replay import HERE, MODULE, probe_file
 
 FOLDER = HERE / 'behavior'
@@ -20,6 +21,24 @@ def rows(path):
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def validate_rightkit():
+    # The retired preflight cannot contribute a current RustRight pass.
+    folder = FOLDER / 'rightkit'
+    digest = hashlib.sha256((folder / 'H125a.py').read_bytes()).hexdigest()
+    expected = {(host, role) for host in ('Mac', 'Dell') for role in REVISIONS}
+    for record in rows(folder / 'evidence.csv'):
+        key = record['host'], record['role']
+        require(key in expected, 'unexpected RightKit observation')
+        expected.remove(key)
+        require(record['id'] == 'H125a' and record['repo'] == 'RightKit'
+                and record['revision'] == REVISIONS[record['role']]
+                and record['probe'] == digest, 'H125a provenance')
+        require(record['empty'] == 'ok' and record['tracked'] == 'fail'
+                and record['ignored'] == ('fail' if record['role'] == 'broken' else 'ok'),
+                'H125a preflight controls')
+    require(not expected, 'missing RightKit observation')
 
 
 def validate():
@@ -52,6 +71,7 @@ def validate():
                 if c['mode'] in ('go','journey'):
                     require(record['job'], key + ' lacks Gate job')
     require(not actual, 'unexpected evidence')
+    validate_rightkit()
     return cases
 
 

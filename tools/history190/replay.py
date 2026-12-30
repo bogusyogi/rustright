@@ -1,6 +1,8 @@
 """Run revision-specific Gate regression probes without changing a release checkout."""
 import argparse
 import concurrent.futures
+import contextlib
+import threading
 import csv
 import hashlib
 import io
@@ -23,6 +25,7 @@ HOST = 'Dell' if WIN else 'Mac' if sys.platform == 'darwin' else 'Linux'
 
 # Reject failures of unrelated setup steps, hangs and absent subtests.
 DIAGNOSTICS = {
+    'H102': r'the part after it: \[b:1 pass b:2 not-run build:1 not-run\]',
     'H050a': r'over the 5 s wall-clock cap',
     'H116a': r'the lint of clean files, twice: \[pass pass\]',
     'H118a': r'H118a: held workspace hit its step limit',
@@ -205,8 +208,8 @@ def gate(root, probes, full=False):
         if "H345" in dict(probes):
             child += ("what_a_killed_build_had_started_is_ended_before_the_next_build_compiles",)
         pattern = regex(parent) if full else regex(parent)+"/"+regex(child)
-    seconds = 6600 if full else JOURNEY_SECONDS if './e2e' in paths else UNIT_SECONDS
-    budget = 7200 if full else 3600 if './e2e' in paths else 660
+    seconds = JOURNEY_SECONDS if './e2e' in paths else UNIT_SECONDS
+    budget = 3600 if './e2e' in paths else 660
     (root / '.gate.toml').write_text(f"""[workspace.qualification-gate-src]
 toolchain = "go1.27.5"
 timeout_s = {budget}
@@ -342,9 +345,20 @@ def main():
                     groups.setdefault((cache[ref],role,kind,scope),[]).append((case,file))
     if not groups or (args.only and seen != set(args.only)):
         raise ValueError('missing cases')
+    # ownCrate derives the cache namespace from the test name. Overlapping
+    # revisions of one case can replace a previous run's test executable.
+    locks = {key: threading.Lock() for key in seen}
+
+    def replay_one(item):
+        (sha, role, _, _), group = item
+        with contextlib.ExitStack() as stack:
+            for key in sorted(c['id'] for c, _ in group):
+                stack.enter_context(locks[key])
+            return run_group(args.repo, out, sha, role, group, args.full_journeys)
+
+    ordered = sorted(groups.items(), key=lambda item: args.roles.index(item[0][1]))
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures=[pool.submit(run_group,args.repo,out,sha,role,group,args.full_journeys)
-                 for (sha,role,_,_),group in groups.items()]
+        futures=[pool.submit(replay_one, item) for item in ordered]
         results=[state for f in futures for state in f.result()]
     return int(any(s not in ('pass','caught') for s in results))
 

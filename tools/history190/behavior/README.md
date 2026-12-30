@@ -20,7 +20,7 @@ H125a was attributed to a RustRight documentation change. The executable fix bel
 
 ## Full journeys
 
-Run complete parent tests with their sibling steps intact. Each parent gets its own Gate job. A 50-minute queue guard applies to individual waits in the harness. Multiple waits can accumulate within one parent, so the full replay allows 110 minutes inside Gate’s 120-minute budget. Each job has a private temporary directory to keep older cleanup code away from other jobs’ helper programs. The shared compile lane and caches remain in place.
+Run complete parent tests with their sibling steps intact. Each parent gets its own Gate job. A 50-minute queue guard applies to individual waits in the harness. Multiple waits can accumulate within one parent, so each parent has 55 minutes inside Gate’s 60-minute budget. Each job has a private temporary directory to keep older cleanup code away from other jobs’ helper programs. The shared compile lane and caches remain in place.
 
 ```sh
 python3 tools/history190/replay.py --only H339 H340 H341 H342 H343 H344 H345 H346 --roles current --full-journeys --jobs 3 --out /tmp/gate-parents

@@ -1,0 +1,167 @@
+package e2e_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Focused form of TestStagesBuildTwoRepositoriesTakeTurnsInTheLaneAndTestsOverlap:
+// A owns lane; B and C wait; D is cancelled while waiting and immediately
+// re-asked. The re-asked D must retain a real place and eventually compile.
+func TestH152(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("H152 is the Windows queue control")
+	}
+	b := newBox(t)
+	hold := b.held(filepath.Join(b.tmp, "hold-a"))
+	config := func(label, build string) map[string]any {
+		return map[string]any{
+			"checks":     []map[string]any{{"id": "ok", "cmd": stepCmd("pass"), "reads": []string{"src.txt"}}},
+			"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")}, "build": []string{build}, "tests": []string{stepCmd("pass")}}},
+		}
+	}
+	standardStub(b.write)
+	b.write("src.txt", "A\n")
+	b.writeConfig(config("A", stepCmd("step", b.ledger, "A-build", "src.txt", "0")+" && "+stepCmd("hold", hold)))
+	b.commit("lane owner A")
+	makePeer := func(label string) string {
+		t.Helper()
+		dir := filepath.Join(b.tmp, "repo-"+label)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, rel := range []string{"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"} {
+			raw, err := os.ReadFile(filepath.Join(b.repo, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, rel), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "src.txt"), []byte(label+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		build := stepCmd("step", b.ledger, label+"-build", "src.txt", "0")
+		if err := os.WriteFile(filepath.Join(dir, ".gate.toml"), []byte(planTOML(t, config(label, build))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "h152@example.invalid"}, {"config", "user.name", "H152"}, {"add", "-A"}, {"commit", "-qm", label}} {
+			b.gitIn(dir, args...)
+		}
+		return dir
+	}
+	peers := map[string]string{"B": makePeer("B"), "C": makePeer("C"), "D": makePeer("D")}
+	start := func(dir string) *exec.Cmd {
+		c := exec.Command(b.bin, "build", "--workspace", "ws")
+		c.Dir, c.Env = dir, b.envList()
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	all := []*exec.Cmd{}
+	first := start(b.repo)
+	all = append(all, first)
+	defer func() {
+		_ = os.Remove(hold)
+		for _, c := range all {
+			if c.ProcessState == nil {
+				_ = c.Process.Kill()
+			}
+			_ = c.Wait()
+		}
+	}()
+	waitAsked := func(dir string) string {
+		t.Helper()
+		for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			files, _ := filepath.Glob(filepath.Join(b.home, "asked", "*.json"))
+			for _, f := range files {
+				raw, _ := os.ReadFile(f)
+				var rec map[string]any
+				_ = json.Unmarshal(raw, &rec)
+				folder, _ := rec["folder"].(string)
+				if same152(folder, dir) {
+					id, _ := rec["run_id"].(string)
+					if id != "" {
+						return id
+					}
+				}
+			}
+		}
+		t.Fatal("no live build claim for ", dir)
+		return ""
+	}
+	waitEvent := func(label string) {
+		t.Helper()
+		for end := time.Now().Add(50 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			for _, ev := range b.ledgerEvents("") {
+				if ev["label"] == label {
+					return
+				}
+			}
+		}
+		t.Fatal("event never ran: ", label)
+	}
+	waitTicket := func(c *exec.Cmd) {
+        t.Helper()
+        suffix := "-" + strconv.Itoa(c.Process.Pid)
+        for end := time.Now().Add(30*time.Second); time.Now().Before(end); time.Sleep(50*time.Millisecond) {
+            entries, _ := os.ReadDir(b.sharedDir("compile-lane.lock.queue"))
+            for _, entry := range entries {
+                if strings.HasSuffix(entry.Name(), suffix) { return }
+            }
+        }
+        t.Fatal("missing peer ticket ", suffix)
+    }
+    waitEvent("A-build")
+	bcmd := start(peers["B"])
+	all = append(all, bcmd)
+	waitAsked(peers["B"])
+    waitTicket(bcmd)
+	ccmd := start(peers["C"])
+	all = append(all, ccmd)
+	waitAsked(peers["C"])
+    waitTicket(ccmd)
+	dcmd := start(peers["D"])
+	all = append(all, dcmd)
+	did := waitAsked(peers["D"])
+	waitTicket(dcmd)
+	if code, _, errOut := b.gate("cancel", did); code != 0 {
+		t.Fatalf("cancel D: %d %s", code, errOut)
+	}
+	if err := dcmd.Wait(); err == nil {
+		t.Fatal("cancelled D reported pass")
+	}
+	dcmd = start(peers["D"])
+	all = append(all, dcmd)
+	waitAsked(peers["D"])
+    waitTicket(dcmd)
+	_ = os.Remove(hold)
+	for _, c := range []*exec.Cmd{first, bcmd, ccmd, dcmd} {
+        if err := c.Wait(); err != nil { t.Fatal("peer build failed: ", err) }
+    }
+	turns := []string{}
+	for _, ev := range b.ledgerEvents("") {
+		if label, _ := ev["label"].(string); strings.HasSuffix(label, "-build") && !slices.Contains(turns, label) {
+			turns = append(turns, label)
+		}
+	}
+	if !slices.Equal(turns, []string{"A-build", "B-build", "C-build", "D-build"}) {
+		t.Fatalf("H152: re-admitted queue order=%v", turns)
+	}
+}
+
+func same152(a, b string) bool {
+	aa, _ := filepath.Abs(a)
+	bb, _ := filepath.Abs(b)
+	return strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))
+}
