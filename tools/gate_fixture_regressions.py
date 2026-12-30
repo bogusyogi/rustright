@@ -13,7 +13,9 @@ def version_matches():
     cli = (SRC / "cli.go").read_text()
     journey = (SRC / "e2e/journey_machine_test.go").read_text()
     version, = re.findall(r'^var version = "([^"]+)"', cli, re.M)
-    expected, = re.findall(r'strings.HasPrefix\(out, "simple-gate ([^ ]+) "\)', journey)
+    # The second assertion checks the replacement binary, deliberately stamped 9.9.9.
+    journey = journey.split('j.say(0, "version", "--install-bin"', 1)[0]
+    expected, = re.findall(r'strings\.HasPrefix\(out, "simple-gate ([^ ]+) "\)', journey)
     return version == expected
 
 
