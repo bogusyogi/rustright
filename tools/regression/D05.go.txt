@@ -1,0 +1,66 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// A named multi-workspace request performs Class A admission once per batch.
+func TestReplayD05(t *testing.T) {
+	replayStart(t)
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	var toml strings.Builder
+	toml.WriteString("[[check]]\nid = \"chk\"\ncmd = \"git status --porcelain\"\nreads = [\"shared.txt\"]\n\n")
+	const count = 20
+	var names []string
+	for i := range count {
+		id := fmt.Sprintf("ws%02d", i)
+		names = append(names, id)
+		fmt.Fprintf(&toml, "[workspace.%s]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\"shared.txt\"]\nb = [\"git status --porcelain\"]\n\n", id)
+	}
+	r.write("shared.txt", "batch input\n")
+	r.write(".gate.toml", toml.String())
+	sha := r.commit()
+	cfg, _, err := resolveConfig(r.dir, sha)
+	if err != nil {
+		t.Fatalf("config setup failed: %v", err)
+	}
+	rkey, err := repoKey(r.dir)
+	if err != nil {
+		t.Fatalf("repo setup failed: %v", err)
+	}
+	planned, err := planChecks(r.dir, sha, cfg, names, false)
+	if err != nil {
+		t.Fatalf("plan setup failed: %v", err)
+	}
+	for _, item := range planned {
+		cachePut(item.key, "check", rkey+"/"+item.check.ID, sha, "", 0.001, "")
+	}
+	oldRepos, oldOwn := reposRoot, ownDigest
+	reposRoot = "any"
+	planCalls := 0
+	baseDigest := oldOwn()
+	ownDigest = func() string { planCalls++; return baseDigest }
+	t.Cleanup(func() {
+		reposRoot, ownDigest = oldRepos, oldOwn
+		leaveLane()
+		if held != nil {
+			held.leave()
+			held = nil
+		}
+	})
+	args := []string{"build", r.dir, "--commit", sha}
+	for _, id := range names {
+		args = append(args, "--workspace", id)
+	}
+	if code := cliMain(args); code != exitOK {
+		t.Fatalf("batch setup failed: exit %d", code)
+	}
+	if planCalls > 3 {
+		replayMiss(t, "Class A planning repeated per workspace")
+	}
+}

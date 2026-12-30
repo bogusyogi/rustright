@@ -1,0 +1,73 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// TestReplayD08 verifies the observable contract of the
+// history walk. A run with unchanged policy inputs must not execute the full
+// standard reader once per commit. GIT_TRACE2_EVENT counts the Git readers,
+// which is independent of timing and does not alter Gate's code.
+func TestReplayD08(t *testing.T) {
+	replayStart(t)
+	r := newRepo(t)
+	r.write("package.json", `{"devDependencies":{"@rightkit/qa":"1.0.0"},"scripts":{"qa":"rightkit-qa run"}}`)
+	first := r.commit()
+	lines, err := standardCommit(r.dir, first)
+	if err != nil || len(lines) == 0 {
+		t.Fatalf("could not establish Q1 witness: %v %v", lines, err)
+	}
+	keyRE := regexp.MustCompile(`\[q1 ([0-9a-f]{16})\]$`)
+	for _, line := range lines {
+		if m := keyRE.FindStringSubmatch(line); len(m) == 2 {
+			suiteLegacyBaseline[m[1]] = true
+			key := m[1]
+			t.Cleanup(func() { delete(suiteLegacyBaseline, key) })
+		}
+	}
+	r.git("update-ref", "refs/remotes/origin/main", first)
+	for i := 0; i < 12; i++ {
+		// Python is read by the full standard suite on the old revision but is
+		// irrelevant to Q1. This makes each historical tree different without
+		// changing the finding being measured.
+		r.write("tools/helper.py", strings.Repeat("x", i+1))
+		r.commit()
+	}
+	blobTexts.Delete(r.git("rev-parse", "HEAD:package.json"))
+	trace := filepath.Join(t.TempDir(), "git-trace.jsonl")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+	kept := standardKept(r.dir, "HEAD")
+	if len(kept) == 0 {
+		t.Fatalf("unchanged Q1 finding was not retained")
+	}
+	b, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatalf("missing Git trace: %v", err)
+	}
+	catFiles := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		var event struct {
+			Event string   `json:"event"`
+			Argv  []string `json:"argv"`
+		}
+		if json.Unmarshal([]byte(line), &event) == nil &&
+			event.Event == "start" &&
+			strings.Contains(strings.Join(event.Argv, " "), "cat-file") &&
+			strings.Contains(strings.Join(event.Argv, " "), "--batch") {
+			catFiles++
+		}
+	}
+	// The memoized walk has one batch blob reader for the single distinct Q1
+	// tree. The pre-memoized implementation starts one for every commit.
+	if catFiles == 0 {
+		t.Fatal("missing positive-control blob reader")
+	}
+	if catFiles > 1 {
+		replayMiss(t, "Identical policy inputs opened repeated blob readers")
+	}
+}

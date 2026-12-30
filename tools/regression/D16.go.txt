@@ -1,0 +1,18 @@
+package main
+
+import "testing"
+
+func TestReplayD16(t *testing.T) {
+	replayStart(t)
+	files := map[string]bool{"Cargo.toml": true, ".cargo/config.toml": true, "config/shared.toml": true, "src/lib.rs": true}
+	blobs := map[string]string{"Cargo.toml": "manifest", ".cargo/config.toml": "include", "config/shared.toml": "old", "src/lib.rs": "one"}
+	before := cargoGraphInputDigest(files, blobs)
+	blobs["src/lib.rs"] = "two"
+	if before == "" || cargoGraphInputDigest(files, blobs) != before {
+		t.Fatal("source-only edit missed warm graph")
+	}
+	blobs["config/shared.toml"] = "new"
+	if cargoGraphInputDigest(files, blobs) == before {
+		replayMiss(t, "Included configuration edit kept stale graph")
+	}
+}

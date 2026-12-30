@@ -1,0 +1,69 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+type replayD18Registry struct{ published atomic.Bool }
+
+func (s *replayD18Registry) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path != "/ri/gh/rightkit-shell" {
+		return nil, fmt.Errorf("unexpected registry URL path %s", req.URL.Path)
+	}
+	body := `{"vers":"0.9.8","yanked":false}` + "\n"
+	if s.published.Load() {
+		body += `{"vers":"0.9.9","yanked":false}` + "\n"
+	}
+	return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+func TestReplayD18(t *testing.T) {
+	replayStart(t)
+	fixture := new(replayD18Registry)
+	old, reply := http.DefaultClient, stagedJSON
+	http.DefaultClient = &http.Client{Transport: fixture}
+	t.Cleanup(func() { http.DefaultClient = old; stagedJSON = reply })
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write(".gate.toml", "[workspace.app]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\"Cargo.lock\"]\nbuild = [\"echo built\"]\n")
+	r.write("Cargo.lock", `version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "rightkit-shell",
+]
+
+[[package]]
+name = "rightkit-shell"
+version = "0.9.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+`)
+	sha := r.commit()
+	run := func() (int, M) {
+		var doc M
+		stagedJSON = &doc
+		code := cmdPreflight(&parsed{pos: []string{r.dir}, val: map[string][]string{"commit": {sha}, "workspace": {"app"}}, flag: map[string]bool{"json": true}})
+		return code, doc
+	}
+	if code, _ := run(); code != exitOK {
+		t.Fatal("fresh pin control failed")
+	}
+	fixture.published.Store(true)
+	code, doc := run()
+	if r.git("status", "--porcelain") != "" {
+		t.Fatal("preflight changed frozen checkout")
+	}
+	if code == exitOK {
+		replayMiss(t, "Stale frozen dependency admitted after publication")
+	}
+	pins, ok := doc["pins"].(M)
+	if code != exitFailed || !ok || str(pins, "status") != "stale" {
+		t.Fatalf("unexpected failure: exit=%d pins=%v", code, pins)
+	}
+}

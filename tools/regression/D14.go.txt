@@ -1,0 +1,38 @@
+package main
+
+import (
+	"os/exec"
+	"testing"
+	"time"
+)
+
+// The first observer must see a closed signal too. Sending a value before
+// close opens a window in which a second, nonblocking waiter sees nothing.
+func TestReplayD14(t *testing.T) {
+	replayStart(t)
+	c := exec.Command(gitProgram(), "--version")
+	done, err := detachedDone(c, c.Start())
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case _, sent := <-done:
+		if sent {
+			replayMiss(t, "Exit notification consumed by first observer")
+		}
+		if !c.ProcessState.Success() {
+			t.Fatal("child did not exit successfully")
+		}
+	case <-time.After(15 * time.Second):
+		_ = c.Process.Kill()
+		t.Fatal("child did not exit")
+	}
+	select {
+	case _, sent := <-done:
+		if sent {
+			t.Fatal("extra notification")
+		}
+	default:
+		t.Fatal("cleanup did not observe exit")
+	}
+}

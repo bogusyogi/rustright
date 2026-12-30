@@ -1,0 +1,76 @@
+package main
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"testing"
+)
+
+// Check ordering deterministically. A child that happens to lose the race
+// will report the requested nice value even with the historical bug.
+func TestReplayD17(t *testing.T) {
+	n, err := syscall.Getpriority(syscall.PRIO_PROCESS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := os.Getenv("REPLAY_D17_NICE"); want != "" {
+		if strconv.Itoa(n) != want {
+			t.Fatalf("priority %d, expected %s", n, want)
+		}
+		return
+	}
+	replayStart(t)
+	src, err := parser.ParseFile(token.NewFileSet(), "run.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var priority, launch token.Pos
+	for _, decl := range src.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "runLogged" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok || len(call.Args) != 1 {
+				return true
+			}
+			arg, ok := call.Args[0].(*ast.Ident)
+			if !ok || arg.Name != "c" {
+				return true
+			}
+			switch f := call.Fun.(type) {
+			case *ast.Ident:
+				if f.Name == "giveWay" {
+					priority = f.Pos()
+				}
+			case *ast.SelectorExpr:
+				if f.Sel.Name == "start" {
+					launch = f.Pos()
+				}
+			}
+			return true
+		})
+	}
+	if !priority.IsValid() || !launch.IsValid() {
+		t.Fatal("unrecognized process launch")
+	}
+	if priority > launch {
+		replayMiss(t, "Child launch precedes priority adjustment")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	env := stepEnv(nil).with("GATE_LANE", "test", "GATE_KIND", "node", "REPLAY_D17_NICE", strconv.Itoa(min(20, n+10)))
+	code, _, late := runLogged("priority", true, dir, env, filepath.Join(dir, "child.log"), 20, exe, "-test.run=^TestReplayD17$")
+	if code != 0 || late {
+		t.Fatal("priority probe failed")
+	}
+}

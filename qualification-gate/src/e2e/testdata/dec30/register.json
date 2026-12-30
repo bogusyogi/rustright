@@ -85,7 +85,25 @@
       "sources": [
         "Gate 46e4f505",
         "TestLoop01_NestedTestCompileKeepsInheritedArrivalAheadOfLaterApps"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD03",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D03.go.txt"
+        ],
+        "failure": "Later application overtook nested test compilation",
+        "passed": "TestReplayD03 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D04",
@@ -102,7 +120,25 @@
       "sources": [
         "Gate 46e4f505",
         "TestLoop02_StoredPackageSurvivesGateBinaryUpgradeWhileRejectingRuleBreak"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD04",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D04.go.txt"
+        ],
+        "failure": "Valid stored package lost Class A admission after upgrade",
+        "passed": "TestReplayD04 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D05",
@@ -119,7 +155,25 @@
       "sources": [
         "Gate 46e4f505",
         "TestLoop04_MultiWorkspaceExecuteAdmitsClassAOncePerBatch"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD05",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D05.go.txt"
+        ],
+        "failure": "Class A planning repeated per workspace",
+        "passed": "TestReplayD05 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D06",
@@ -136,7 +190,25 @@
       "sources": [
         "Gate 46e4f505",
         "TestLoop05_StandardCommitPersistsSourceBlobVerdictsAcrossProcesses"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD06",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D06.go.txt"
+        ],
+        "failure": "Unchanged Rust source blobs were read again",
+        "passed": "TestReplayD06 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D07",
@@ -153,7 +225,25 @@
       "sources": [
         "Gate 0ceb7199",
         "TestLoop06_IdenticalTreeRebaseRebindsFullReceiptChainWithoutRecompiling"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD07",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D07.go.txt"
+        ],
+        "failure": "Identical-tree build admitted previous commit receipt",
+        "passed": "TestReplayD07 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D08",
@@ -170,7 +260,25 @@
       "sources": [
         "Gate 0ceb7199",
         "TestDistinctPolicyEvaluations"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD08",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D08.go.txt"
+        ],
+        "failure": "Identical policy inputs opened repeated blob readers",
+        "passed": "TestReplayD08 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D09",
@@ -187,7 +295,25 @@
       "sources": [
         "Gate ebe8c793",
         "TestQ1EarlierBytesAreNoRemoval"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD09",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D09.go.txt"
+        ],
+        "failure": "Changed earlier bytes revoked continuous legacy finding",
+        "passed": "TestReplayD09 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D10",
@@ -204,7 +330,25 @@
       "sources": [
         "Gate 4f16b3ce",
         "TestSuiteNestedManifestPlans"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD10",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D10.go.txt"
+        ],
+        "failure": "Valid nested journey rejected by wrong plan",
+        "passed": "TestReplayD10 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D11",
@@ -221,7 +365,25 @@
       "sources": [
         "Gate ed7daa2a",
         "TestAnotherCheckoutCannotEvictAnActiveTest"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD11",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D11.go.txt"
+        ],
+        "failure": "Second checkout evicted active test executable",
+        "passed": "TestReplayD11 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D12",
@@ -238,7 +400,25 @@
       "sources": [
         "Gate 7fbff039",
         "TestOneDirectoryExclusionTracksTheSelectedTree"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD12",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D12.go.txt"
+        ],
+        "failure": "Immediate child source exclusion rejected",
+        "passed": "TestReplayD12 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D13",
@@ -255,7 +435,25 @@
       "sources": [
         "Gate 9ca1f5fd",
         "TestPinFetchIncludesImplicitCargoTargets"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD13",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D13.go.txt"
+        ],
+        "failure": "Staged fetch omitted implicit Cargo targets",
+        "passed": "TestReplayD13 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D14",
@@ -272,7 +470,25 @@
       "sources": [
         "Gate 7f41f710",
         "TestExitBroadcastToLateObservers"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD14",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D14.go.txt"
+        ],
+        "failure": "Exit notification consumed by first observer",
+        "passed": "TestReplayD14 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D15",
@@ -289,7 +505,25 @@
       "sources": [
         "Gate 7f41f710",
         "TestNamedCohortIsolationAtScale"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD15",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D15.go.txt"
+        ],
+        "failure": "Transitive macro feature widening accepted",
+        "passed": "TestReplayD15 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D16",
@@ -306,7 +540,25 @@
       "sources": [
         "Gate 7f41f710",
         "TestGraphInputBoundaries"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD16",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D16.go.txt"
+        ],
+        "failure": "Included configuration edit kept stale graph",
+        "passed": "TestReplayD16 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D17",
@@ -323,7 +575,25 @@
       "sources": [
         "Gate 51ab210e",
         "TestPriorityAtProcessStart"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD17",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D17.go.txt"
+        ],
+        "failure": "Child launch precedes priority adjustment",
+        "passed": "TestReplayD17 passed",
+        "timeout_seconds": 300
+      }
     },
     {
       "id": "D18",
@@ -340,7 +610,25 @@
       "sources": [
         "Gate 199ce544",
         "TestPinPreparationNeverChangesFrozenInputs"
-      ]
+      ],
+      "check": {
+        "test": "TestReplayD18",
+        "command": [
+          "python3",
+          "tools/replay_gate_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/replay_gate_case.py",
+          "tools/regression/result.go.txt",
+          "tools/regression/D18.go.txt"
+        ],
+        "failure": "Stale frozen dependency admitted after publication",
+        "passed": "TestReplayD18 passed",
+        "timeout_seconds": 300
+      }
     }
   ],
   "excluded": [

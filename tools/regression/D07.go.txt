@@ -1,0 +1,118 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func captureReplayD07(t *testing.T, args ...string) (int, M) {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	data := make(chan []byte, 1)
+	go func() { b, _ := io.ReadAll(r); data <- b }()
+	code := cliMain(args)
+	_ = w.Close()
+	os.Stdout = old
+	raw := <-data
+	_ = r.Close()
+	leaveLane()
+	if held != nil {
+		held.leave()
+		held = nil
+	}
+	var doc M
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("invalid Gate JSON: %v", err)
+		}
+	}
+	return code, doc
+}
+
+// An identical-tree rebase rebinds the receipt chain without recompiling the
+// revision-independent build artifact.
+func TestReplayD07(t *testing.T) {
+	replayStart(t)
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	oldRepos := reposRoot
+	reposRoot = "any"
+	t.Cleanup(func() {
+		reposRoot = oldRepos
+		leaveLane()
+		if held != nil {
+			held.leave()
+			held = nil
+		}
+	})
+	r := newRepo(t)
+	marker := filepath.Join(t.TempDir(), "compile-count.log")
+	slashMarker := filepath.ToSlash(marker)
+	r.write("payload.txt", "same tree bytes\n")
+	unixCmd := fmt.Sprintf("sh -c 'echo compiled >> \"%s\" && echo bin > \"$GATE_TARGET_DIR/app.bin\"'", slashMarker)
+	winCmd := fmt.Sprintf("cmd /c \"echo compiled>> \"%s\" && echo bin> \"%%GATE_TARGET_DIR%%\\app.bin\"\"", marker)
+	unixJSON, _ := json.Marshal(unixCmd)
+	winJSON, _ := json.Marshal(winCmd)
+	r.write(".gate.toml", fmt.Sprintf(`[[check]]
+id = "ok"
+cmd = "git status --porcelain"
+reads = ["payload.txt"]
+
+[workspace.app]
+dir = "."
+kind = "node"
+extra_reads = ["payload.txt", ".gate.toml"]
+b = ["git status --porcelain"]
+build = [
+  { systems = ["macos", "linux"], cmd = %s, outputs = ["app.bin"] },
+  { systems = ["windows"], cmd = %s, outputs = ["app.bin"] },
+]
+tests = ["git status --porcelain"]
+`, unixJSON, winJSON))
+	shaA := r.commit()
+	if code := cliMain([]string{"build", r.dir, "--commit", shaA, "--workspace", "app", "--to", "package"}); code != exitOK {
+		t.Fatalf("commit A setup failed: exit %d", code)
+	}
+	if got := strings.Count(readText(marker), "compiled"); got != 1 {
+		t.Fatalf("commit A setup compiled %d times", got)
+	}
+	treeA, err := treeOf(r.dir, shaA)
+	if err != nil {
+		t.Fatalf("tree setup failed: %v", err)
+	}
+	shaB := strings.TrimSpace(r.git("commit-tree", treeA, "-p", shaA, "-m", "rebased identical tree"))
+	r.git("reset", "--hard", shaB)
+	if code, doc := captureReplayD07(t, "stored", r.dir, "--commit", shaB, "--to", "package", "--workspace", "app"); code == exitOK {
+		t.Fatalf("pre-rebind setup unexpectedly accepted commit B: %v", doc)
+	}
+	if code := cliMain([]string{"build", r.dir, "--commit", shaB, "--workspace", "app", "--to", "package"}); code != exitOK {
+		t.Fatalf("commit B setup failed: exit %d", code)
+	}
+	if got := strings.Count(readText(marker), "compiled"); got != 1 {
+		t.Fatalf("identical-tree rebase recompiled build artifact (%d compiles)", got)
+	}
+	code, doc := captureReplayD07(t, "stored", r.dir, "--commit", shaB, "--to", "package", "--workspace", "app")
+	if code != exitOK || str(doc, "status") != "pass" || str(doc, "preflight_digest") == "" || str(doc, "build_digest") == "" || str(doc, "test_digest") == "" {
+		t.Fatalf("receipt chain was not rebound to commit B: exit=%d doc=%v", code, doc)
+	}
+	rkey, _ := repoKey(r.dir)
+	buildOnDisk := readJSON(resultFile(rkey, treeA, "build"))
+	if _, admitted, valid := verifiedPreflight(buildOnDisk, "app", treeA); !valid || str(admitted, "commit") != shaB {
+		if !valid || str(admitted, "commit") != shaA {
+			t.Fatal("unrecognized admission")
+		}
+		replayMiss(t, "Identical-tree build admitted previous commit receipt")
+	}
+}

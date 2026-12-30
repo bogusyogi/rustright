@@ -1,0 +1,17 @@
+package main
+
+import "testing"
+
+func TestReplayD15(t *testing.T) {
+	replayStart(t)
+	tree := func(name, features string) map[string]string {
+		return readDepthFeatureTree("0"+name+" v1.0.0 (/repo/"+name+")|default\n1derive v1.0.0 (proc-macro)|\n2syn v2.0.0|"+features, "normal,build,dev")
+	}
+	a := tree("alpha", "derive")
+	if !compatibleTree(a, tree("beta", "derive")) {
+		t.Fatal("equal transitive host features failed control")
+	}
+	if compatibleTree(a, tree("beta", "derive,full")) {
+		replayMiss(t, "Transitive macro feature widening accepted")
+	}
+}

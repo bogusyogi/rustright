@@ -1,0 +1,74 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// A fresh process reuses unchanged source-blob verdicts after a one-file edit.
+func TestReplayD06(t *testing.T) {
+	replayStart(t)
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n")
+	const fileCount = 60
+	var members []string
+	var lock strings.Builder
+	lock.WriteString("version = 4\n")
+	for i := range fileCount {
+		name := fmt.Sprintf("c%02d", i)
+		dir := "crates/" + name
+		members = append(members, fmt.Sprintf("%q", dir))
+		fmt.Fprintf(&lock, "\n[[package]]\nname = %q\nversion = \"0.1.0\"\n", name)
+		r.write(dir+"/Cargo.toml", fmt.Sprintf("[package]\nname = %q\nversion = \"0.1.0\"\nedition = \"2021\"\n", name))
+		r.write(dir+"/src/lib.rs", fmt.Sprintf("pub fn val_%02d() -> usize { %d }\n", i, i))
+	}
+	r.write("Cargo.toml", "[workspace]\nresolver = \"3\"\nmembers = ["+strings.Join(members, ", ")+"]\n\n[profile.release]\nstrip = \"symbols\"\n")
+	r.write("Cargo.lock", lock.String())
+	c1 := r.commit()
+	if broken, err := standardCommit(r.dir, c1); err != nil || len(broken) != 0 {
+		t.Fatalf("baseline setup failed: broken=%v err=%v", broken, err)
+	}
+	r.write("crates/c00/src/lib.rs", "pub fn val_00() -> usize { 999 }\n")
+	c2 := r.commit()
+	blobTexts = sync.Map{}
+	keptProcessCache = sync.Map{}
+	historyProcessCache = sync.Map{}
+	if broken, err := standardCommit(r.dir, c2); err != nil || len(broken) != 0 {
+		t.Fatalf("edited source setup failed: broken=%v err=%v", broken, err)
+	}
+	_, blobs, err := commitFiles(r.dir, c2)
+	if err != nil {
+		t.Fatalf("blob setup failed: %v", err)
+	}
+	loaded := 0
+	for rel, id := range blobs {
+		if strings.HasSuffix(rel, ".rs") {
+			if _, ok := blobTexts.Load(id); ok {
+				loaded++
+			}
+		}
+	}
+	if loaded > 3 {
+		replayMiss(t, "Unchanged Rust source blobs were read again")
+	}
+	r.write("crates/c01/src/lib.rs", "include!(\"piece.rs\");\npub fn val_01() -> usize { 1 }\n")
+	c3 := r.commit()
+	blobTexts = sync.Map{}
+	broken3, err := standardCommit(r.dir, c3)
+	if err != nil || !slices.ContainsFunc(broken3, func(s string) bool { return strings.HasPrefix(s, "P7 crates/c01/src/lib.rs") }) {
+		t.Fatalf("integrity setup failed: %v (%v)", broken3, err)
+	}
+	r.write("crates/c00/src/lib.rs", "pub fn val_00() -> usize { 1000 }\n")
+	c4 := r.commit()
+	blobTexts = sync.Map{}
+	broken4, err := standardCommit(r.dir, c4)
+	if err != nil || !slices.ContainsFunc(broken4, func(s string) bool { return strings.HasPrefix(s, "P7 crates/c01/src/lib.rs") }) {
+		t.Fatalf("unchanged violation was lost across restart: %v (%v)", broken4, err)
+	}
+}

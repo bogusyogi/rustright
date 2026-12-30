@@ -1,0 +1,42 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestReplayD09(t *testing.T) {
+	replayStart(t)
+	r := newRepo(t)
+	const held = `{"devDependencies":{"@rightkit/qa":"1.0.0"},"scripts":{"qa":"rightkit-qa run"}}`
+	r.write("package.json", held)
+	first := r.commit()
+	lines, err := standardCommit(r.dir, first)
+	if err != nil || len(lines) == 0 {
+		t.Fatalf("could not establish Q1 witness: %v %v", lines, err)
+	}
+	keyRE := regexp.MustCompile(`\[q1 ([0-9a-f]{16})\]$`)
+	for _, line := range lines {
+		if m := keyRE.FindStringSubmatch(line); len(m) == 2 {
+			suiteLegacyBaseline[m[1]] = true
+			key := m[1]
+			t.Cleanup(func() { delete(suiteLegacyBaseline, key) })
+		}
+	}
+	r.git("update-ref", "refs/remotes/origin/main", first)
+	r.write("package.json", strings.Replace(held, "1.0.0", "0.9.0", 1))
+	r.commit()
+	r.write("package.json", held)
+	last := r.commit()
+	r.git("update-ref", "refs/remotes/origin/main", last)
+	final, err := standardCommit(r.dir, last)
+	if err != nil {
+		t.Fatalf("standard commit failed: %v", err)
+	}
+	for _, line := range final {
+		if strings.HasPrefix(line, "Q1 ") {
+			replayMiss(t, "Changed earlier bytes revoked continuous legacy finding")
+		}
+	}
+}
