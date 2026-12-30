@@ -81,8 +81,22 @@ func TestLoop01_NestedTestCompileKeepsInheritedArrivalAheadOfLaterApps(t *testin
 	t.Setenv("GATE_ARRIVED", parentStr)
 	arrived = arrival(base, parentStr)
 
+	eventsFile := filepath.Join(t.TempDir(), "lane-order.log")
+	slashEvents := filepath.ToSlash(eventsFile)
+	appendEvent := func(ev string) {
+		f, err := os.OpenFile(eventsFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err == nil {
+			_, _ = f.WriteString(ev + "\n")
+			_ = f.Close()
+		}
+	}
+	unixB1, _ := json.Marshal(fmt.Sprintf("sh -c 'echo child-build >> %q; true cargo build --release'", slashEvents))
+	winB1, _ := json.Marshal(fmt.Sprintf("cmd /c \"echo child-build>> \"%s\" & rem cargo build --release\"", eventsFile))
+	unixB2, _ := json.Marshal(fmt.Sprintf("sh -c 'echo child-test-compile >> %q; true cargo test --release --no-run'", slashEvents))
+	winB2, _ := json.Marshal(fmt.Sprintf("cmd /c \"echo child-test-compile>> \"%s\" & rem cargo test --release --no-run\"", eventsFile))
+
 	r := newRepo(t)
-	r.write(".gate.toml", `[[check]]
+	r.write(".gate.toml", fmt.Sprintf(`[[check]]
 id = "ok"
 cmd = "git status --porcelain"
 reads = [".gate.toml"]
@@ -91,9 +105,14 @@ reads = [".gate.toml"]
 dir = "."
 kind = "node"
 extra_reads = [".gate.toml"]
-b = ["echo cargo build --release", "echo cargo test --release --no-run"]
+b = [
+  { systems = ["macos", "linux"], cmd = %s },
+  { systems = ["windows"], cmd = %s },
+  { systems = ["macos", "linux"], cmd = %s },
+  { systems = ["windows"], cmd = %s },
+]
 tests = ["git status --porcelain"]
-`)
+`, unixB1, winB1, unixB2, winB2))
 	sha := r.commit()
 
 	// Pre-pass preflight so build enters Stage 2 compile directly.
@@ -126,14 +145,6 @@ tests = ["git status --porcelain"]
 		}
 	}()
 
-	var mu sync.Mutex
-	var events []string
-	record := func(ev string) {
-		mu.Lock()
-		events = append(events, ev)
-		mu.Unlock()
-	}
-
 	// Background goroutine simulating the later app waiting for its ticket turn on compile-lane.lock.
 	laterDone := make(chan struct{})
 	go func() {
@@ -149,10 +160,10 @@ tests = ["git status --porcelain"]
 				}
 			}
 			if !olderWaiting && appLane.acquire() {
-				record("later-app")
+				appendEvent("later-app")
 				laterTicket.discardTicket()
 				laterTicketHeld = false
-				time.Sleep(150 * time.Millisecond)
+				time.Sleep(80 * time.Millisecond)
 				appLane.release()
 				return
 			}
@@ -163,9 +174,7 @@ tests = ["git status --porcelain"]
 	// Start child build under inherited GATE_ARRIVED=parentNs (< laterAppNs), then release initial holder.
 	buildDone := make(chan int, 1)
 	go func() {
-		code := cliMain([]string{"build", r.dir, "--commit", sha, "--workspace", "child"})
-		record("child-finished")
-		buildDone <- code
+		buildDone <- cliMain([]string{"build", r.dir, "--commit", sha, "--workspace", "child"})
 	}()
 
 	time.Sleep(80 * time.Millisecond)
@@ -177,8 +186,9 @@ tests = ["git status --porcelain"]
 	if code != exitOK {
 		t.Fatalf("child build failed with exit %d", code)
 	}
-	if !slices.Equal(events, []string{"child-finished", "later-app"}) {
-		t.Fatalf("nested test-compile lost inherited GATE_ARRIVED queue place to a later app arrival: order=%v (want [child-finished later-app])", events)
+	events := strings.Fields(readText(eventsFile))
+	if !slices.Equal(events, []string{"child-build", "child-test-compile", "later-app"}) {
+		t.Fatalf("nested test-compile lost inherited GATE_ARRIVED queue place to a later app arrival: order=%v (want [child-build child-test-compile later-app])", events)
 	}
 }
 
