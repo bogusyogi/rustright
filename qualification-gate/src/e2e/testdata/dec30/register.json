@@ -1,0 +1,378 @@
+{
+  "schema": 1,
+  "project": "rustright",
+  "version": "20261230-1",
+  "frozen": "20261230-1 dabcfa5ad74876acba9a929b6f52ad3b22ca0c178226d4c852be4336502561bf",
+  "cases": [
+    {
+      "id": "D01",
+      "cause": "Journey pinned the previous CLI version",
+      "platform": "any",
+      "trigger": "Bump Gate version",
+      "expected": "Journey accepts the shipped version",
+      "observed": "Machine journey rejected the CLI",
+      "entry": "gate version",
+      "broken": "b9050a5262f8e28f568404b03bc72a4e63ba0c3b",
+      "fixed": "f6d7fd9b0944c8af773794733a92a606f9eb47b8",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate f6d7fd9b",
+        "TestLoop07_CLIVersionMatchesJourneyMachineVersionAssertion"
+      ],
+      "check": {
+        "test": "version_matches",
+        "command": [
+          "python3",
+          "tools/gate_fixture_regressions.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/gate_fixture_regressions.py"
+        ],
+        "failure": "journey version mismatch",
+        "passed": "journey version matches",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "D02",
+      "cause": "Web fixture tracked generated pnpm state",
+      "platform": "any",
+      "trigger": "Build with pnpm 11",
+      "expected": "Generated state leaves checkout clean",
+      "observed": "Web build reported changed files",
+      "entry": "TestL171RealWebBuildAndFailurePropagation",
+      "broken": "0ceb719935800ed2099842b308630fa1da55fdf0",
+      "fixed": "46e4f5056d5e81cba30ae46b96910313402ba613",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 46e4f505",
+        "TestLoop08_WebWorkspaceGitignoreIsolatesPnpm11WorkspaceStateFiles"
+      ],
+      "check": {
+        "test": "web_state_ignored",
+        "command": [
+          "python3",
+          "tools/gate_fixture_regressions.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/gate_fixture_regressions.py"
+        ],
+        "failure": "pnpm state visible",
+        "passed": "pnpm state isolated",
+        "timeout_seconds": 30
+      }
+    },
+    {
+      "id": "D03",
+      "cause": "Nested compilation lost its original arrival",
+      "platform": "any",
+      "trigger": "Queue another app during tests",
+      "expected": "Child retains arrival",
+      "observed": "Later app overtook test compilation",
+      "entry": "compile lane",
+      "broken": "0ceb719935800ed2099842b308630fa1da55fdf0",
+      "fixed": "46e4f5056d5e81cba30ae46b96910313402ba613",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 46e4f505",
+        "TestLoop01_NestedTestCompileKeepsInheritedArrivalAheadOfLaterApps"
+      ]
+    },
+    {
+      "id": "D04",
+      "cause": "Binary digest invalidated stored standard proof",
+      "platform": "any",
+      "trigger": "Upgrade Gate with stored package",
+      "expected": "Revalidate current rules read-only",
+      "observed": "Valid package unavailable after upgrade",
+      "entry": "gate stored",
+      "broken": "0ceb719935800ed2099842b308630fa1da55fdf0",
+      "fixed": "46e4f5056d5e81cba30ae46b96910313402ba613",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 46e4f505",
+        "TestLoop02_StoredPackageSurvivesGateBinaryUpgradeWhileRejectingRuleBreak"
+      ]
+    },
+    {
+      "id": "D05",
+      "cause": "Batch admission repeated per workspace",
+      "platform": "any",
+      "trigger": "Select many workspaces",
+      "expected": "Plan checks once per batch",
+      "observed": "Repeated Class A planning",
+      "entry": "buildAndTest",
+      "broken": "0ceb719935800ed2099842b308630fa1da55fdf0",
+      "fixed": "46e4f5056d5e81cba30ae46b96910313402ba613",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 46e4f505",
+        "TestLoop04_MultiWorkspaceExecuteAdmitsClassAOncePerBatch"
+      ]
+    },
+    {
+      "id": "D06",
+      "cause": "Source verdicts lived only in process",
+      "platform": "any",
+      "trigger": "Run standard in a new process",
+      "expected": "Reuse unchanged blob verdicts",
+      "observed": "Repeated source scan",
+      "entry": "gate standard",
+      "broken": "0ceb719935800ed2099842b308630fa1da55fdf0",
+      "fixed": "46e4f5056d5e81cba30ae46b96910313402ba613",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 46e4f505",
+        "TestLoop05_StandardCommitPersistsSourceBlobVerdictsAcrossProcesses"
+      ]
+    },
+    {
+      "id": "D07",
+      "cause": "Preflight receipt retained old commit identity",
+      "platform": "any",
+      "trigger": "Rebase identical tree",
+      "expected": "Rebind receipt chain without compile",
+      "observed": "Repeated preflight on rebase",
+      "entry": "gate build",
+      "broken": "ebe8c793126f87af97205b487f839eb4cbdaff99",
+      "fixed": "0ceb719935800ed2099842b308630fa1da55fdf0",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 0ceb7199",
+        "TestLoop06_IdenticalTreeRebaseRebindsFullReceiptChainWithoutRecompiling"
+      ]
+    },
+    {
+      "id": "D08",
+      "cause": "History repeated policy work for identical inputs",
+      "platform": "any",
+      "trigger": "Change only documentation then policy",
+      "expected": "Evaluate each distinct policy tree once",
+      "observed": "Repeated Q1 evaluation",
+      "entry": "standardKept",
+      "broken": "ebe8c793126f87af97205b487f839eb4cbdaff99",
+      "fixed": "0ceb719935800ed2099842b308630fa1da55fdf0",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 0ceb7199",
+        "TestDistinctPolicyEvaluations"
+      ]
+    },
+    {
+      "id": "D09",
+      "cause": "History compared exact bytes for older findings",
+      "platform": "any",
+      "trigger": "Restore baseline version after older version",
+      "expected": "Preserve continuously present finding",
+      "observed": "Existing legacy QA refused",
+      "entry": "standardKept",
+      "broken": "11f0d2796303016493ae0dbbc240ea8ceab46616",
+      "fixed": "ebe8c793126f87af97205b487f839eb4cbdaff99",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate ebe8c793",
+        "TestQ1EarlierBytesAreNoRemoval"
+      ]
+    },
+    {
+      "id": "D10",
+      "cause": "Nested QA used root plan",
+      "platform": "any",
+      "trigger": "Validate nested journey",
+      "expected": "Use owning plan",
+      "observed": "Wrong nested QA resolution",
+      "entry": "suiteStandard",
+      "broken": "3f108e61c98440852b08706d12b310522168997d",
+      "fixed": "4f16b3cef3b8490cfccf9d6c4ece2afce6030517",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 4f16b3ce",
+        "TestSuiteNestedManifestPlans"
+      ]
+    },
+    {
+      "id": "D11",
+      "cause": "Compile completion released live unit protection",
+      "platform": "any",
+      "trigger": "Evict across checkouts during tests",
+      "expected": "Protect running executable",
+      "observed": "Live test executable evicted",
+      "entry": "shared Cargo cache",
+      "broken": "63d0d28ad03e7712d66c43cfa24ec89c8270cb2c",
+      "fixed": "ed7daa2a349bd86e2857ef6ba850f142f00f16fb",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate ed7daa2a",
+        "TestAnotherCheckoutCannotEvictAnActiveTest"
+      ]
+    },
+    {
+      "id": "D12",
+      "cause": "Manifest check could not scope immediate child exclusions",
+      "platform": "any",
+      "trigger": "Edit one child source",
+      "expected": "Keep unrelated manifest checks warm",
+      "observed": "Catalogue checks reran on source edits",
+      "entry": "preflight",
+      "broken": "c13d3c66be5f8c55a0e3b2dad99f9f23a876afc7",
+      "fixed": "7fbff039d5b70b74bc7e13a4acf497c2693e5c10",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 7fbff039",
+        "TestOneDirectoryExclusionTracksTheSelectedTree"
+      ]
+    },
+    {
+      "id": "D13",
+      "cause": "Staging omitted inferred targets",
+      "platform": "any",
+      "trigger": "Refresh lock with implicit tests",
+      "expected": "Discover all implicit targets",
+      "observed": "Offline fetch lacked targets",
+      "entry": "gate lock",
+      "broken": "7f41f710065c2ad6698ec0f476da2f481de7f1d1",
+      "fixed": "9ca1f5fd9670d5f320a4b24a07dc9d46fd3c74e7",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 9ca1f5fd",
+        "TestPinFetchIncludesImplicitCargoTargets"
+      ]
+    },
+    {
+      "id": "D14",
+      "cause": "Process completion used a consumable signal",
+      "platform": "any",
+      "trigger": "Observe exit from caller and cleanup",
+      "expected": "All observers receive the same result",
+      "observed": "Cleanup missed child exit",
+      "entry": "observeExit",
+      "broken": "9fc2078afa3e853a4fd7bff61fcd68baec34de46",
+      "fixed": "7f41f710065c2ad6698ec0f476da2f481de7f1d1",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 7f41f710",
+        "TestExitBroadcastToLateObservers"
+      ]
+    },
+    {
+      "id": "D15",
+      "cause": "Feature equivalence lost transitive differences",
+      "platform": "any",
+      "trigger": "Batch crates with conflicting shared features",
+      "expected": "Separate incompatible graphs",
+      "observed": "Widened shared features",
+      "entry": "packCohorts",
+      "broken": "9fc2078afa3e853a4fd7bff61fcd68baec34de46",
+      "fixed": "7f41f710065c2ad6698ec0f476da2f481de7f1d1",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 7f41f710",
+        "TestNamedCohortIsolationAtScale"
+      ]
+    },
+    {
+      "id": "D16",
+      "cause": "Graph reuse ignored external configuration includes",
+      "platform": "any",
+      "trigger": "Edit included Cargo configuration",
+      "expected": "Recompute graph",
+      "observed": "Stale feature graph",
+      "entry": "cargoGraphInputDigest",
+      "broken": "9fc2078afa3e853a4fd7bff61fcd68baec34de46",
+      "fixed": "7f41f710065c2ad6698ec0f476da2f481de7f1d1",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 7f41f710",
+        "TestGraphInputBoundaries"
+      ]
+    },
+    {
+      "id": "D17",
+      "cause": "Priority set after launch",
+      "platform": "macos",
+      "trigger": "Run fast child on macOS",
+      "expected": "Set priority before exec",
+      "observed": "Child ran before adjustment",
+      "entry": "waitStep",
+      "broken": "6660388571dbf6e5005158beec3a678668d50965",
+      "fixed": "51ab210e37a4aaf6392ab7cc430d80d21c2d637d",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 51ab210e",
+        "TestPriorityAtProcessStart"
+      ]
+    },
+    {
+      "id": "D18",
+      "cause": "Stale RightKit pins admitted",
+      "platform": "any",
+      "trigger": "Build with stale frozen inputs",
+      "expected": "Reject without edits",
+      "observed": "Stale qualification inputs",
+      "entry": "gate build",
+      "broken": "51ab210e37a4aaf6392ab7cc430d80d21c2d637d",
+      "fixed": "199ce5445fd1f954ca93e9e392d1d7e39f2eac16",
+      "impact": "high",
+      "recurrence": 1,
+      "sources": [
+        "Gate 199ce544",
+        "TestPinPreparationNeverChangesFrozenInputs"
+      ]
+    }
+  ],
+  "excluded": [
+    {
+      "id": "operations",
+      "reason": "Branch ownership, agent handoffs and published installation state are operational."
+    },
+    {
+      "id": "consumer",
+      "reason": "RightKit publisher, consumer migrations and 54 cross-repository clusters need their own source trees."
+    }
+  ],
+  "unknown": [
+    {
+      "id": "wall",
+      "reason": "108 mixed wait/work cases below independent limits. No wall alert repair revision."
+    },
+    {
+      "id": "width",
+      "reason": "Failed 30-crate controls and missing matched 100-crate control. No isolated Gate fix."
+    },
+    {
+      "id": "resolver",
+      "reason": "TestLoop03_CargoCohortTargetQueryExcludesHostBuildDepFeatureSplit covers resolver split. No established broken/fixed pair."
+    },
+    {
+      "id": "scope",
+      "reason": "TestLoop09_ScopedPreflightAndCheckIsolateUntouchedSiblings covers sibling isolation. No isolated pair."
+    },
+    {
+      "id": "host",
+      "reason": "No controlled host evidence for ledger growth, CI costs, publication latency or app parity."
+    }
+  ]
+}

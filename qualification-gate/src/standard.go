@@ -983,12 +983,12 @@ func standardKept(repo, sha string) map[string]bool {
 		m, _ := v.(map[string]bool)
 		return m
 	}
-	result := standardKeptImpl(repo, sha)
+	result := standardKeptImpl(repo, sha, q1LinesAt)
 	keptProcessCache.Store(key, result)
 	return result
 }
 
-func standardKeptImpl(repo, sha string) map[string]bool {
+func standardKeptImpl(repo, sha string, evaluate func(func(string) string, string, map[string]bool) map[string]bool) map[string]bool {
 	tip := sha
 	if !commitExists(repo, sha) {
 		tip = "HEAD" // a tree of the files on disk lies on it
@@ -1097,7 +1097,7 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 			for idx := range work {
 				ci := distinct[idx]
 				reader := &blobReader{repo: repo, blobs: ci.blobs}
-				lines := q1LinesAt(reader.read, repoSlug, ci.files)
+				lines := evaluate(reader.read, repoSlug, ci.files)
 				reader.close()
 				if reader.err != nil {
 					lines = nil
