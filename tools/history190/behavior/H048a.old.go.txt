@@ -1,0 +1,50 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestH048a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	owner := exec.Command("sleep", "60")
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Process.Kill()
+	ownerStart := leaderStart(owner.Process.Pid)
+	if ownerStart == "" {
+		t.Fatal("H048a: could not read owner start time")
+	}
+	step := exec.Command("sleep", "60")
+	step.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := step.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = step.Wait(); close(ended) }()
+	defer step.Process.Kill()
+	const id = "01-run"
+	if err := os.MkdirAll(filepath.Dir(stepsOf(id)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appendLine(stepsOf(id), fmt.Sprintf("%d %s", step.Process.Pid, leaderStart(step.Process.Pid)))
+	if err := writeJSON(p("running", id+".json"), M{"run_id": id, "folder": "x", "pid": owner.Process.Pid, "pid_start": "stale-" + ownerStart}); err != nil {
+		t.Fatal(err)
+	}
+	liveRuns("running")
+	select {
+	case <-ended:
+		if isFile(stepsOf(id)) {
+			t.Fatal("H048a: cleanup ended child without removing its step record")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("H048a: recycled PID left orphan child running")
+	}
+}

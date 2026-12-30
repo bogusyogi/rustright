@@ -1,0 +1,16 @@
+package main
+
+import "testing"
+
+func TestH186a(t *testing.T) {
+	r := newRepo(t)
+	r.write(".gate.toml", "[[check]]\nid = \"a\"\ncmd = \"true\"\n[ci]\nworkflow = \"ci.yml\"\n")
+	sha := r.commit()
+	for _, tc := range []struct{ branch, want string }{{"claude/one-crate", "claude/one-crate"}, {"main", "main"}} {
+		r.git("update-ref", "refs/remotes/origin/"+tc.branch, sha)
+		_, got, err := dispatchWorkflow(r.dir, sha)
+		if err != nil || got != tc.want {
+			t.Fatalf("H186a: dispatch ref %q = %q, err=%v; want %q", tc.branch, got, err, tc.want)
+		}
+	}
+}

@@ -1,0 +1,33 @@
+package main
+
+import (
+	"io"
+	"os"
+	"strings"
+	"testing"
+)
+
+func h164CurrentCLI(args ...string) (int, string) {
+	oldOut, oldErr := os.Stdout, os.Stderr
+	rOut, wOut, _ := os.Pipe(); rErr, wErr, _ := os.Pipe()
+	os.Stdout, os.Stderr = wOut, wErr
+	code := cliMain(args)
+	_ = wOut.Close(); _ = wErr.Close(); os.Stdout, os.Stderr = oldOut, oldErr
+	out, _ := io.ReadAll(rOut); errOut, _ := io.ReadAll(rErr)
+	return code, string(out) + string(errOut)
+}
+
+func TestH164(t *testing.T) {
+	oldRoot := reposRoot
+	reposRoot = "any"
+	t.Cleanup(func() { reposRoot = oldRoot; if held != nil { held.leave(); held = nil } })
+	t.Setenv("GATE_HOME", t.TempDir()); ensureHome()
+	r := newRepo(t)
+	r.write("input.txt", "probe\n")
+	r.write(".gate.toml", "[workspace.ws]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\"input.txt\"]\nbuild = [\"true\"]\ntests = []\n")
+	sha := r.commit(); beside := t.TempDir(); r.git("worktree", "add", "-q", "--detach", beside)
+	code, said := h164CurrentCLI("build", beside, "--commit", sha, "--workspace", "ws", "--json")
+	if code != exitUsage || !strings.Contains(said, "worktree: builds run only in the main checkout") {
+		t.Fatalf("H164: build in linked worktree was not refused before execution: exit=%d output=%s", code, said)
+	}
+}

@@ -1,0 +1,29 @@
+package e2e_test
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestH324(t *testing.T) {
+	j := newJourney(t)
+	j.write("src.txt", "fixture\n")
+	w := space("demo-e2e", map[string]any{"kind": "node", "build": []string{stepCmd("pass")}})
+	j.plan(planOf(nil, w))
+	j.commit("build alone")
+	said := j.say(0, "build", "--workspace", "demo-e2e")
+	if !strings.Contains(said, "workspace demo-e2e: pass") {
+		t.Fatal(said)
+	}
+	w["tests"] = []string{stepCmd("pass")}
+	j.plan(planOf(nil, w))
+	j.commit("with tests")
+	control := j.say(0, "build", "--workspace", "demo-e2e")
+	const marker = "tests: not run: Gate only builds this workspace"
+	if strings.Contains(control, marker) {
+		t.Fatal(control)
+	}
+	if !strings.Contains(said, marker) {
+		t.Fatalf("H324: pass did not disclose tests omitted: %s", said)
+	}
+}

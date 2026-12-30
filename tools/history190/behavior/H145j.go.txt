@@ -1,0 +1,35 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestH145j(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	marker := `sh -c 'printf x > "$GATE_TARGET_DIR/began"'`
+	if runtime.GOOS == "windows" {
+		marker = `cmd /c "echo x>%GATE_TARGET_DIR%\\began"`
+	}
+	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\ndir = \"web\"\nkind = \"node\"\nb = [%q, \"gate-h145j-no-such-program\"]\n", marker))
+	r.write("web/package.json", `{"name":"h145j","private":true}`)
+	r.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+	sha := r.commit()
+	if code := cliMain([]string{"preflight", r.dir, "--json"}); code != exitOK {
+		t.Fatalf("H145j: preflight failed before build: %d", code)
+	}
+	if code := cliMain([]string{"build", r.dir, "--commit", sha, "--workspace", "app", "--json"}); code == exitOK {
+		t.Fatal("H145j: build with missing program was accepted")
+	}
+	rkey, err := repoKey(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(outputsDir(rkey, "app"), "began")); err == nil {
+		t.Fatal("H145j: work started before missing program was refused")
+	}
+}

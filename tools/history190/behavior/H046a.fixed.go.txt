@@ -1,0 +1,32 @@
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestH046a(t *testing.T) {
+	was := testsWaitAtMost
+	defer func() { testsWaitAtMost = was }()
+	testsWaitAtMost = 300 * time.Millisecond
+	path := filepath.Join(t.TempDir(), "lane.lock")
+	later := &OsLock{path: filepath.Join(path+".queue", fmt.Sprintf("%020d-1", time.Now().UnixNano()))}
+	if !later.acquire() {
+		t.Fatal("H046a: could not create later queue ticket")
+	}
+	defer later.release()
+	time.Sleep(2 * time.Millisecond)
+	tests := &OsLock{path: path, last: true}
+	defer tests.release()
+	try, leave := tests.inTurn("the lane")
+	defer leave()
+	if try() {
+		t.Fatal("H046a: test compile incorrectly passed later ticket")
+	}
+	time.Sleep(350 * time.Millisecond)
+	if !try() {
+		t.Fatal("H046a: test compile yielded no place after bounded wait")
+	}
+}

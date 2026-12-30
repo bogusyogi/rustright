@@ -156,7 +156,7 @@ def run_group(repo, out, sha, role, group, full=False):
                 for key, file in probes:
                     passed = re.search(r'(?m)^--- PASS: Test'+key+r' \(',log)
                     failed = re.search(r'(?m)^--- FAIL: Test'+key+r' \(',log)
-                    marker = key+':' in log
+                    marker = re.search(r'(?m)^\s*history_'+key.lower()+r'_test[.]go:\d+: [^\n]*?(?<!\w)'+key+':', log)
                     if file.suffix == '.journey':
                         target = re.escape(file.read_text().strip())
                         passed = re.search(r'(?m)^ +--- PASS: '+target+r' \(',log)
@@ -226,7 +226,7 @@ def main():
                 if case.get('platform', 'any') not in ('any', sys.platform):
                     print(key, 'outside platform', sys.platform)
                     continue
-                if case['mode']=='unknown':
+                if case['mode'] in ('unknown', 'unresolved'):
                     print(key,'unresolved',case['reason'])
                     continue
                 for role in args.roles:

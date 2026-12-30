@@ -1,0 +1,25 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestH054a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write(".gate.toml", "[workspace.app]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\".gate.toml\"]\nb = [\"echo built\"]\ntests = [\"false\"]\n")
+	sha := r.commit()
+	args := []string{r.dir, "--commit", sha, "--workspace", "app", "--to", "build"}
+	code, _ := captured(t, func() int { return callStage(cmdBuild, args) })
+	if code == exitOK { t.Fatal("H054a: stored result was accepted after a failed test") }
+	code, out := captured(t, func() int { return cmdStored(args) })
+	if code == exitOK || !strings.Contains(out, "not-stored") { t.Fatalf("H054a: stored failed result lacked not-stored: code=%d output=%q", code, out) }
+}
+
+func callStage(fn any, args []string) int { v:=reflect.ValueOf(fn); if v.Type().In(0).Kind()==reflect.Slice { return int(v.Call([]reflect.Value{reflect.ValueOf(args)})[0].Int()) }; p:=&parsed{val:map[string][]string{},flag:map[string]bool{}}; for i:=0;i<len(args);i++ { if i==0&&args[i][0]!='-' { p.pos=append(p.pos,args[i]); continue }; if len(args[i])>2&&args[i][:2]=="--" { n:=args[i][2:]; if i+1<len(args)&&args[i+1][0]!='-' { p.val[n]=append(p.val[n],args[i+1]); i++ } else { p.flag[n]=true } } }; return int(v.Call([]reflect.Value{reflect.ValueOf(p)})[0].Int()) }
+func captured(t *testing.T, fn func() int) (int,string) { oldOut,oldErr:=os.Stdout,os.Stderr; ro,wo,_:=os.Pipe(); re,we,_:=os.Pipe(); var b bytes.Buffer; done:=make(chan struct{}); go func(){x,_:=io.ReadAll(ro); b.Write(x); x,_=io.ReadAll(re); b.Write(x); close(done)}(); os.Stdout,os.Stderr=wo,we; c:=fn(); wo.Close(); we.Close(); os.Stdout,os.Stderr=oldOut,oldErr; <-done; return c,b.String() }

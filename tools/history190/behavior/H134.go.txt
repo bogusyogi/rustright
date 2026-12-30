@@ -1,0 +1,36 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func TestH134(t *testing.T) {
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("H134: git %v: %v: %s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	run("config", "user.name", "Gate probe")
+	run("config", "user.email", "gate@example.invalid")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("clean\n"), 0o644); err != nil {
+		t.Fatal("H134: README: ", err)
+	}
+	run("add", "README.md")
+	run("commit", "-qm", "initial")
+	if err := os.MkdirAll(filepath.Join(repo, "scripts"), 0o755); err != nil {
+		t.Fatal("H134: scripts: ", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "scripts", "sign.sh"), []byte("hdiutil create app.dmg\n"), 0o755); err != nil {
+		t.Fatal("H134: untracked signing script: ", err)
+	}
+	if code := cmdStandard([]string{repo}); code != exitFailed {
+		t.Fatalf("H134: standard ignored an untracked signing script: exit %d", code)
+	}
+}

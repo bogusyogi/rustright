@@ -1,0 +1,27 @@
+package discover
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestH117a(t *testing.T) {
+	files := map[string]bool{
+		".gate.toml": true,
+		"package.json": true,
+		"pnpm-lock.yaml": true,
+		"eslint.config.js": true,
+	}
+	read := func(name string) string {
+		if name == "package.json" { return `{"devDependencies":{"eslint":"9"}}` }
+		return ""
+	}
+	plan, _, found, err := Discover(files, read)
+	if err != nil || !found { t.Fatalf("H117a: discovery failed: found=%v err=%v", found, err) }
+	var doc document
+	if err := json.Unmarshal([]byte(plan), &doc); err != nil { t.Fatal(err) }
+	for _, check := range doc.Checks {
+		if check.ID == "lint-root" && check.Cmd == "pnpm exec eslint ." { return }
+	}
+	t.Fatalf("H117a: eslint config did not create an automatic lint check: %s", plan)
+}

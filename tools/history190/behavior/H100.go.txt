@@ -1,0 +1,42 @@
+package discover
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestH100(t *testing.T) {
+	files := map[string]string{
+		"app/package.json":             `{"devDependencies":{"@rightkit/release":"0.6.120"}}`,
+		"app/right-release.config.mjs": "export default {};\n",
+		"app/pnpm-lock.yaml":           "lock\n",
+		"app/Cargo.toml":               "[workspace]\nmembers=[\"src-tauri\",\"other\"]\n",
+		"app/Cargo.lock":               "version = 4\n",
+		"app/src-tauri/Cargo.toml":     "[package]\nname=\"shell\"\nversion=\"0.1.0\"\n",
+		"app/src-tauri/Cargo.lock":     "\n",
+		"app/src-tauri/src/main.rs":    "fn main() {}\n",
+		"app/src-tauri/tauri.conf.json": `{"build":{"frontendDist":"../dist"}}`,
+		"app/other/Cargo.toml":          "[package]\nname=\"other\"\nversion=\"0.1.0\"\n",
+		"app/other/src/main.rs":         "fn main() {}\n",
+		"app/other/tauri.conf.json":     `{"build":{"frontendDist":"../dist"}}`,
+	}
+	set := map[string]bool{}
+	for name := range files { set[name] = true }
+	raw, _, found, err := Discover(set, func(name string) string { return files[name] })
+	if err != nil || !found { t.Fatalf("H100: discovery failed: found=%v err=%v", found, err) }
+	var doc struct { Checks []struct { ID, Workspace, Dir, Cmd string } `json:"checks"` }
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil { t.Fatalf("H100: invalid discovery JSON: %v", err) }
+	var got []string
+	for _, c := range doc.Checks {
+		if strings.HasPrefix(c.ID, "release-") { got = append(got, c.Workspace+" "+c.Dir+" "+c.Cmd) }
+	}
+	for _, item := range doc.Checks {
+		if strings.HasPrefix(item.ID, "release-") && item.Workspace == "" {
+			t.Fatalf("H100: release check was not scoped to owning app: %v", got)
+		}
+	}
+	if len(got) < 4 || !strings.Contains(strings.Join(got, "\n"), "before-compile") {
+		t.Fatalf("H100: release checks were not emitted for each owning app: %v", got)
+	}
+}

@@ -1,0 +1,38 @@
+package e2e_test
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestH351(t *testing.T) {
+	j := newJourney(t)
+	const trunk = "git update-ref refs/remotes/origin/main "
+	j.write("src.txt", "one\n")
+	j.plan(planOf(nil, space("ws", map[string]any{"build": []string{stepCmd("pass")}})))
+	j.write(".gate.toml", readText(t, j.repo+"/.gate.toml")+"\n[[check]]\nid = \"history\"\ncmd = '"+trunk+"HEAD && "+j.note("history")+"'\nreads = [\"src.txt\"]\nreads_commit = true\n")
+	first := j.commit("a check that reads history")
+	code, out, errOut := j.gate("build", "--workspace", "ws", "--json")
+	if code != 0 {
+		t.Fatalf("H351: initial build failed: %d %s%s", code, out, errOut)
+	}
+	var doc map[string]any
+	if json.Unmarshal([]byte(out), &doc) != nil || doc["status"] == "fail" {
+		t.Fatalf("H351: initial build did not produce a passing receipt: %s", out)
+	}
+	j.write("other.txt", "two\n")
+	second := j.commit("another")
+	j.git("update-ref", "refs/remotes/origin/main", second)
+	code, out, errOut = j.gate("stored", "--commit", first, "--to", "build", "--workspace", "ws")
+	if code != 0 {
+		t.Fatalf("H351: stored build was not found after trunk moved: %d %s%s", code, out, errOut)
+	}
+	j.git("reset", "-q", "--hard", first)
+	_ = os.WriteFile(j.ledger, nil, 0o644)
+	code, _, errOut = j.gate("preflight", "--workspace", "ws", "--json")
+	if code != 0 || !strings.Contains(readOr(j.ledger), "history") {
+		t.Fatalf("H351: history check was reused after trunk moved: %d %s", code, errOut)
+	}
+}

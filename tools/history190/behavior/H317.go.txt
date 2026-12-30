@@ -1,0 +1,32 @@
+package e2e_test
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestH317(t *testing.T) {
+	j := newJourney(t)
+	j.write("src.txt", "fixture\n")
+	out := filepath.Join(j.tmp, "queue-position")
+	delete(j.env, "GATE_ARRIVED")
+	j.plan(planOf(nil, space("ws", map[string]any{"kind": "node", "build": []string{stepCmd("pass")}, "tests": []string{stepCmd("env", out, "GATE_ARRIVED")}})))
+	j.commit("nested queue position")
+	start := time.Now().UnixNano()
+	j.say(0, "build", "--workspace", "ws")
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(data)) == "" {
+		t.Fatal("H317: no parent queue position reached test")
+	}
+	arrived, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil || arrived < start || arrived > time.Now().UnixNano() {
+		t.Fatalf("H317: invalid parent arrival %s", data)
+	}
+}

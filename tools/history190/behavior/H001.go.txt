@@ -1,0 +1,20 @@
+package main
+
+import (
+    "strings"
+    "testing"
+)
+
+func TestH001(t *testing.T) {
+    cases := map[string]bool{
+        "cargo test -p a --locked --release --no-run --lib --bins --tests": true,
+        "cargo test -p a --locked --release --no-run": true,
+        "cargo test -p a --locked --release --no-run --test it": false,
+        "cargo test -p a --locked --release --doc": false,
+        "cargo build -p a --locked --release": false,
+    }
+    for cmd, want := range cases {
+        got := strings.Contains(keyedCmd(cmd, false), "\x00doctests --locked")
+        if got != want { t.Fatalf("H001: doctest receipt key for %q = %v, want %v", cmd, got, want) }
+    }
+}

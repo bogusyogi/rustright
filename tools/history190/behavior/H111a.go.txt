@@ -1,0 +1,14 @@
+package e2e_test
+
+import (
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestH111a(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		released := time.Now().Add(31 * time.Minute)
+		until(t, "H111a: compile lane released after 31 minutes", func() bool { return !time.Now().Before(released) })
+	})
+}
