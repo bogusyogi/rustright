@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gate/internal/discover"
@@ -1124,21 +1125,43 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 	return kept
 }
 
+var historyHasBranchKeys atomic.Bool
+
 // standardHistory is what of the history the standard's answer rests on, for its key: nothing unless a finding
 // claims the baseline, so the same files committed again keep their pass.
 // Results are cached at process level so repeated calls for the same (repo, sha) cost ~0 ms.
 func standardHistory(repo, sha string) string {
-	key := standardProcessKey(repo, sha)
-	if v, ok := historyProcessCache.Load(key); ok {
-		return v.(string)
+	pureKey := ""
+	if isFixedObjectID(repo, sha) {
+		pureKey = repo + "\x00pure\x00" + sha
+		if v, ok := historyProcessCache.Load(pureKey); ok {
+			return v.(string)
+		}
+	}
+	branchKey := ""
+	if pureKey == "" || historyHasBranchKeys.Load() {
+		branchKey = standardProcessKey(repo, sha)
+		if v, ok := historyProcessCache.Load(branchKey); ok {
+			return v.(string)
+		}
 	}
 	var answers string
+	usedKept := false
 	kept := sync.OnceValue(func() map[string]bool { return standardKept(repo, sha) })
-	_, _ = standardAt(repo, sha, stdHooks{keep: func(line string) bool {
+	_, _ = standardAt(repo, sha, stdHooks{readOnly: true, keep: func(line string) bool {
+		usedKept = true
 		answers += fmt.Sprintf("%s=%t ", line, kept()[line])
 		return true
 	}})
-	historyProcessCache.Store(key, answers)
+	if pureKey != "" && !usedKept {
+		historyProcessCache.Store(pureKey, answers)
+	} else {
+		if branchKey == "" {
+			branchKey = standardProcessKey(repo, sha)
+		}
+		historyHasBranchKeys.Store(true)
+		historyProcessCache.Store(branchKey, answers)
+	}
 	return answers
 }
 
@@ -1204,14 +1227,23 @@ func standardAt(repo, sha string, hooks stdHooks) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	cacheSchema := "standard-rs/1|" + standardRulesID + "|" + ownDigest()
-	cacheFile := p("cache", "standard-rs.json")
-	rsCache := readState[rsBlobCacheDoc](cacheFile)
-	if rsCache.Schema != cacheSchema || rsCache.Blobs == nil {
-		rsCache = rsBlobCacheDoc{Schema: cacheSchema, Blobs: map[string]rsBlobSummary{}}
-	}
 	cacheableRS := func(rel string) bool {
 		return path.Ext(rel) == ".rs" && path.Base(rel) != "build.rs" && !isFixturePath(rel)
+	}
+	hasRS := false
+	for rel := range blobs {
+		if cacheableRS(rel) {
+			hasRS = true
+			break
+		}
+	}
+	cacheSchema := "standard-rs/1|" + standardRulesID + "|" + ownDigest()
+	cacheFile := p("cache", "standard-rs.json")
+	rsCache := rsBlobCacheDoc{Schema: cacheSchema, Blobs: map[string]rsBlobSummary{}}
+	if hasRS {
+		if loaded := readState[rsBlobCacheDoc](cacheFile); loaded.Schema == cacheSchema && loaded.Blobs != nil {
+			rsCache = loaded
+		}
 	}
 	parallelFetch(repo, blobs, func(rel string) bool {
 		base, ext := path.Base(rel), path.Ext(rel)
