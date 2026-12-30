@@ -1,0 +1,9 @@
+package main
+
+import "testing"
+
+func TestH181(t *testing.T) {
+	if _, ok := parseCargoTest(`TAURI_CONFIG='{"x":"a b"}' cargo test --release`); !ok {
+		t.Fatal("H181: quoted setting before test command was rejected")
+	}
+}

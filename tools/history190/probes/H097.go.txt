@@ -1,0 +1,19 @@
+package discover
+
+import (
+	"testing"
+)
+
+func TestH097(t *testing.T) {
+	for _, has := range []bool{false, true} {
+		source := "pub fn f() {}"
+		if has {
+			source += "\n#[test]\nfn smoke() {}\n"
+		}
+		doc, _, _ := run(t, kv("Cargo.toml", named("one"), "Cargo.lock", "\n", "src/lib.rs", source))
+		ws := workspace(t, doc, "root")
+		if (len(strs(ws["tests"])) != 0) != has {
+			t.Fatalf("H097: has tests=%v got %v", has, ws)
+		}
+	}
+}

@@ -1,0 +1,6 @@
+package main
+import "testing"
+func TestH337(t *testing.T) {
+ t.Cleanup(func() { if t.Failed() {t.Log("H337: TestACrateIsAskedOnlyTheLintsOfThePackagesItReads failed")} })
+ TestACrateIsAskedOnlyTheLintsOfThePackagesItReads(t)
+}

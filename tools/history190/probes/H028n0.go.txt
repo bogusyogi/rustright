@@ -1,0 +1,32 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func init() {
+	if os.Getenv("H028_FAKE_GO") == "yes" && filepath.Base(os.Args[0]) == "go"+exeSuffix {
+		time.Sleep(15 * time.Second)
+		os.Exit(1)
+	}
+}
+func TestH028n0(t *testing.T) {
+	bin := t.TempDir()
+	raw, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(bin, "go"+exeSuffix), raw, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("H028_FAKE_GO", "yes")
+	_, why := fetchGoBin("go1.27.5", stepEnv(nil), now()+1)
+	if !strings.Contains(why, "no answer") {
+		t.Errorf("H028n0: silent tool reported as %q", why)
+	}
+}

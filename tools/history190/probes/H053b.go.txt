@@ -1,0 +1,9 @@
+package main
+
+import "testing"
+
+func TestH053b(t *testing.T) {
+	if _, err := parseArgs([]string{"build", "--commit", "A", "--commit", "B"}, []string{"commit"}, nil); err == nil {
+		t.Fatal("H053b: duplicate commit option was accepted")
+	}
+}

@@ -1,0 +1,27 @@
+package main
+
+import (
+	"testing"
+)
+
+func TestH104n1(t *testing.T) {
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log("H104n1: TestAFailedSetupIsNamedForWhatFailed failed")
+		}
+	})
+
+	for want, steps := range map[string][]M{
+		"code-failure": {{"cmd": "pnpm run prepare", "exit": 1, "tail": "error TS2305: no exported member"}},
+		"infrastructure": {{"cmd": "pnpm install", "exit": 1, "tail": "request failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org"},
+			{"cmd": "pnpm install", "exit": 1, "tail": "", "timed_out": true}, {"cmd": "pnpm install", "reason": "over-deadline"},
+			{"exit": 1, "tail": "another setup of this folder did not end"}},
+	} {
+		for _, step := range steps {
+			step["name"], step["status"] = "setup:1", "fail"
+			if got := outcomeOf(M{"status": "fail", "steps": []M{step}}); got != want {
+				t.Errorf("%v: %s, want %s", step, got, want)
+			}
+		}
+	}
+}

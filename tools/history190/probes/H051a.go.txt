@@ -1,0 +1,35 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestH051a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	step := exec.Command("sleep", "60")
+	step.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := step.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = step.Wait(); close(ended) }()
+	defer func() { _ = step.Process.Kill() }()
+	const id = "h051a-run"
+	_ = os.MkdirAll(p("runs"), 0o755)
+	appendLine(stepsOf(id), fmt.Sprintf("%d %s", step.Process.Pid, leaderStart(step.Process.Pid)))
+	if err := writeJSON(p("running", id+".json"), M{"run_id": id, "folder": "x", "pid": os.Getpid(), "pid_start": leaderStart(os.Getpid())}); err != nil {
+		t.Fatal(err)
+	}
+	liveRuns("running")
+	select {
+	case <-ended:
+		t.Fatal("H051a: live run cleanup ended a child of a live owner")
+	case <-time.After(750 * time.Millisecond):
+	}
+}

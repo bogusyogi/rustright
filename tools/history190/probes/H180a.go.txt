@@ -1,0 +1,24 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestH180a(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := setupOutputs(dir, []string{"node_modules"}); got["node_modules"] == nil {
+		t.Fatal("H180a: shared node_modules setup has no isolation evidence")
+	}
+	before := setupOutputs(dir, []string{"node_modules"})["node_modules"]
+	if err := os.WriteFile(filepath.Join(dir, "node_modules", ".pnpm-workspace-state-v1.json"), []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if after := setupOutputs(dir, []string{"node_modules"})["node_modules"]; after != before {
+		t.Fatal("H180a: pnpm workspace state changed shared node_modules evidence")
+	}
+}

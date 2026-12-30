@@ -1,0 +1,16 @@
+package main
+
+import (
+	"testing"
+)
+
+func TestH058(t *testing.T) {
+
+	late := M{"status": "fail", "steps": []M{{"name": "b:1", "status": "not-run", "reason": "over-deadline"}}}
+	if got := outcomeOf(late); got != "over-limit" {
+		t.Errorf("H058: a workspace whose steps the request's time did not reach: %s, want over-limit", got)
+	}
+	if got := outcomeOf(M{"status": "fail", "steps": []M{{"name": "b:1", "status": "not-run"}}}); got != "infrastructure" {
+		t.Errorf("H058: a failure with no failed step and no limit: %s, want infrastructure", got)
+	}
+}

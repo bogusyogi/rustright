@@ -1,0 +1,207 @@
+"""Run revision-specific Gate regression probes without changing a release checkout."""
+import argparse
+import concurrent.futures
+import csv
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+MODULE = Path('qualification-gate/src')
+WIN = os.name == 'nt'
+BASE = Path(os.environ.get('GATE_REPLAY_PROJECTS', 'D:/Claude' if WIN else '/Volumes/D/claude'))
+HOST = 'Dell' if WIN else 'Mac' if sys.platform == 'darwin' else 'Linux'
+
+
+# Reject failures of unrelated setup steps, hangs and absent subtests.
+DIAGNOSTICS = {
+    'H339': r'it compiled while another project held the line|waiting for the machine.s compile lane',
+    'H340': r'compiled beside the units that one had left half made',
+    'H341': r'the lint error of web is not what stopped|a workspace that reads neither',
+    'H342': r'gate \[build\]: exit 2, want 1',
+    'H343': r'gate wait: no such run:',
+    'H344': r'the cancel said the build was ended, and it was not',
+    'H345': r'run [\w-]+: refused .*build',
+    'H346': r'gate remote stood behind a build',
+}
+
+
+def git(root, *args):
+    return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
+
+
+def export(repo, sha, dest, module_only):
+    files = [str(MODULE)] if module_only else []
+    data = subprocess.check_output(['git', '-C', str(repo), 'archive', '--format=zip', sha, *files])
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        archive.extractall(dest)
+
+
+def probe_file(folder, case, role):
+    ext = '.go.txt' if case['mode'] == 'go' else '.journey' if case['mode']=='journey' else '.py'
+    for variant in ([role, 'old', ''] if role != 'current' else [role, '']):
+        file = folder / (case['id'] + ('.' + variant if variant else '') + ext)
+        if file.exists():
+            return file
+    raise FileNotFoundError(case['id'])
+
+
+def command(args, folder, timeout):
+    run = subprocess.run(args, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         encoding='utf-8', errors='replace', timeout=timeout)
+    return run.returncode, run.stdout
+
+
+def gate(root, probes):
+    paths = set()
+    names = []
+    for case, path in probes:
+        if path.suffix == '.journey':
+            paths.add('./e2e')
+            names.append(path.read_text().strip())
+            continue
+        body = path.read_text(encoding='utf-8')
+        package = re.search(r'(?m)^package (\w+)', body)[1]
+        subdir = {'main': '.', 'discover': './internal/discover', 'e2e_test': './e2e'}[package]
+        paths.add(subdir)
+        name = 'Test' + case
+        names.append(name)
+        (root / MODULE / subdir / ('history_' + case.lower() + '_test.go')).write_text(body, encoding='utf-8')
+    target = r'%GATE_TARGET_DIR%\gate.exe' if WIN else '$GATE_TARGET_DIR/gate'
+    # A real build & an uncached, explicitly selected test invocation via published Gate.
+    pattern = '^(' + '|'.join(names) + ')$'
+    if './e2e' in paths:
+        # Select existing subtests by their complete journey & step names.
+        parent, child = zip(*(n.split('/',1) for n in names))
+        def regex(parts):
+            return '^('+'|'.join(sorted({re.sub(r'[^a-zA-Z0-9_]', '.', p) for p in parts}))+')$'
+        if "H345" in dict(probes):
+            child += ("what_a_killed_build_had_started_is_ended_before_the_next_build_compiles",)
+        pattern = regex(parent)+"/"+regex(child)
+    (root / '.gate.toml').write_text(f"""[workspace.qualification-gate-src]
+toolchain = "go1.27.5"
+timeout_s = 660
+build = ['go build -trimpath -buildvcs=false -o "{target}" .']
+tests = ['go test -count=1 -timeout=550s -v -run "{pattern}" {' '.join(sorted(paths))}']
+""", encoding='utf-8')
+    git(root, 'init', '-q')
+    git(root, 'remote', 'add', 'origin', root.as_uri())
+    git(root, '-c', 'core.autocrlf=false', 'add', '-f', '.')
+    git(root, '-c', 'user.name=Gate replay', '-c', 'user.email=gate@example.invalid',
+        'commit', '-qm', 'Historical regression project')
+    code, output = command(['gate','build','.', '--workspace','qualification-gate-src',
+                            '--commit', git(root,'rev-parse','HEAD')], root, 720)
+    matches = re.findall(r'(?m)^qualification-gate-src test:1 runs, log (.+)$', output)
+    if not matches:
+        return code, output, '', ''
+    log = Path(matches[-1].strip())
+    return code, output, log.parent.name, log.read_text(encoding='utf-8',errors='replace')
+
+
+def run_group(repo, out, sha, role, group):
+    start = time.monotonic()
+    is_go = group[0][0]['mode'] in ('go','journey')
+    probes = [(case['id'], file) for case,file in group]
+    label = role + '-' + sha[:10] + '-' + probes[0][0]
+    results = []
+    def record(key, state, job, message):
+        row = dict(id=key, host=HOST, revision=sha, role=role, state=state, job=job,
+                   seconds=round(time.monotonic()-start,2), probe=hashlib.sha256(dict(probes)[key].read_bytes()).hexdigest())
+        (out / (key+'-'+role+'.json')).write_text(json.dumps(row), encoding='utf-8')
+        print(key, role, state, job, message[:170] if state not in ('caught','pass') else '', flush=True)
+        results.append(state)
+    try:
+        with tempfile.TemporaryDirectory(prefix='rrh-', dir=BASE if is_go else None) as temp:
+            root = Path(temp)
+            export(repo, sha, root, is_go)
+            if is_go:
+                code, output, job, log = gate(root, probes)
+                (out/(label+'.log')).write_text(output+'\n'+log, encoding='utf-8')
+                for key, file in probes:
+                    passed = re.search(r'(?m)^--- PASS: Test'+key+r' \(',log)
+                    failed = re.search(r'(?m)^--- FAIL: Test'+key+r' \(',log)
+                    marker = key+':' in log
+                    if file.suffix == '.journey':
+                        target = re.escape(file.read_text().strip())
+                        passed = re.search(r'(?m)^ +--- PASS: '+target+r' \(',log)
+                        failed = re.search(r'(?m)^ +--- FAIL: '+target+r' \(',log)
+                        marker = bool(failed and re.search(DIAGNOSTICS[key], log))
+                    if code in (0,1) and passed and not failed and (code == 0 or role == 'broken'):
+                        state = 'miss' if role=='broken' else 'pass'
+                    elif code==1 and failed and marker and role=='broken':
+                        state = 'caught'
+                    else:
+                        state = 'error'
+                    record(key,state,job,(log or output)[-400:])
+            else:
+                for key,file in probes:
+                    code, output = command([sys.executable, str(file)], root, 120)
+                    (out/(role+'-'+sha[:10]+'-'+key+'.log')).write_text(output,encoding='utf-8')
+                    state = 'error'
+                    if code == 0:
+                        state = 'miss' if role=='broken' else 'pass'
+                    elif role=='broken' and code==1 and key+':' in output and 'Traceback (' not in output:
+                        state = 'caught'
+                    record(key,state,'',output[-400:])
+    except Exception as exc:
+        for key,_ in probes[len(results):]:
+            record(key,'error','',str(exc))
+    return results
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--repo',type=Path,default=Path.cwd())
+    parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--cases',type=Path,nargs='+',default=[HERE/'probes'/'cases.csv'])
+    parser.add_argument('--current',default='HEAD')
+    parser.add_argument('--jobs',type=int,default=3)
+    parser.add_argument('--only',nargs='+')
+    parser.add_argument('--roles',nargs='+',choices=['broken','fixed','current'],default=['broken','fixed','current'])
+    parser.add_argument('--single',action='store_true')
+    args=parser.parse_args()
+    out=args.out.resolve()
+    out.mkdir(parents=True,exist_ok=True)
+    groups={}
+    cache={}
+    seen=set()
+    for manifest in args.cases:
+        with manifest.open(newline='',encoding='utf-8-sig') as f:
+            for case in csv.DictReader(f):
+                key=case['id']
+                if args.only and key not in args.only:
+                    continue
+                if key in seen or not re.fullmatch(r'H[0-9]{3}[a-zA-Z0-9_]*',key):
+                    raise ValueError(key)
+                seen.add(key)
+                if case.get('platform', 'any') not in ('any', sys.platform):
+                    print(key, 'outside platform', sys.platform)
+                    continue
+                if case['mode']=='unknown':
+                    print(key,'unresolved',case['reason'])
+                    continue
+                for role in args.roles:
+                    ref=args.current if role=='current' else case[role]
+                    if ref not in cache:
+                        cache[ref]=git(args.repo,'rev-parse','--verify',ref+'^{commit}')
+                    file=probe_file(manifest.parent.resolve(),case,role)
+                    groups.setdefault((cache[ref],role,case['mode'],key if args.single else ''),[]).append((case,file))
+    if not groups or (args.only and seen != set(args.only)):
+        raise ValueError('missing cases')
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures=[pool.submit(run_group,args.repo,out,sha,role,group)
+                 for (sha,role,_,_),group in groups.items()]
+        results=[state for f in futures for state in f.result()]
+    return int(any(s not in ('pass','caught') for s in results))
+
+
+if __name__=='__main__':
+    sys.exit(main())

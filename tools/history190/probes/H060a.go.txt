@@ -1,0 +1,21 @@
+package main
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestH060a(t *testing.T) {
+	r := newRepo(t)
+	r.write("go.mod", "module example.com/h060a\ngo 1.27\n")
+	sha := r.commit()
+	cfg := &Config{Workspaces: []Workspace{{ID: "go", Dir: ".", Kind: "go"}}, Checks: []Check{{ID: "standard", Standard: true, Dir: ".", Reads: []string{"."}}}}
+	items, err := planChecks(r.dir, sha, cfg, []string{"go"}, false)
+	if err != nil || len(items) != 1 {
+		t.Fatal("H060a: could not plan standard check: ", err)
+	}
+	field := reflect.ValueOf(*items[0]).FieldByName("noCargo")
+	if !field.IsValid() || !field.Bool() {
+		t.Fatal("H060a: Go-only standard plan still includes Cargo.lock rules")
+	}
+}

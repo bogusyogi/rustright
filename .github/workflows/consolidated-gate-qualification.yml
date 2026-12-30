@@ -70,8 +70,11 @@ jobs:
         run: |
           python3 tools/gate_fixture_regressions.py
           python3 tools/test_gate_benchmarks.py
+          python3 tools/history190/check.py --stage
       - name: go vet and the gate's unit tests
         run: cd qualification-gate/src && go vet ./... && go test -count=1 -timeout 20m . ./internal/...
+      - name: Remove temporary history probes before journeys
+        run: python3 tools/history190/check.py --clean
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
       # there they held a developer's cores against the builds of other repositories.
       # LR10-5's real-crate test builds the real tauri-build crate offline from this runner's own Cargo home, so the runner
