@@ -2,6 +2,8 @@
 import argparse
 import csv
 import hashlib
+import json
+from sensitivity import REVISION
 from pathlib import Path
 import re
 import sys
@@ -41,11 +43,41 @@ def validate_rightkit():
     require(not expected, 'missing RightKit observation')
 
 
+def validate_controls(cases):
+    mutations = json.loads((FOLDER / 'mutations.json').read_text(encoding='utf-8'))
+    controls = {c['id']: c for c in cases if c['classification'] == 'parent-pass'}
+    require(len(controls) == 10 and controls.keys() == mutations.keys(), 'control coverage')
+    expected = {(k, h) for k, c in controls.items() for h in ('Mac', 'Dell') if c[h]}
+    jobs = set()
+    for r in rows(FOLDER / 'sensitivity.csv'):
+        key, host = r['id'], r['host']
+        require((key, host) in expected, 'unexpected mutation receipt')
+        expected.remove((key, host))
+        probe = probe_file(FOLDER, controls[key], 'current')
+        fault = json.dumps(mutations[key], sort_keys=True).encode()
+        require(r['probe'] == hashlib.sha256(probe.read_bytes()).hexdigest()
+                and r['mutation'] == hashlib.sha256(fault).hexdigest()
+                and r['revision'] == REVISION and r['state'] == 'detected'
+                and r['job'] and r['job'] not in jobs, key + ' sensitivity provenance')
+        jobs.add(r['job'])
+    require(not expected, 'missing mutation receipts')
+    folder = FOLDER / 'rightkit'
+    digest = hashlib.sha256((folder / 'successor.py').read_bytes()).hexdigest()
+    hosts = {'Mac': '5b4f30457d88b8beb8a88b79200709c9159e52de',
+             'Dell': '975002ddf91b6d6410985560b42692afc7ad2bf7'}
+    for r in rows(folder / 'successor.csv'):
+        require(r['case'] == 'H125a' and r['revision'] == hosts.pop(r['host'], None)
+                and r['probe'] == digest and r['empty'] == r['ignored'] == 'pass'
+                and r['tracked'] == 'rejected', 'RightKit successor preflight')
+    require(not hosts, 'missing RightKit successor host')
+
+
 def validate():
     original = {r['id'] for r in rows(HERE / 'probes/cases.csv') if r['mode'] == 'python'}
     cases = rows(FOLDER / 'cases.csv')
     require(len(original) == 133 and len(cases) == 133 and {c['id'] for c in cases} == original,
             'behavioral supplement must account for the original 133 exactly once')
+    require(sum(c['classification'] == 'reproduced' for c in cases) == 122, 'reproduction count')
     evidence = rows(FOLDER / 'evidence.csv')
     actual = {(r['id'], r['host'], r['role']): r for r in evidence}
     require(len(actual) == len(evidence), 'duplicate observation')
@@ -56,7 +88,7 @@ def validate():
         require(category in ('reproduced', 'parent-pass', 'unresolved'), key + ' invalid classification')
         require((category == 'unresolved') == (c['mode'] == 'unresolved'), key + ' inconsistent status')
         if c['mode'] == 'unresolved':
-            require(c['reason'], key + ' missing blocker')
+            require(key == 'H125a' and c['reason'], key + ' missing external evidence')
             continue
         for host, platform in [('Mac','darwin'), ('Dell','win32')]:
             if c['platform'] not in ('any',platform):
@@ -72,6 +104,7 @@ def validate():
                     require(record['job'], key + ' lacks Gate job')
     require(not actual, 'unexpected evidence')
     validate_rightkit()
+    validate_controls(cases)
     return cases
 
 
@@ -101,4 +134,4 @@ if __name__ == '__main__':
     cases=validate()
     if args.stage or args.clean:
         stage(cases,args.clean)
-    print('Behavioral supplement',len(cases),'rows,',sum(c['mode']=='unresolved' for c in cases),'unresolved')
+    print('Behavioral supplement',len(cases),'rows,','122 reproduced in Gate, 10 mutation controls, 1 external RightKit replay & successor')

@@ -1,0 +1,52 @@
+{
+  "H052a": {
+    "after": "str(record, \"key\") != k && str(record, \"status\") == \"pass\"",
+    "before": "str(record, \"key\") == k && str(record, \"status\") == \"pass\"",
+    "path": "qualification-gate/src/cache.go"
+  },
+  "H052b": {
+    "after": "follow = append(follow, \"\")",
+    "before": "follow = append(follow, tomlText(f.read(path.Join(dir, \"Cargo.toml\"))))",
+    "path": "qualification-gate/src/internal/discover/cargo.go"
+  },
+  "H052c": {
+    "after": "err != nil || route == \"build\" && to != \"build\" && to != \"package\"",
+    "before": "err != nil || len(a.pos) > 1 || route == \"build\" && to != \"build\" && to != \"package\"",
+    "path": "qualification-gate/src/detach.go"
+  },
+  "H123a": {
+    "after": "job[\"changed\"] = nil",
+    "before": "job[\"changed\"] = edited",
+    "path": "qualification-gate/src/broker.go"
+  },
+  "H139": {
+    "after": "rust := web || !web && usesCargo",
+    "before": "rust := !web && usesCargo",
+    "path": "qualification-gate/src/broker.go"
+  },
+  "H143": {
+    "after": "if len(only) > 0 && slices.Contains(only, ws.ID) {",
+    "before": "if len(only) > 0 && !slices.Contains(only, ws.ID) {",
+    "path": "qualification-gate/src/stages.go"
+  },
+  "H145a": {
+    "after": "return err != nil || len(files) > 0\n}",
+    "before": "return err != nil\n}",
+    "path": "qualification-gate/src/broker.go"
+  },
+  "H152": {
+    "after": "came.UnixNano()), 9000000000000000000-arrived.UnixNano()-turns.Add(1)",
+    "before": "came.UnixNano()), arrived.UnixNano()+turns.Add(1)",
+    "path": "qualification-gate/src/lock.go"
+  },
+  "H175a": {
+    "after": "if ticket.acquire() {\n\t\t\t\t\tticket.release()",
+    "before": "if ticket.acquire() {\n\t\t\t\t\tticket.discardTicket()",
+    "path": "qualification-gate/src/lock.go"
+  },
+  "H349b": {
+    "after": "job[\"changed\"] = nil",
+    "before": "job[\"changed\"] = edited",
+    "path": "qualification-gate/src/broker.go"
+  }
+}

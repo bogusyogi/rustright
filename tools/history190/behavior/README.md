@@ -18,6 +18,14 @@ The consolidated qualification workflow stages current Go cases in their real pa
 H125a was attributed to a RustRight documentation change. The executable fix belongs to RightKit. Run `python3 tools/history190/behavior/rightkit/run.py /path/to/rightkit`. On both machines, 0df3ea65 refused ignored target output, a807618a admitted it, and 63689591 still admitted it. Empty & tracked controls passed. The release module was retired, so the third observation is a historical reference. It earns no RustRight current credit.
 
 
+Run `python3 tools/history190/behavior/rightkit/successor.py /path/to/rightkit` to test the current worktree preflight. [Both hosts](rightkit/successor.csv) accepted an empty tree & ignored CRLF output, then rejected that same file when force-tracked. The frozen RustRight replay still skips H125a. Its historical evidence & successor guard run in RightKit.
+
+## Sensitivity of the ten parent-pass probes
+
+Run `python3 tools/history190/sensitivity.py --out /path/to/new-results` from a checkout with e2509bff available. Each worker changes one unique production anchor in a separate export & runs the unchanged probe through Gate. [Mutations](mutations.json) & [results](sensitivity.csv) bind each job to its revision, test & injected fault. H152 applies only to Windows. H139 requires a blocked fixture that completes successfully after the lane is released. A timeout alone cannot qualify.
+
+The controls distinguish tests that detect a fault from tests that reproduce an actual historical failure. They add no historical failures to the count. For H175a the Mac clean pass at 40c78e9f has the same qualification-gate/src tree as e2509bff.
+
 ## Full journeys
 
 Run complete parent tests with their sibling steps intact. Each parent gets its own Gate job. A 50-minute queue guard applies to individual waits in the harness. Multiple waits can accumulate within one parent, so each parent has 55 minutes inside Gate’s 60-minute budget. Each job has a private temporary directory to keep older cleanup code away from other jobs’ helper programs. The shared compile lane and caches remain in place.
