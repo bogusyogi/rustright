@@ -222,7 +222,7 @@ func storedClassAAfterUpgrade(repo, sha string, cfg *Config, named []string) boo
 			return false
 		}
 		if item.check.Standard && !item.hit {
-			broken, err := standardCommit(repo, sha)
+			broken, err := standardCommitReadOnly(repo, sha)
 			if item.noCargo {
 				broken = slices.DeleteFunc(broken, func(line string) bool { return strings.Contains(line, "remains in Cargo.lock") })
 			}

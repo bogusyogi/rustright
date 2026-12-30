@@ -450,23 +450,15 @@ type rsBlobCacheDoc struct {
 
 var (
 	rsMayBeTest = regexp.MustCompile(`(?m)#!?\[(?:[^\]"]|"[^"]*")*?test|^[^/"\n]*?\w*(?:test|quickcheck)\w*!\s*[({\[]|\binclude!`)
-	rsStubKeep  = regexp.MustCompile(`#!?\[(?:[^\]"]|"[^"]*")*?\bpath\s*=|\binclude(?:_(?:str|bytes))?!\s*\(`)
+	rsStubKeep  = regexp.MustCompile(`#!?\[(?:[^\]"]|"[^"]*")*?\bpath\s*=\s*(?:"[^"]*\.rs")?|\binclude(?:_(?:str|bytes))?!\s*\((?s:.*?)\)`)
 )
 
 func summarizeRSBlob(body string) rsBlobSummary {
 	stub := ""
-	if rsStubKeep.MatchString(body) || stdCode(body, suiteOldRust) {
-		if len(body) <= 16384 {
-			stub = body
-		} else {
-			var kept []string
-			for _, line := range strings.Split(body, "\n") {
-				if rsStubKeep.MatchString(line) || stdCode(line, suiteOldRust) {
-					kept = append(kept, line)
-				}
-			}
-			stub = strings.Join(kept, "\n")
-		}
+	if stdCode(body, suiteOldRust) {
+		stub = body
+	} else if matches := rsStubKeep.FindAllString(body, -1); len(matches) > 0 {
+		stub = strings.Join(matches, "\n")
 	}
 	if rsMayBeTest.MatchString(body) && !rsMayBeTest.MatchString(stub) {
 		stub += "\n#[test]\n"
@@ -477,10 +469,11 @@ func summarizeRSBlob(body string) rsBlobSummary {
 // stdHooks is what a caller takes from a run: seen gets every Q1 finding, keep refuses a baseline finding it
 // says no to, counts gets the P7-P9 figures a ratchet file holds, rs supplies persistent .rs blob summaries.
 type stdHooks struct {
-	seen   func(string)
-	keep   func(string) bool
-	counts *stdRatchetDoc
-	rs     func(string) (rsBlobSummary, bool)
+	seen     func(string)
+	keep     func(string) bool
+	counts   *stdRatchetDoc
+	rs       func(string) (rsBlobSummary, bool)
+	readOnly bool
 }
 
 // standardRules holds the committed files (paths from the repository's root) to the standard; repo is where
@@ -905,17 +898,22 @@ func standardCommit(repo, sha string) ([]string, error) {
 	return standardAt(repo, sha, stdHooks{keep: func(line string) bool { return kept()[line] }})
 }
 
+func standardCommitReadOnly(repo, sha string) ([]string, error) {
+	kept := sync.OnceValue(func() map[string]bool { return standardKept(repo, sha) })
+	return standardAt(repo, sha, stdHooks{readOnly: true, keep: func(line string) bool { return kept()[line] }})
+}
+
 // keptQ1File reports whether a file path is relevant to Q1 checks (suiteStandard + suiteRetired).
 // Only files matching these patterns affect the Q1 findings; commits that change no such file
 // share the same Q1 blob digest and need not be re-evaluated.
 func keptQ1File(rel string) bool {
 	base := path.Base(rel)
 	switch base {
-	case "journeys.toml", ".gate.toml", "go.mod", "Cargo.toml", "Cargo.lock", "package.json":
+	case "journeys.toml", ".gate.toml", "go.mod", "Cargo.toml", "Cargo.lock", "package.json", "pnpm-lock.yaml", retiredConfig:
 		return true
 	}
 	switch strings.ToLower(path.Ext(rel)) {
-	case ".sh", ".ps1", ".mjs", ".js", ".cmd", ".bat", ".zsh", ".rs":
+	case ".sh", ".ps1", ".mjs", ".js", ".cmd", ".bat", ".zsh", ".rs", ".go", ".json", ".toml":
 		return true
 	}
 	return false
@@ -958,6 +956,18 @@ var keptProcessCache sync.Map
 // Key: repo + "|" + sha. Value: string.
 var historyProcessCache sync.Map
 
+func standardProcessKey(repo, sha string) string {
+	trunk := trunkOf(repo)
+	if trunk == "" {
+		trunk, _ = gitLine(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master^{commit}")
+	}
+	head := ""
+	if !commitExists(repo, sha) {
+		head, _ = headOf(repo, 0)
+	}
+	return repo + "|" + trunk + "|" + head + "|" + sha
+}
+
 // standardKept is the Q1 findings, whatever their bytes, that origin/main and every commit after
 // it up to the asked one hold (the commit before, when nothing is after it). It is empty when
 // that history cannot be read whole: fail closed.
@@ -967,11 +977,7 @@ var historyProcessCache sync.Map
 // cost ~0 ms. Distinct digests are evaluated concurrently with a bounded worker pool.
 // Results are also cached at process level so repeated calls for the same (repo, trunk, sha) are O(0).
 func standardKept(repo, sha string) map[string]bool {
-	trunk := trunkOf(repo)
-	if trunk == "" {
-		trunk, _ = gitLine(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master^{commit}")
-	}
-	key := repo + "|" + trunk + "|" + sha
+	key := standardProcessKey(repo, sha)
 	if v, ok := keptProcessCache.Load(key); ok {
 		m, _ := v.(map[string]bool)
 		return m
@@ -1004,31 +1010,53 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 	}
 	all := append(commits, trunk)
 
-	// Phase 1: for each commit compute a digest of Q1-relevant blob hashes (sequential, cheap).
+	// Phase 1: for each commit compute a digest of Q1-relevant blob hashes concurrently.
 	type commitInfo struct {
 		sha    string
 		digest string
 		files  map[string]bool
 		blobs  map[string]string
+		failed bool
 	}
 	infos := make([]commitInfo, len(all))
-	for i, commit := range all {
-		files, blobs, err := commitFiles(repo, commit)
-		if err != nil {
-			return nil
-		}
-		var parts []string
-		for rel, blobID := range blobs {
-			if keptQ1File(rel) {
-				parts = append(parts, rel+"\x00"+blobID)
+	p1Workers := min(runtime.NumCPU(), 8, len(all))
+	p1Work := make(chan int, len(all))
+	for i := range all {
+		p1Work <- i
+	}
+	close(p1Work)
+	var p1WG sync.WaitGroup
+	for range p1Workers {
+		p1WG.Add(1)
+		go func() {
+			defer p1WG.Done()
+			for i := range p1Work {
+				commit := all[i]
+				files, blobs, err := commitFiles(repo, commit)
+				if err != nil {
+					infos[i].failed = true
+					continue
+				}
+				var parts []string
+				for rel, blobID := range blobs {
+					if keptQ1File(rel) {
+						parts = append(parts, rel+"\x00"+blobID)
+					}
+				}
+				slices.Sort(parts)
+				infos[i] = commitInfo{
+					sha:    commit,
+					digest: sha256Hex([]byte(strings.Join(parts, "\n"))),
+					files:  files,
+					blobs:  blobs,
+				}
 			}
-		}
-		slices.Sort(parts)
-		infos[i] = commitInfo{
-			sha:    commit,
-			digest: sha256Hex([]byte(strings.Join(parts, "\n"))),
-			files:  files,
-			blobs:  blobs,
+		}()
+	}
+	p1WG.Wait()
+	for _, ci := range infos {
+		if ci.failed {
+			return nil
 		}
 	}
 
@@ -1070,6 +1098,9 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 				reader := &blobReader{repo: repo, blobs: ci.blobs}
 				lines := q1LinesAt(reader.read, repoSlug, ci.files)
 				reader.close()
+				if reader.err != nil {
+					lines = nil
+				}
 				results[idx] = memoEntry{digest: ci.digest, lines: lines}
 			}
 		}()
@@ -1097,7 +1128,7 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 // claims the baseline, so the same files committed again keep their pass.
 // Results are cached at process level so repeated calls for the same (repo, sha) cost ~0 ms.
 func standardHistory(repo, sha string) string {
-	key := repo + "|" + sha
+	key := standardProcessKey(repo, sha)
 	if v, ok := historyProcessCache.Load(key); ok {
 		return v.(string)
 	}
@@ -1207,8 +1238,19 @@ func standardAt(repo, sha string, hooks stdHooks) ([]string, error) {
 			}
 		}
 	}
-	if dirtyCache && reader.err == nil {
-		_ = writeJSON(cacheFile, rsCache)
+	if dirtyCache && reader.err == nil && !hooks.readOnly {
+		lock := &OsLock{path: p("cache", "standard-rs.lock")}
+		if acquireSoon(lock) {
+			if latest := readState[rsBlobCacheDoc](cacheFile); latest.Schema == cacheSchema {
+				for k, v := range latest.Blobs {
+					if _, exists := rsCache.Blobs[k]; !exists {
+						rsCache.Blobs[k] = v
+					}
+				}
+			}
+			_ = writeJSON(cacheFile, rsCache)
+			lock.release()
+		}
 	}
 	hooks.rs = func(rel string) (rsBlobSummary, bool) {
 		s, ok := rsCache.Blobs[blobs[rel]]
