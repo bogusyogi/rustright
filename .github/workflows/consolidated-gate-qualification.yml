@@ -71,6 +71,7 @@ jobs:
           python3 tools/gate_fixture_regressions.py
           python3 tools/test_gate_benchmarks.py
           python3 tools/history190/check.py --stage
+          python3 tools/history190/test_replay.py
           python3 tools/history190/behavior_check.py --stage
       - name: go vet and the gate's unit tests
         run: cd qualification-gate/src && go vet ./... && go test -count=1 -timeout 20m . ./internal/...

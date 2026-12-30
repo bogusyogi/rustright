@@ -2,6 +2,7 @@
   "schema": 1,
   "project": "rustright",
   "version": "20261230-behavior-2",
+  "frozen": "20261230-behavior-2 844a15ccb80359cac8fb3c2f9162fa2b86766c2b5e9c7e8a3e880e96690024ee",
   "cases": [
     {
       "id": "H001",
@@ -4289,5 +4290,7 @@
         "timeout_seconds": 3600
       }
     }
-  ]
+  ],
+  "excluded": null,
+  "unknown": null
 }

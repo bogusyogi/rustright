@@ -23,6 +23,7 @@ HOST = 'Dell' if WIN else 'Mac' if sys.platform == 'darwin' else 'Linux'
 
 # Reject failures of unrelated setup steps, hangs and absent subtests.
 DIAGNOSTICS = {
+    'H050a': r'over the 5 s wall-clock cap',
     'H116a': r'the lint of clean files, twice: \[pass pass\]',
     'H118a': r'H118a: held workspace hit its step limit',
     'H121a': r'journey_queue_test[.]go:\d+:\d+: "errors" imported and not used',
@@ -60,7 +61,16 @@ def probe_file(folder, case, role):
 
 
 def command(args, folder, timeout):
-    run = subprocess.run(args, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    if args[:2] == ['gate', 'build']:
+        # Old and new journey harnesses sweep the same bin directory pattern.
+        # Scope cleanup to this invocation, retaining Gate's shared lane & cache.
+        with tempfile.TemporaryDirectory(prefix='rrj-') as tmp:
+            return invoke(args, folder, timeout, dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
+    return invoke(args, folder, timeout, None)
+
+
+def invoke(args, folder, timeout, env):
+    run = subprocess.run(args, cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          encoding='utf-8', errors='replace', timeout=timeout)
     return run.returncode, run.stdout
 
@@ -149,6 +159,27 @@ def gate(root, probes, full=False):
         }
         '''
         fixture.write_text(source.replace(next_build,delay+next_build),encoding='utf-8')
+    if 'H050a' in dict(probes):
+        # Exercise the snapshot's own step limit with six seconds of measured
+        # work. Start the delay only after the queued build begins its step.
+        fixture = root / MODULE / 'e2e/journey_queue_test.go'
+        source = fixture.read_text(encoding='utf-8')
+        needle = '\tj.step("a whole line of builds, checks beside them, and tests outside the line",'
+        if source.count(needle) != 1:
+            raise ValueError('cannot locate H050a queue fixture')
+        stimulus = '''
+    j.step("six_seconds_of_work", func(t *testing.T) {
+        b := others["B"]
+        hold := j.held(filepath.Join(j.tmp, "h050a-hold"))
+        b.plan(cfg("B", hold, noHold))
+        r := begin("B", b)
+        j.awaits("B-build")
+        time.Sleep(6 * time.Second)
+        _ = os.Remove(hold)
+        r.passes("B after six seconds of work")
+    })
+'''
+        fixture.write_text(source.replace(needle, stimulus + needle), encoding='utf-8')
     paths = set()
     names = []
     for case, path in probes:
@@ -174,8 +205,8 @@ def gate(root, probes, full=False):
         if "H345" in dict(probes):
             child += ("what_a_killed_build_had_started_is_ended_before_the_next_build_compiles",)
         pattern = regex(parent) if full else regex(parent)+"/"+regex(child)
-    seconds = JOURNEY_SECONDS if './e2e' in paths else UNIT_SECONDS
-    budget = 3600 if './e2e' in paths else 660
+    seconds = 6600 if full else JOURNEY_SECONDS if './e2e' in paths else UNIT_SECONDS
+    budget = 7200 if full else 3600 if './e2e' in paths else 660
     (root / '.gate.toml').write_text(f"""[workspace.qualification-gate-src]
 toolchain = "go1.27.5"
 timeout_s = {budget}
@@ -200,11 +231,14 @@ def run_group(repo, out, sha, role, group, full=False):
     start = time.monotonic()
     is_go = group[0][0]['mode'] in ('go','journey')
     probes = [(case['id'], file) for case,file in group]
+    digests = {key: hashlib.sha256(file.read_bytes()).hexdigest() for key, file in probes}
     label = role + '-' + sha[:10] + '-' + probes[0][0]
     results = []
     def record(key, state, job, message):
+        if hashlib.sha256(dict(probes)[key].read_bytes()).hexdigest() != digests[key]:
+            state, message = 'error', 'probe changed during replay'
         row = dict(id=key, host=HOST, revision=sha, role=role, state=state, job=job,
-                   seconds=round(time.monotonic()-start,2), probe=hashlib.sha256(dict(probes)[key].read_bytes()).hexdigest())
+                   seconds=round(time.monotonic()-start,2), probe=digests[key])
         (out / (key+'-'+role+'.json')).write_text(json.dumps(row), encoding='utf-8')
         print(key, role, state, job, message[:170] if state not in ('caught','pass') else '', flush=True)
         results.append(state)
@@ -260,15 +294,18 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo',type=Path,default=Path.cwd())
     parser.add_argument('--out',type=Path,required=True)
-    parser.add_argument('--cases',type=Path,nargs='+',default=[HERE/'probes'/'cases.csv'])
+    parser.add_argument('--cases',type=Path,nargs='+')
     parser.add_argument('--current',default='HEAD')
-    parser.add_argument('--jobs',type=int,default=3)
+    parser.add_argument('--jobs',type=int,choices=range(1,4),default=3)
     parser.add_argument('--only',nargs='+')
     parser.add_argument('--roles',nargs='+',choices=['broken','fixed','current'],default=['broken','fixed','current'])
     parser.add_argument('--full-journeys', action='store_true',
                         help='run complete parent journeys including setup and sibling steps')
     parser.add_argument('--single',action='store_true')
     args=parser.parse_args()
+    if args.cases is None:
+        folder = 'journeys' if args.full_journeys else 'probes'
+        args.cases = [HERE / folder / 'cases.csv']
     out=args.out.resolve()
     out.mkdir(parents=True,exist_ok=True)
     groups={}
@@ -299,7 +336,10 @@ def main():
                     kind = case['mode']
                     if kind == 'go' and 'package e2e_test' in file.read_text(encoding='utf-8'):
                         kind = 'e2e'
-                    groups.setdefault((cache[ref],role,kind,key if args.single else ''),[]).append((case,file))
+                    scope = key if args.single else ''
+                    if args.full_journeys:
+                        scope = file.read_text(encoding='utf-8').split('/', 1)[0]
+                    groups.setdefault((cache[ref],role,kind,scope),[]).append((case,file))
     if not groups or (args.only and seen != set(args.only)):
         raise ValueError('missing cases')
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
