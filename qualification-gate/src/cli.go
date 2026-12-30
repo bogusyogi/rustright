@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.44"
+var version = "0.6.45"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -486,6 +486,13 @@ func cmdStored(args []string) int {
 		if group := strs(either(passed, nil, scope["named"])); !passed && str(scope, "status") == "pass" && !slices.Equal(named, group) && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) }) {
 			// A named check can use its admitting group when that genuinely differs from the already-checked scope (RightKit, 23 December 2026).
 			passed = classAPassed(repo, sha, cfg, group, false)
+		}
+		if !passed && to != "check" && preflightDigest != "" {
+			checkScope := named
+			if group := strs(scope["named"]); str(scope, "status") == "pass" && len(group) > 0 && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) }) {
+				checkScope = group
+			}
+			passed = storedClassAAfterUpgrade(repo, sha, cfg, checkScope)
 		}
 		eligible := passed && (to != "check" || admittedLatest) && (to == "check" || (build != nil && preflightDigest != "" || build == nil && absent("build") && admittedLatest) &&
 			(!(&stageRun{cfg: cfg}).lintsAlone() || classAPassed(repo, sha, cfg, named, true))) // a lints-only build leaves no build.json

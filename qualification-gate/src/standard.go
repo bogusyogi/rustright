@@ -436,12 +436,51 @@ func stdStep(raw json.RawMessage) (cmd string, outputs []string) {
 	return table.Cmd, table.Outputs
 }
 
+type rsBlobSummary struct {
+	Lines    int    `json:"l"`
+	Includes int    `json:"i,omitempty"`
+	Target   bool   `json:"t,omitempty"`
+	Stub     string `json:"s,omitempty"`
+}
+
+type rsBlobCacheDoc struct {
+	Schema string                   `json:"schema"`
+	Blobs  map[string]rsBlobSummary `json:"blobs"`
+}
+
+var (
+	rsMayBeTest = regexp.MustCompile(`(?m)#!?\[(?:[^\]"]|"[^"]*")*?test|^[^/"\n]*?\w*(?:test|quickcheck)\w*!\s*[({\[]|\binclude!`)
+	rsStubKeep  = regexp.MustCompile(`#!?\[(?:[^\]"]|"[^"]*")*?\bpath\s*=|\binclude(?:_(?:str|bytes))?!\s*\(`)
+)
+
+func summarizeRSBlob(body string) rsBlobSummary {
+	stub := ""
+	if rsStubKeep.MatchString(body) || stdCode(body, suiteOldRust) {
+		if len(body) <= 16384 {
+			stub = body
+		} else {
+			var kept []string
+			for _, line := range strings.Split(body, "\n") {
+				if rsStubKeep.MatchString(line) || stdCode(line, suiteOldRust) {
+					kept = append(kept, line)
+				}
+			}
+			stub = strings.Join(kept, "\n")
+		}
+	}
+	if rsMayBeTest.MatchString(body) && !rsMayBeTest.MatchString(stub) {
+		stub += "\n#[test]\n"
+	}
+	return rsBlobSummary{Lines: stdLineCount(body), Includes: stdRustIncludes(body), Target: stdCode(body, stdTarget), Stub: stub}
+}
+
 // stdHooks is what a caller takes from a run: seen gets every Q1 finding, keep refuses a baseline finding it
-// says no to, counts gets the P7-P9 figures a ratchet file holds.
+// says no to, counts gets the P7-P9 figures a ratchet file holds, rs supplies persistent .rs blob summaries.
 type stdHooks struct {
 	seen   func(string)
 	keep   func(string) bool
 	counts *stdRatchetDoc
+	rs     func(string) (rsBlobSummary, bool)
 }
 
 // standardRules holds the committed files (paths from the repository's root) to the standard; repo is where
@@ -573,12 +612,20 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		script := stdScripted[path.Ext(rel)] && !stdNotScripts.MatchString(rel)
 		inSrc := path.Ext(rel) == ".rs" && (strings.HasPrefix(rel, "src/") || strings.Contains(rel, "/src/")) && !suiteFixture(rel) &&
 			!slices.ContainsFunc(strings.Split(rel, "/"), func(seg string) bool { return seg == "tests" || seg == "benches" || seg == "examples" || seg == "docs" })
-		if isConfig || isWorkflow || script || inSrc || base == "Cargo.toml" || base == "rust-toolchain.toml" || base == "build.rs" {
+		rsSum, hasRS := rsBlobSummary{}, false
+		if hook.rs != nil && path.Ext(rel) == ".rs" && base != "build.rs" {
+			rsSum, hasRS = hook.rs(rel)
+		}
+		if !hasRS && (isConfig || isWorkflow || script || inSrc || base == "Cargo.toml" || base == "rust-toolchain.toml" || base == "build.rs") {
 			body = read(rel)
 		}
 		if inSrc {
-			srcBodies[rel] = body
-			if n := stdRustIncludes(body); n > 0 {
+			n := rsSum.Includes
+			if !hasRS {
+				srcBodies[rel] = body
+				n = stdRustIncludes(body)
+			}
+			if n > 0 {
 				actualIncludes[rel] = n
 			}
 			limit := stdIncludeBaseline[rel]
@@ -643,7 +690,7 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 		}
 		// R3: nothing names Cargo's own build folder: what a build made is elsewhere.
 		data := path.Ext(rel) == ".json" && base != "package.json" && !strings.HasPrefix(base, "tauri")
-		if script && !data && stdCode(body, stdTarget) {
+		if script && !data && either(hasRS, rsSum.Target, stdCode(body, stdTarget)) {
 			say("R3", "%s names target/release: what a build made is found through CARGO_TARGET_DIR or the gate's outputs", rel)
 		}
 		// R4: signing, notarization and installers belong to RightKit.
@@ -714,6 +761,12 @@ func standardRulesOnPlan(repo string, files map[string]bool, read func(string) s
 			}
 			if after, ok := strings.CutPrefix(rel, srcPrefix); ok && path.Ext(rel) == ".rs" && !suiteFixture(rel) &&
 				!slices.ContainsFunc(strings.Split(after, "/"), func(seg string) bool { return seg == "tests" || seg == "benches" || seg == "examples" || seg == "docs" }) {
+				if hook.rs != nil {
+					if s, ok := hook.rs(rel); ok {
+						loc += s.Lines
+						continue
+					}
+				}
 				body, seen := srcBodies[rel]
 				if !seen {
 					body = read(rel)
@@ -1120,19 +1173,54 @@ func standardAt(repo, sha string, hooks stdHooks) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Pre-warm the blob cache in parallel for files the main scan will read.
+	cacheSchema := "standard-rs/1|" + standardRulesID + "|" + ownDigest()
+	cacheFile := p("cache", "standard-rs.json")
+	rsCache := readState[rsBlobCacheDoc](cacheFile)
+	if rsCache.Schema != cacheSchema || rsCache.Blobs == nil {
+		rsCache = rsBlobCacheDoc{Schema: cacheSchema, Blobs: map[string]rsBlobSummary{}}
+	}
+	cacheableRS := func(rel string) bool {
+		return path.Ext(rel) == ".rs" && path.Base(rel) != "build.rs" && !isFixturePath(rel)
+	}
 	parallelFetch(repo, blobs, func(rel string) bool {
-		base := path.Base(rel)
-		ext := path.Ext(rel)
+		base, ext := path.Base(rel), path.Ext(rel)
+		if cacheableRS(rel) {
+			_, ok := rsCache.Blobs[blobs[rel]]
+			return !ok
+		}
 		isConfig := strings.HasSuffix(rel, ".cargo/config.toml") || strings.HasSuffix(rel, ".cargo/config")
 		isWorkflow := strings.HasPrefix(rel, ".github/workflows/") && (strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".yaml"))
 		script := stdScripted[ext] && !stdNotScripts.MatchString(rel)
-		inSrc := ext == ".rs" && (strings.HasPrefix(rel, "src/") || strings.Contains(rel, "/src/")) && !suiteFixture(rel)
-		return isConfig || isWorkflow || script || inSrc || base == "Cargo.toml" || base == "rust-toolchain.toml" || base == "build.rs"
+		return isConfig || isWorkflow || script || base == "Cargo.toml" || base == "rust-toolchain.toml" || base == "build.rs"
 	})
 	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
-	broken, err := standardRules(realPath(repo), files, reader.read, hooks)
+	dirtyCache := false
+	for rel, id := range blobs {
+		if cacheableRS(rel) {
+			if _, ok := rsCache.Blobs[id]; !ok {
+				body := reader.read(rel)
+				if reader.err == nil {
+					rsCache.Blobs[id] = summarizeRSBlob(body)
+					dirtyCache = true
+				}
+			}
+		}
+	}
+	if dirtyCache && reader.err == nil {
+		_ = writeJSON(cacheFile, rsCache)
+	}
+	hooks.rs = func(rel string) (rsBlobSummary, bool) {
+		s, ok := rsCache.Blobs[blobs[rel]]
+		return s, ok && cacheableRS(rel)
+	}
+	readWrapped := func(rel string) string {
+		if s, ok := hooks.rs(rel); ok {
+			return s.Stub
+		}
+		return reader.read(rel)
+	}
+	broken, err := standardRules(realPath(repo), files, readWrapped, hooks)
 	if err == nil && reader.err != nil {
 		err = fmt.Errorf("could not read the commit's files: %v", reader.err)
 	}
