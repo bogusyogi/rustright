@@ -26,3 +26,5 @@ ssh win 'cmd.exe /d /c "node --version && pnpm --version"'
 ```
 
 At qualification the expected versions were Node v26.15.0 & pnpm 12.29.0. Confirm the real Gate test `TestResolveNPMPinsWithNativePnpm` passed in the verbose test log. A skip leaves this unverified. If an upgrade changes the launcher layout, inspect the profile warning & update the resolver. Avoid changing system link policy. To undo, remove only the helper invocation from the profile & reconnect.
+
+Run `./tools/windows/Test-RustRightSshTools.ps1` in a fresh Dell SSH PowerShell session. It removes the profile's physical tool directories from the process PATH, reloads the helper twice, verifies Node & pnpm in PowerShell and cmd, checks Cargo discovery & restores the session environment. Keep the native pnpm lock test in the Windows qualification run.

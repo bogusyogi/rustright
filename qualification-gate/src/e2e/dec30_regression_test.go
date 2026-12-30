@@ -47,3 +47,24 @@ func TestDecemberGateWitnesses(t *testing.T) {
 		seen[c.ID] = true
 	}
 }
+
+func TestSevenDayWitnesses(t *testing.T) {
+	f, err := os.Open("testdata/dec30/seven-day.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rows, err := csv.NewReader(f).ReadAll()
+	if err != nil || len(rows) != 5 || len(rows[0]) != 6 {
+		t.Fatalf("seven-day witness rows=%d err=%v", len(rows), err)
+	}
+	names := gateTestNames(t)
+	seen := map[string]bool{}
+	for i, id := range []string{"S01", "S02", "S03", "S04"} {
+		row := rows[i+1]
+		if row[0] != id || row[1] != "gate" || row[2] == "" || row[4] == "" || !names[row[5]] || seen[row[5]] {
+			t.Errorf("missing or duplicate %s witness: %v", id, row)
+		}
+		seen[row[5]] = true
+	}
+}

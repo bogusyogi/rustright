@@ -1,0 +1,5 @@
+id,owner,failure,reported,what must hold,tests
+S01,gate,Feature proof reuse after a source edit was unmeasured,December 2026,Reuse across Gate homes while isolating host and dev features and invalidating manifest changes,TestSevenDayResolverReuse
+S02,gate,Parent time was attributed to child queueing without a separate measurement,December 2026,Account for a real child wait only in its process and extend its work deadline,TestSevenDayNestedQueue
+S03,gate,Check-only feedback could overwrite existing release receipts,December 2026,Preserve previous receipts and never mint new ones on failed preflight,TestSevenDayCheckPreservesPackage
+S04,gate,The long history claim exceeded the actual test width,December 2026,Walk 250 commits with two distinct policy evaluations and catch transient removal,TestSevenDay250CommitHistory

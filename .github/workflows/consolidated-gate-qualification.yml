@@ -67,7 +67,9 @@ jobs:
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
           git rev-parse HEAD; go version; rustc -vV; cargo -V; node --version; pnpm --version
       - name: Check Gate journey fixtures
-        run: python3 tools/gate_fixture_regressions.py
+        run: |
+          python3 tools/gate_fixture_regressions.py
+          python3 tools/test_gate_benchmarks.py
       - name: go vet and the gate's unit tests
         run: cd qualification-gate/src && go vet ./... && go test -count=1 -timeout 20m . ./internal/...
       # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
