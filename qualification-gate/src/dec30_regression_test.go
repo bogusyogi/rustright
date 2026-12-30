@@ -203,3 +203,102 @@ func TestHistoricalWorkAndQueueThresholds(t *testing.T) {
 		t.Fatal(totals)
 	}
 }
+
+// A single named unit must not pay for its 96 siblings. Both selected input
+// rows and cache hits matter: a filtered display of an all-unit plan is wrong.
+func TestNamedPreflightInvalidatesOnlyItsInputs(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	cfg := &Config{}
+	var names []string
+	for i := range 97 {
+		id := fmt.Sprintf("unit-%02d", i)
+		names = append(names, id)
+		cfg.Workspaces = append(cfg.Workspaces, Workspace{ID: id, Dir: id})
+		inputs := []string{id + "/source"}
+		if i == 0 {
+			inputs = append(inputs, "shared/input")
+		}
+		cfg.Checks = append(cfg.Checks, Check{ID: id, Workspace: id, Cmd: "git status", Dir: ".", Reads: inputs})
+		r.write(inputs[0], "original")
+	}
+	r.write("shared/input", "original")
+	r.write("policy", "original")
+	cfg.Checks = append(cfg.Checks, Check{ID: "policy", Named: true, Cmd: "git status", Dir: ".", Reads: []string{"policy"}})
+	sha := r.commit()
+	plan := func(width int, misses ...string) {
+		t.Helper()
+		items, err := planChecks(r.dir, sha, cfg, names[:width], false)
+		if err != nil || len(items) != width+1 {
+			t.Fatalf("width %d: got %d checks: %v", width, len(items), err)
+		}
+		var reads int
+		for i, item := range items {
+			reads += len(item.inputs)
+			if i < width && item.check.ID != names[i] {
+				t.Fatalf("wrong unit %s", item.check.ID)
+			}
+			if i == width && (item.check.ID != "policy" || item.names != either(width == 1, names[0], "")) {
+				t.Fatalf("scope %d policy: %+v", width, item)
+			}
+			if item.hit == slices.Contains(misses, item.check.ID) {
+				t.Errorf("width %d check %s hit=%v, expected misses %v", width, item.check.ID, item.hit, misses)
+			}
+			if !item.hit {
+				cachePut(item.key, "check", item.check.ID, sha, "", 0.01, "")
+			}
+		}
+		if reads != width+2 {
+			t.Fatalf("%d selected, %d inputs", width, reads)
+		}
+	}
+	plan(1, names[0], "policy")
+	plan(1)
+	plan(97, append(slices.Clone(names[1:]), "policy")...)
+	plan(97)
+	r.write(names[96]+"/source", "sibling")
+	sha = r.commit()
+	plan(1)
+	plan(97, names[96])
+	r.write("shared/input", "dependency")
+	sha = r.commit()
+	plan(1, names[0])
+	plan(97)
+	r.write("policy", "new")
+	sha = r.commit()
+	plan(1, "policy")
+	plan(97, "policy")
+}
+
+func TestNamedFailureRecoveryAcrossChunks(t *testing.T) {
+	var names []string
+	graphs := map[string]map[string]string{}
+	for i := range 100 {
+		name := fmt.Sprintf("rightkit-member-%03d", i)
+		names = append(names, name)
+		if i%10 == 0 {
+			graphs[name] = map[string]string{"normal,build:engine v1.0.0": ""}
+		}
+	}
+	const prefix, suffix = "cargo build", " --locked --release --message-format=json"
+	chunks := cohortChunks(names, 256, prefix, suffix)
+	var recovered []string
+	for _, chunk := range chunks {
+		if len(prefix+cargoSelection(chunk)+suffix)+1 > 256 {
+			t.Fatalf("oversized command for %v", chunk)
+		}
+		raw := `{"reason":"compiler-message","package_id":"path+file:///tmp/engine#engine@1.0.0","manifest_path":"/tmp/engine/Cargo.toml","message":{"level":"error"}}` + "\n" +
+			`{"reason":"compiler-message","package_id":"path+file:///tmp/rightkit-member-099#rightkit-member-099@1.0.0","manifest_path":"/tmp/rightkit-member-099/Cargo.toml","message":{"level":"error"}}`
+		recovered = append(recovered, cleanCohort(raw, chunk, graphs)...)
+	}
+	var want []string
+	for i := range 99 {
+		if i%10 != 0 {
+			want = append(want, fmt.Sprintf("rightkit-member-%03d", i))
+		}
+	}
+	if !slices.Equal(recovered, want) {
+		t.Fatalf("retry dropped independent members or included failed graph: %v", recovered)
+	}
+}
