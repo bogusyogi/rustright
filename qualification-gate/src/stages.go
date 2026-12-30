@@ -520,7 +520,7 @@ func (r *stageRun) checkOnly(selected []*Workspace, say bool) (int, M) {
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": "b",
-			"check_only": true, "no_cache": true, "steps_digest": stepDigest, "deadline": deadline, "may_move": false, "list": list, "named": named, "history": r.cfg.history}
+			"check_only": true, "no_cache": true, "steps_digest": stepDigest, "deadline": deadline, "may_move": false, "list": list, "named": named, "history": r.cfg.history, "class_a_ok": r.preflightDigest != ""}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)
@@ -812,7 +812,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	for i, ws := range selected {
 		id := newID()
 		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
-			"steps_digest": stepDigest, "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": named, "history": r.cfg.history, "dirty_anchor": dirtyAnchor}
+			"steps_digest": stepDigest, "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": named, "history": r.cfg.history, "dirty_anchor": dirtyAnchor, "class_a_ok": r.preflightDigest != ""}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
 			_ = os.WriteFile(p("jobs", id, "run"), []byte(str(held.rec, "run_id")), 0o644)

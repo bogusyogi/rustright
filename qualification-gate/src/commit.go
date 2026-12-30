@@ -70,6 +70,12 @@ func fixed(env map[string]string, stdin string, args []string) bool {
 	return (len(last) == 40 || len(last) == 64) && err == nil
 }
 
+func isFixedObjectID(repo, id string) bool {
+	width, ok := fixedAnswers.Load(repo + "\x00object-width")
+	_, err := hex.DecodeString(id)
+	return ok && err == nil && len(id) == width.(int)
+}
+
 func gitRun(repo string, env map[string]string, stdin string, args ...string) (string, error) {
 	return gitRunUntil(repo, env, stdin, 0, args...)
 }

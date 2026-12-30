@@ -105,6 +105,12 @@ func arrival(came time.Time, parent string) time.Time {
 	}
 }
 
+func inheritedArrival() bool {
+	ns, err := strconv.ParseInt(os.Getenv("GATE_ARRIVED"), 10, 64)
+	since := time.Now().UnixNano() - ns
+	return err == nil && since >= 0 && since <= int64(2*stepTimeoutS)*1e9
+}
+
 // Order by arrival, discard abandoned tickets & report queue position until admission.
 func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 	dir, came, said, count := l.path+".queue", time.Now(), 0, time.Time{}

@@ -209,6 +209,31 @@ func classAKeysPassed(repo, sha string, cfg *Config, named []string, lint bool) 
 	return err == nil && len(planned) > 0 && !slices.ContainsFunc(planned, func(item *planItem) bool { return !item.hit })
 }
 
+// storedClassAAfterUpgrade preserves read-only `gate stored` verdicts across a Gate binary
+// upgrade (ownDigest change) when every non-standard check key still hits cache and the
+// commit itself still passes the current Gate binary's standardCommit rules (L36).
+func storedClassAAfterUpgrade(repo, sha string, cfg *Config, named []string) bool {
+	planned, err := planChecks(repo, sha, cfg, named, false)
+	if err != nil || len(planned) == 0 {
+		return false
+	}
+	for _, item := range planned {
+		if !item.check.Standard && !item.hit {
+			return false
+		}
+		if item.check.Standard && !item.hit {
+			broken, err := standardCommitReadOnly(repo, sha)
+			if item.noCargo {
+				broken = slices.DeleteFunc(broken, func(line string) bool { return strings.Contains(line, "remains in Cargo.lock") })
+			}
+			if err != nil || len(broken) != 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func classAPassed(repo, sha string, cfg *Config, named []string, lint bool) bool {
 	if classAKeysPassed(repo, sha, cfg, named, lint) {
 		return true

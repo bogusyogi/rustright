@@ -20,6 +20,7 @@ func TestL171RealWebBuildAndFailurePropagation(t *testing.T) {
 	}
 	j := newJourney(t)
 	const page = "<!doctype html><title>{{TITLE}}</title>\n"
+	j.write(".gitignore", "node_modules/\n")
 	j.write("package.json", `{"name":"gate-web-witness","version":"1.0.0","private":true,"scripts":{"build":"node build.mjs"}}`)
 	j.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n")
 	j.write("page.html", page)

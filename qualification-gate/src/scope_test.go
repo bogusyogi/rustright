@@ -300,7 +300,10 @@ func TestScopeSize(t *testing.T) {
 	// test compile linking apart from the stored products.
 	// 19,200, 30 December 2026 (v0.6.44): gate standard --commit, process caches for kept/history,
 	// Q1-only history walk (no stdCode/P7-P9), and concurrent blob fetching.
-	const limit = 19200
+	// 19,350, 30 December 2026 (v0.6.45): inherited GATE_ARRIVED queue retention across test-compiles,
+	// read-only gate stored Class A verification across Gate binary upgrades, O(1) batch Class A admission
+	// in execute, and persistent per-blob .rs summary caching across standard CLI invocations.
+	const limit = 19350
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}

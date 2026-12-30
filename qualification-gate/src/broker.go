@@ -412,7 +412,7 @@ func execute(job M, jobDir string, pause func()) M {
 	if !slices.Contains(asked, ws.ID) {
 		asked = []string{ws.ID}
 	}
-	if !classAPassed(repo, sha, cfg, asked, false) {
+	if job["class_a_ok"] != true && !classAPassed(repo, sha, cfg, asked, false) {
 		return refuse("class-a-not-passed: Class A has no stored pass for " +
 			"every check of this workspace at this commit")
 	}
@@ -551,7 +551,8 @@ func execute(job M, jobDir string, pause func()) M {
 		// Serialize compilation across homes. Release the lane before running tests.
 		lane, asked := laneLock(), time.Now()
 		// A build that has waited half an hour, Adrian's limit for the line, goes behind nobody new any more: its tests are compiled too.
-		if lane.last = last; last {
+		// Nested test builds running under GATE_ARRIVED keep their parent run's queue place throughout (L317).
+		if lane.last = last && !inheritedArrival(); lane.last {
 			leaveLane()
 			defer leaveLane()
 		}
