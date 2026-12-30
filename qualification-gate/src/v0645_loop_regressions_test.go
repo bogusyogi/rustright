@@ -305,7 +305,16 @@ func TestLoop03_CargoCohortTargetQueryExcludesHostBuildDepFeatureSplit(t *testin
 	if _, err := exec.LookPath("cargo"); err != nil {
 		t.Fatalf("cargo required on PATH for qualification tests: %v", err)
 	}
+	realRustup := os.Getenv("RUSTUP_HOME")
+	if realRustup == "" {
+		if userHome, err := os.UserHomeDir(); err == nil {
+			realRustup = filepath.Join(userHome, ".rustup")
+		}
+	}
 	isolateAccountCache(t)
+	if realRustup != "" {
+		t.Setenv("RUSTUP_HOME", realRustup)
+	}
 	t.Setenv("GATE_HOME", t.TempDir())
 
 	wsDir := t.TempDir()
@@ -319,6 +328,7 @@ func TestLoop03_CargoCohortTargetQueryExcludesHostBuildDepFeatureSplit(t *testin
 		}
 	}
 
+	write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\n")
 	write("Cargo.toml", `[workspace]
 resolver = "3"
 members = ["crates/shared", "crates/helper", "crates/alpha", "crates/beta", "crates/incompat"]
@@ -453,19 +463,35 @@ func TestLoop04_MultiWorkspaceExecuteAdmitsClassAOncePerBatch(t *testing.T) {
 		cachePut(item.key, "check", rkey+"/"+item.check.ID, sha, "", 0.001, "")
 	}
 
-	trace := filepath.Join(t.TempDir(), "git-trace.log")
-	t.Setenv("GIT_TRACE", filepath.ToSlash(trace))
-	askedJoined := strings.Join(names, " ")
-	askedSlice := strings.Fields(askedJoined)
-	for range count {
-		if !classAPassed(r.dir, sha, cfg, askedSlice, false) {
-			t.Fatal("expected classAPassed to return true for pre-seeded batch")
-		}
+	// Count actual planChecks executions across a 20-workspace cliMain("build") batch
+	// by instrumenting the existing ownDigest variable read once per Stage 1 planChecks call.
+	oldRepos, oldOwn := reposRoot, ownDigest
+	reposRoot = "any"
+	planCalls := 0
+	baseDigest := oldOwn()
+	ownDigest = func() string {
+		planCalls++
+		return baseDigest
 	}
-	rawTrace := readText(trace)
-	gitStarts := strings.Count(rawTrace, "trace: built-in: git ")
-	if gitStarts > 4 {
-		t.Fatalf("20 identical-batch classAPassed calls spawned %d git subprocesses (want <= 4, O(1) per batch):\n%s", gitStarts, rawTrace)
+	t.Cleanup(func() {
+		reposRoot = oldRepos
+		ownDigest = oldOwn
+		leaveLane()
+		if held != nil {
+			held.leave()
+			held = nil
+		}
+	})
+
+	buildArgs := []string{"build", r.dir, "--commit", sha}
+	for _, id := range names {
+		buildArgs = append(buildArgs, "--workspace", id)
+	}
+	if code := cliMain(buildArgs); code != exitOK {
+		t.Fatalf("20-workspace build failed: exit %d", code)
+	}
+	if planCalls > 3 {
+		t.Fatalf("20-workspace build executed Stage 1 planChecks %d times (want <= 3, O(1) per batch regardless of workspace count)", planCalls)
 	}
 }
 
@@ -571,6 +597,10 @@ func TestLoop06_IdenticalTreeRebaseRebindsFullReceiptChainWithoutRecompiling(t *
 	marker := filepath.Join(t.TempDir(), "compile-count.log")
 	slashMarker := filepath.ToSlash(marker)
 	r.write("payload.txt", "same tree bytes\n")
+	unixCmd := fmt.Sprintf("sh -c 'echo compiled >> \"%s\" && echo bin > \"$GATE_TARGET_DIR/app.bin\"'", slashMarker)
+	winCmd := fmt.Sprintf("cmd /c \"echo compiled>> \"%s\" && echo bin> \"%%GATE_TARGET_DIR%%\\app.bin\"\"", marker)
+	unixJSON, _ := json.Marshal(unixCmd)
+	winJSON, _ := json.Marshal(winCmd)
 	r.write(".gate.toml", fmt.Sprintf(`[[check]]
 id = "ok"
 cmd = "git status --porcelain"
@@ -582,11 +612,11 @@ kind = "node"
 extra_reads = ["payload.txt", ".gate.toml"]
 b = ["git status --porcelain"]
 build = [
-  { systems = ["macos", "linux"], cmd = "sh -c 'echo compiled >> %q && echo bin > \"$GATE_TARGET_DIR/app.bin\"'", outputs = ["app.bin"] },
-  { systems = ["windows"], cmd = "cmd /c \"echo compiled>> \"%s\" && echo bin> \"%%GATE_TARGET_DIR%%\\app.bin\"\"", outputs = ["app.bin"] },
+  { systems = ["macos", "linux"], cmd = %s, outputs = ["app.bin"] },
+  { systems = ["windows"], cmd = %s, outputs = ["app.bin"] },
 ]
 tests = ["git status --porcelain"]
-`, slashMarker, marker))
+`, unixJSON, winJSON))
 	shaA := r.commit()
 
 	if code := cliMain([]string{"build", r.dir, "--commit", shaA, "--workspace", "app", "--to", "package"}); code != exitOK {
