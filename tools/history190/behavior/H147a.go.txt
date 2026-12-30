@@ -1,0 +1,9 @@
+package main
+
+import "testing"
+
+func TestH147a(t *testing.T) {
+	if got := outcomeOf(M{"status": "fail", "steps": []M{{"name": "build:1", "status": "fail", "exit": 127, "tail": "not found"}}}); got != "infrastructure" {
+		t.Fatalf("H147a: missing executable was reported as code failure: %s", got)
+	}
+}

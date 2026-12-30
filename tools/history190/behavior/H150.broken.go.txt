@@ -1,0 +1,21 @@
+package main
+
+import (
+	"path/filepath"
+
+	"testing"
+)
+
+func TestH150(t *testing.T) {
+	caller := t.TempDir()
+	accountFrom = "GATE_TEST_ACCOUNT"
+	t.Setenv(accountFrom, caller)
+	got := buildDir()
+	if filepath.Clean(got) == filepath.Join(filepath.Clean(caller), ".cache", "RustRight", "cargo-build") {
+		t.Fatal("H150: Cargo lane followed E2E caller cache instead of machine compile lane")
+	}
+	t.Setenv("GATE_CACHE_DIR", filepath.Join(caller, "override"))
+	if filepath.Clean(buildDir()) != filepath.Clean(got) {
+		t.Fatal("H150: caller cache override changed Cargo lane")
+	}
+}

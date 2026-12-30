@@ -1,0 +1,22 @@
+package discover
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestH076a(t *testing.T) {
+	files := map[string]bool{".gate.toml": true, "a/Cargo.toml": true, "b/Cargo.toml": true}
+	read := func(path string) string {
+		if path == ".gate.toml" { return "parallel_tests = true\n[workspace.a]\ndir = \"a\"\n[workspace.b]\ndir = \"b\"\n" }
+		if path == "a/Cargo.toml" { return "[package]\nname=\"a\"\nversion=\"0.1.0\"\n" }
+		if path == "b/Cargo.toml" { return "[package]\nname=\"b\"\nversion=\"0.1.0\"\n" }
+		return ""
+	}
+	plan, _, _, err := Discover(files, read)
+	if err != nil { if strings.Contains(err.Error(), "parallel_tests") { t.Fatal("H076a: discovery rejected parallel_tests") }; t.Fatal(err) }
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(plan), &doc); err != nil { t.Fatal(err) }
+	if got, ok := doc["parallel_tests"].(bool); !ok || !got { t.Fatalf("H076a: discovery did not preserve parallel_tests=true: %v", doc["parallel_tests"]) }
+}

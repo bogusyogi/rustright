@@ -1,0 +1,38 @@
+package main
+
+import "testing"
+
+func TestH047(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("src.txt", "probe")
+	sha := r.commit()
+	rkey, err := repoKey(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{}
+	run := func(cmd string) bool {
+		ws := &Workspace{ID: "app", Dir: ".", Kind: "cargo", Reads: []string{"src.txt"}, Build: []Step{{Cmd: cmd}}}
+		plan := func() planStep {
+			p, err := workspacePlan(r.dir, sha, cfg, ws, "build", true)
+			if err != nil || len(p) != 1 {
+				t.Fatalf("plan %v %v", err, p)
+			}
+			return p[0]
+		}
+		s := plan()
+		cachePut(s.Key, s.Class, ws.ID, sha, "probe", 1, s.Cmd, s.Inputs, s.Extra)
+		if err := writeJSON(lastBuiltFile(rkey, ws.ID), M{s.Name: s.Key}); err != nil {
+			t.Fatal(err)
+		}
+		return plan().Hit
+	}
+	if !run("cargo build --locked --release") {
+		t.Fatal("control did not reuse intact receipt")
+	}
+	if run("cargo test --locked --release --no-run") {
+		t.Fatal("H047: receipt reused with no retained test executables")
+	}
+}

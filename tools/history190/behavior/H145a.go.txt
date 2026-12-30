@@ -1,0 +1,67 @@
+package main
+
+import (
+	"os"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestH145a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	oldShared := sharedRoot
+	sharedRoot = func() (string, error) { return t.TempDir(), nil }
+	t.Cleanup(func() { if held != nil { held.leave() }; held = nil; sharedRoot = oldShared })
+	oldHeld := held; held = nil
+	t.Cleanup(func() { if held != nil { held.leave() }; held = oldHeld })
+	r := newRepo(t)
+	r.write(".gitignore", "marker.txt\ntest.txt\n")
+	r.write("ws/package.json", "{}\n")
+	r.write(".gate.toml", "[[check]]\nid=\"check\"\ncmd=\"echo check\"\nreads=[\".gate.toml\"]\n[workspace.ws]\ndir=\"ws\"\nkind=\"node\"\nextra_reads=[\".gate.toml\"]\nb=[\"echo done > marker.txt\"]\ntests=[\"echo test > test.txt\"]\n")
+	sha := r.commit()
+	cfg, _, err := resolveConfig(r.dir, sha)
+	if err != nil { t.Fatal(err) }
+	if len(cfg.Workspaces) != 1 { t.Fatalf("H145a: fixture declared %d workspaces, want one", len(cfg.Workspaces)) }
+	if cfg.Workspaces[0].Kind != "node" { t.Fatalf("H145a: fixture workspace kind was %q, want node", cfg.Workspaces[0].Kind) }
+	items := H145a_planChecks(t, r.dir, sha, cfg)
+	if len(items) == 0 { t.Fatalf("H145a: expected admitting checks, got %d", len(items)) }
+	for _, item := range items { H145a_cachePut(item, sha) }
+	lane := laneLock()
+	if !lane.acquire() { t.Fatal("H145a: could not reserve isolated compile lane") }
+	job := M{"repo": r.dir, "commit": sha, "workspace": "ws", "to": "build", "steps_digest": cfg.digest(), "id": "H145a", "deadline": now()+5}
+	done := make(chan M, 1)
+	go func() { done <- H145a_execute(job, t.TempDir()) }()
+	deadline := time.Now().Add(700 * time.Millisecond)
+	marker := r.dir + string(os.PathSeparator) + "ws" + string(os.PathSeparator) + "marker.txt"
+	for time.Now().Before(deadline) {
+		if _, e := os.Stat(marker); e == nil { lane.release(); got := <-done; if str(got, "status") != "pass" { t.Fatalf("H145a: non-compiling job ran without lane but failed: %v", got) }; return }
+		time.Sleep(10 * time.Millisecond)
+	}
+	lane.release()
+	got := <-done
+	if _, e := os.Stat(marker); e != nil { t.Fatalf("H145a: non-compiling job waited for Cargo lane: %v", got) }
+}
+
+func H145a_planChecks(t *testing.T, repo, sha string, cfg *Config) []*planItem {
+	t.Helper()
+	v := reflect.ValueOf(planChecks)
+	args := []reflect.Value{reflect.ValueOf(repo), reflect.ValueOf(sha), reflect.ValueOf(cfg)}
+	if v.Type().NumIn() >= 4 { args = append(args, reflect.ValueOf([]string{"ws"})) }
+	if v.Type().NumIn() >= 5 { args = append(args, reflect.ValueOf(false)) }
+	out := v.Call(args)
+	if !out[1].IsNil() { t.Fatal(out[1].Interface()) }
+	return out[0].Interface().([]*planItem)
+}
+
+func H145a_cachePut(item *planItem, sha string) {
+	v := reflect.ValueOf(cachePut)
+	if v.Type().NumIn() == 7 { v.Call([]reflect.Value{reflect.ValueOf(item.key), reflect.ValueOf("check"), reflect.ValueOf(item.check.ID), reflect.ValueOf(sha), reflect.ValueOf("H145a"), reflect.ValueOf(float64(0)), reflect.ValueOf("")}); return }
+	v.Call([]reflect.Value{reflect.ValueOf(item.key), reflect.ValueOf("check"), reflect.ValueOf(item.check.ID), reflect.ValueOf(sha), reflect.ValueOf("H145a"), reflect.ValueOf(float64(0)), reflect.ValueOf(item.check.Cmd), reflect.ValueOf(item.inputs), reflect.ValueOf(item.extra)})
+}
+
+func H145a_execute(job M, dir string) M {
+	v := reflect.ValueOf(execute)
+	args := []reflect.Value{reflect.ValueOf(job), reflect.ValueOf(dir)}
+	if v.Type().NumIn() == 3 { args = append(args, reflect.ValueOf(func() {})) }
+	return v.Call(args)[0].Interface().(M)
+}

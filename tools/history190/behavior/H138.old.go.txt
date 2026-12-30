@@ -1,0 +1,50 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestH138(t *testing.T) {
+	repo := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-q")
+	run("config", "user.name", "Gate probe")
+	run("config", "user.email", "gate@example.invalid")
+	if err := os.WriteFile(filepath.Join(repo, ".gate.toml"), []byte("[[check]]\nid = \"probe\"\ncmd = \"echo ok\"\n"), 0o644); err != nil {
+		t.Fatal("plan: ", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "input.txt"), []byte("old\n"), 0o644); err != nil {
+		t.Fatal("input: ", err)
+	}
+	run("add", ".gate.toml", "input.txt")
+	run("commit", "-qm", "initial")
+	head := run("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(repo, "input.txt"), []byte("edited input\n"), 0o644); err != nil {
+		t.Fatal("edit: ", err)
+	}
+	reply, code := execFetch(repo, "", nil, 30)
+	if code != exitOK {
+		t.Fatalf("fetch failed: %v", reply)
+	}
+	got := str(reply, "commit")
+	if got == head {
+		t.Fatalf("H138: empty selector reused HEAD commit after disk edit: %q", got)
+	}
+	diskBlob := run("hash-object", filepath.Join(repo, "input.txt"))
+	entry := run("ls-tree", "-r", got)
+	if !strings.Contains(entry, "input.txt") || !strings.Contains(entry, diskBlob) {
+		t.Fatalf("H138: selected tree does not contain edited input: tree %q blob %q entries %q", got, diskBlob, entry)
+	}
+}

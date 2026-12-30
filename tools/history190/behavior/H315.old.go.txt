@@ -1,0 +1,53 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Simulate a stop after the real build starts. Historical Windows hard-kill
+// bypassed the finalizer entirely, so exercise that code in-process.
+func TestH315(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write(".gitignore", "started\nstop\n")
+	r.write("probe.js", "const fs=require('fs'); fs.writeFileSync('started','1'); setInterval(()=>{if(fs.existsSync('stop')) process.exit(1)},20); setTimeout(()=>process.exit(2),10000)")
+	r.write(".gate.toml", "[workspace.ws]\ndir = \".\"\nextra_reads = [\"probe.js\"]\nkind = \"node\"\nbuild = [\"node probe.js\"]\ntests = [\"node probe.js\"]\n")
+	sha := r.commit()
+	before := stopping.Load()
+	defer stopping.Store(before)
+	done := make(chan bool, 1)
+	quit := make(chan struct{})
+	go func() {
+		for limit := time.Now().Add(30 * time.Second); time.Now().Before(limit); {
+			if _, err := os.Stat(filepath.Join(r.dir, "started")); err == nil {
+				stopping.Store(true)
+				done <- os.WriteFile(filepath.Join(r.dir, "stop"), nil, 0600) == nil
+				return
+			}
+			select {
+			case <-quit:
+				done <- false
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		done <- false
+	}()
+	code := cmdBuild([]string{r.dir, "--workspace", "ws", "--commit", sha})
+	close(quit)
+	if !<-done || code == 0 {
+		t.Fatalf("failed to interrupt running build: %d", code)
+	}
+	raw, err := os.ReadFile(p("logs", "builds.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"status":"cancelled"`) || !strings.Contains(string(raw), `"machine_fault":""`) {
+		t.Fatalf("H315: cancellation recorded as build failure: %s", raw)
+	}
+}

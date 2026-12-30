@@ -1,0 +1,14 @@
+package main
+
+import "testing"
+
+func TestH086(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write("app/src.txt", "x\n"); r.write("web/index.js", "x\n")
+	sha := r.commit()
+	cfg := &Config{Checks: []Check{{ID: "lint-web", Cmd: "true", Dir: "web", Reads: []string{"web"}, Lint: true}}, Workspaces: []Workspace{{ID: "go-app", Dir: "app", Kind: "go", Reads: []string{"app/src.txt"}}}}
+	items, err := planChecks(r.dir, sha, cfg, []string{"go-app"}, true)
+	if err != nil { t.Fatal(err) }
+	if len(items) != 0 { t.Fatalf("H086: unrelated web package lint was selected for workspace: %v", items) }
+}

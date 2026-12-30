@@ -1,0 +1,17 @@
+package main
+
+import (
+	"os"
+	"testing"
+	"time"
+)
+
+func TestH147d(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	runID, jobID := "run-h147d", "job-h147d"
+	if err := os.MkdirAll(p("jobs", jobID), 0o755); err != nil { t.Fatal(err) }
+	if err := writeJSON(p("running", runID+".json"), M{"run_id": runID, "state": "running", "status": "running", "started_at": time.Now().UTC().Format(time.RFC3339)}); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(p("jobs", jobID, "run"), []byte(runID), 0o644); err != nil { t.Fatal(err) }
+	if _, ok := runStatus(jobID); !ok { t.Fatal("H147d: detached build lookup lacked owning run/job identity") }
+}

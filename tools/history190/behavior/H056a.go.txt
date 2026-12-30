@@ -1,0 +1,30 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestH056a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write("src.txt", "group\n")
+	r.write("alpha/package.json", "{}\n"); r.write("beta/package.json", "{}\n")
+	r.write(".gate.toml", "[[check]]\nid = \"whole\"\ncmd = \"echo check\"\nreads = [\"src.txt\"]\nnamed = true\n[workspace.alpha]\ndir = \"alpha\"\nkind = \"node\"\nextra_reads = [\"src.txt\"]\nb = [\"echo alpha\"]\n[workspace.beta]\ndir = \"beta\"\nkind = \"node\"\nextra_reads = [\"src.txt\"]\nb = [\"echo beta\"]\n")
+	sha := r.commit()
+	args := []string{r.dir, "--commit", sha, "--workspace", "alpha", "--workspace", "beta"}
+	buildCode, buildOut := H056a_captured(t, func() int { return H056a_callStage(cmdBuild, args) })
+	if buildCode != exitOK { t.Fatalf("H056a: grouped build did not pass: code=%d output=%q", buildCode, buildOut) }
+	stored := []string{r.dir, "--commit", sha, "--workspace", "alpha", "--to", "build"}
+	code, out := H056a_captured(t, func() int { return cmdStored(stored) })
+	if code != exitOK || !contains(out, "pass") { t.Fatalf("H056a: stored lost grouped admitting preflight: code=%d output=%q", code, out) }
+}
+
+func H056a_callStage(fn any, args []string) int { v:=reflect.ValueOf(fn); if v.Type().In(0).Kind()==reflect.Slice { return int(v.Call([]reflect.Value{reflect.ValueOf(args)})[0].Int()) }; p:=&parsed{val:map[string][]string{},flag:map[string]bool{}}; for i:=0;i<len(args);i++ { if i==0&&args[i][0]!='-' { p.pos=append(p.pos,args[i]); continue }; if len(args[i])>2&&args[i][:2]=="--" { n:=args[i][2:]; if i+1<len(args)&&args[i+1][0]!='-' { p.val[n]=append(p.val[n],args[i+1]); i++ } else { p.flag[n]=true } } }; return int(v.Call([]reflect.Value{reflect.ValueOf(p)})[0].Int()) }
+func H056a_captured(t *testing.T, fn func() int) (int,string) { oldOut,oldErr:=os.Stdout,os.Stderr; ro,wo,_:=os.Pipe(); re,we,_:=os.Pipe(); var b bytes.Buffer; done:=make(chan struct{}); go func(){x,_:=io.ReadAll(ro); b.Write(x); x,_=io.ReadAll(re); b.Write(x); close(done)}(); os.Stdout,os.Stderr=wo,we; c:=fn(); wo.Close(); we.Close(); os.Stdout,os.Stderr=oldOut,oldErr; <-done; return c,b.String() }
+
+func contains(s, sub string) bool { return strings.Contains(s, sub) }

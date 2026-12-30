@@ -1,0 +1,9 @@
+package main
+
+import "testing"
+
+func TestH046b(t *testing.T) {
+	if !t.Run("one Go workspace is built at a time", TestAGoWorkspaceIsBuiltByOneRunAtATime) {
+		t.Fatal("H046b: concurrent Go workspace builds collided")
+	}
+}

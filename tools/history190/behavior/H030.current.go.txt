@@ -1,0 +1,9 @@
+package main
+
+import "testing"
+
+func TestH030(t *testing.T) {
+    if compatibleTree(map[string]string{"db v1": "default"}, map[string]string{"db v1": "extra"}) { t.Fatal("H030: widened dependency feature was accepted for cohort") }
+    if compatibleTree(nil, map[string]string{"db v1": ""}) { t.Fatal("H030: absent feature graph qualified cohort") }
+    if !compatibleTree(map[string]string{"shared v1": "std"}, map[string]string{"leaf v1": "", "shared v1": "std"}) { t.Fatal("H030: identical shared dependency graph rejected") }
+}

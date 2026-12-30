@@ -1,0 +1,54 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestH154(t *testing.T) {
+	dir, normalLog, compileLog := t.TempDir(), filepath.Join(t.TempDir(), "normal"), filepath.Join(t.TempDir(), "compile")
+	readNice := func(log string) int {
+		raw, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS == "windows" {
+			switch strings.TrimSpace(string(raw)) {
+			case "Normal":
+				return 0
+			case "BelowNormal":
+				return 1
+			default:
+				t.Fatalf("unrecognized priority %q", raw)
+			}
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	compiling = false
+	if code, _, timed := runLogged(priorityCommand(normalLog), false, dir, stepEnv(nil), normalLog+".runner", 30); code != 0 || timed {
+		t.Fatalf("normal priority probe: code=%d timed=%t", code, timed)
+	}
+	compiling = true
+	if code, _, timed := runLogged(priorityCommand(compileLog), false, dir, stepEnv(nil), compileLog+".runner", 30); code != 0 || timed {
+		t.Fatalf("compile priority probe: code=%d timed=%t", code, timed)
+	}
+	compiling = false
+	if readNice(compileLog) != readNice(normalLog) {
+		t.Fatal("H154: compile process was lowered while compile lane was held")
+	}
+}
+
+func priorityCommand(path string) string {
+	if runtime.GOOS == "windows" {
+		return `powershell -NoProfile -Command "(Get-Process -Id $PID).PriorityClass | Out-File -Encoding ascii '` + path + `'"`
+	}
+	return "ps -o ni= -p $$ > '" + path + "'"
+}

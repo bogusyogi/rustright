@@ -1,0 +1,27 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestH174a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("src.txt", "probe\n")
+	sha := r.commit()
+	jobDir := t.TempDir()
+	target := t.TempDir()
+	src := filepath.Join(t.TempDir(), "src")
+	r.git("clone", "-q", r.dir, src)
+	git(src, "checkout", "-q", sha)
+	base := filepath.Join(src, ".git")
+	ws := &Workspace{ID: "ws", Dir: ".", Kind: "go", TimeoutS: 60}
+	steps := []planStep{{Name: "build:1", Class: "build", Cmd: "echo    Compiling probe v0.1.0", Key: "h174", Run: true}}
+	rows := runSteps(M{"repo": r.dir, "deadline": now() + 60}, steps, false, r.dir, stepEnv(nil), jobDir, ws, sha, target, base, src)
+	if len(rows) != 1 || !strings.Contains(str(rows[0], "crates"), "1 built") {
+		t.Fatalf("H174a: real build-step result omitted Cargo built count: %v; log=%s", rows, filepath.Join(jobDir, "01-build-1.log"))
+	}
+}

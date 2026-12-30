@@ -1,0 +1,36 @@
+package main
+
+import (
+	"reflect"
+
+	"testing"
+)
+
+// The members are read from the commit's manifests as text, below the workspace's folder, and a name two manifests
+// give is left out.
+func TestH003(t *testing.T) {
+	r := newRepo(t)
+	r.write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n")
+	r.write("crates/app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+	r.write("crates/lib/Cargo.toml", "[package]\nname = \"lib_a\"\nversion = \"0.1.0\"\n")
+	r.write("fixtures/lib/Cargo.toml", "[package]\nname = \"lib_a\"\nversion = \"0.1.0\"\n")
+	r.write("tools/Cargo.toml", "[package]\nname = \"tools\"\nversion = \"0.1.0\"\n")
+	sha := r.commit()
+	got := packageMembers(r.dir, sha, &Workspace{Dir: "."})
+	if len(got) != 2 || got["app"] != "crates/app" || got["tools"] != "tools" {
+		t.Fatalf("members of the whole repository: %v", got)
+	}
+	if got := packageMembers(r.dir, sha, &Workspace{Dir: "crates"}); len(got) != 2 || got["lib_a"] != "crates/lib" {
+		t.Fatalf("members below crates: %v", got)
+	}
+	// A build asks before each of its steps, so the manifests of one set of files are read once; other files are read anew.
+	r.write("tools/Cargo.toml", "[package]\nname = \"renamed\"\nversion = \"0.1.0\"\n")
+	next := r.commit()
+	again := packageMembers(r.dir, sha, &Workspace{Dir: "."})
+	if reflect.ValueOf(got).Pointer() != reflect.ValueOf(again).Pointer() {
+		t.Error("H003: unchanged workspace rebuilt its membership map")
+	}
+	if got := packageMembers(r.dir, next, &Workspace{Dir: "."}); got["renamed"] != "tools" || got["tools"] != "" {
+		t.Errorf("other files were answered from the first: %v", got)
+	}
+}

@@ -1,0 +1,53 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestH148c(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	repo, logs, target := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "history@example.invalid"}, {"config", "user.name", "History"}} {
+		if out, err := gitRun(repo, nil, "", args...); err != nil {
+			t.Fatal(out, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "src.txt"), []byte("stable\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := gitRun(repo, nil, "", "add", "src.txt"); err != nil {
+		t.Fatal(out, err)
+	}
+	if out, err := gitRun(repo, nil, "", "commit", "-qm", "stable"); err != nil {
+		t.Fatal(out, err)
+	}
+	sha, err := gitRun(repo, nil, "", "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha = strings.TrimSpace(sha)
+	ws := &Workspace{ID: "ws", Kind: "node", TimeoutS: 60}
+	job := M{"id": "job", "repo": repo, "deadline": now() + 60}
+	step := planStep{Name: "build:1", Class: "build", Key: "h148c", Cmd: "echo h148c", Run: true}
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	rows := runSteps(job, []planStep{step}, false, repo, stepEnv(nil), logs, ws, sha, target)
+	_ = w.Close()
+	os.Stderr = old
+	raw, _ := io.ReadAll(r)
+	_ = r.Close()
+	if len(rows) != 1 || str(rows[0], "status") != "pass" {
+		t.Fatalf("step did not execute: %v", rows)
+	}
+	if !strings.Contains(string(raw), "ws build:1 runs, log ") || !strings.Contains(string(raw), filepath.Join(logs, "01-build-1.log")) {
+		t.Fatal("H148c: step start did not publish workspace and log path")
+	}
+}

@@ -1,0 +1,15 @@
+package main
+
+import "testing"
+
+func TestH052c(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cmd  func([]string) int
+		args []string
+	}{{"preflight", cmdPreflight, []string{".", "more"}}, {"build", cmdBuild, []string{".", "more", "--workspace", "alpha"}}, {"stored", cmdStored, []string{".", "more"}}} {
+		if got := tc.cmd(tc.args); got != exitUsage {
+			t.Fatalf("H052c: second folder argument accepted by %s: exit %d", tc.name, got)
+		}
+	}
+}

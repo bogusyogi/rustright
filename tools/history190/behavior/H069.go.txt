@@ -1,0 +1,37 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestH069(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write("ws/package.json", "{}\n")
+	r.write(".gate.toml", "[workspace.ws]\ndir = \"ws\"\nkind = \"node\"\nextra_reads = [\".gate.toml\"]\nb = [\"echo built\"]\n")
+	sha := r.commit()
+	if code := H069_callStage(cmdBuild, []string{r.dir, "--commit", sha, "--workspace", "ws", "--json"}); code != exitOK { t.Fatalf("H069: first build failed: %d", code) }
+	key, err := repoKey(r.dir)
+	if err != nil { t.Fatal(err) }
+	_ = key
+	logPath := p("logs", "builds.jsonl")
+	prior := []M{{"repo": r.dir, "workspaces": "ws", "status": "pass", "worked_seconds": 40}, {"repo": r.dir, "workspaces": "ws", "status": "pass", "worked_seconds": 500}, {"repo": r.dir, "workspaces": "ws", "status": "pass", "worked_seconds": 60}}
+	for _, row := range prior { raw, _ := json.Marshal(row); appendLine(logPath, string(raw)) }
+	if code := H069_callStage(cmdBuild, []string{r.dir, "--commit", sha, "--workspace", "ws", "--json"}); code != exitOK { t.Fatalf("H069: second build failed: %d", code) }
+	raw := strings.TrimSpace(readText(logPath))
+	lines := strings.Split(raw, "\n")
+	var row M
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &row); err != nil { t.Fatal(err) }
+	if got, ok := num(row, "forecast_seconds"); !ok || got != 60 { t.Fatalf("H069: forecast_seconds=%v, want median 60", row["forecast_seconds"]) }
+	if !strings.Contains(readText(logPath), `"workspaces":"ws"`) { t.Fatal("H069: build history omitted workspace selection") }
+	_ = os.Stdout
+}
+
+func H069_callStage(fn any, args []string) int { v:=reflect.ValueOf(fn); if v.Type().In(0).Kind()==reflect.Slice { return int(v.Call([]reflect.Value{reflect.ValueOf(args)})[0].Int()) }; p:=&parsed{val:map[string][]string{},flag:map[string]bool{}}; for i:=0;i<len(args);i++ { if i==0&&args[i][0]!='-' { p.pos=append(p.pos,args[i]); continue }; if len(args[i])>2&&args[i][:2]=="--" { n:=args[i][2:]; if i+1<len(args)&&args[i+1][0]!='-' { p.val[n]=append(p.val[n],args[i+1]); i++ } else { p.flag[n]=true } } }; return int(v.Call([]reflect.Value{reflect.ValueOf(p)})[0].Int()) }
+func H069_captured(t *testing.T, fn func() int) (int,string) { oldOut,oldErr:=os.Stdout,os.Stderr; ro,wo,_:=os.Pipe(); re,we,_:=os.Pipe(); var b bytes.Buffer; done:=make(chan struct{}); go func(){x,_:=io.ReadAll(ro); b.Write(x); x,_=io.ReadAll(re); b.Write(x); close(done)}(); os.Stdout,os.Stderr=wo,we; c:=fn(); wo.Close(); we.Close(); os.Stdout,os.Stderr=oldOut,oldErr; <-done; return c,b.String() }

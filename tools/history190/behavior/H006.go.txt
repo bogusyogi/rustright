@@ -1,0 +1,39 @@
+package e2e_test
+
+import "testing"
+
+// H006 is the installed Gate journey for a repository whose only useful
+// output is a root web lint. A preflight has no lint step, so `stored` must
+// revalidate that lint before claiming the build is stored.
+func TestH006(t *testing.T) {
+    j := newJourney(t)
+    j.step("a repository with lints and no workspace is linted by a build", func(t *testing.T) {
+        j.clear()
+        j.write("package.json", `{"name":"sites","private":true,"scripts":{"lint":"node lint.mjs"}}`)
+        j.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n")
+        j.write("lint.mjs", "console.error(\"sites: a lint error\"); process.exit(1);\n")
+        j.write(".gitignore", "node_modules/\n")
+        j.write(".gate.toml", "# only lints\n")
+        contains(t, "a preflight that leaves lints out", j.say(0, "preflight"), "gate build")
+        stored := func(want string) {
+            t.Helper()
+            code, doc := gateJSON(t, j.envBox, "stored", "--to", "build")
+            if doc["status"] != want || (code == 0) != (want == "pass") {
+                t.Fatalf("H006: gate stored: exit %d, %v, want %s", code, doc, want)
+            }
+        }
+        stored("not-stored")
+        for range 2 {
+            contains(t, "a build of lints alone", j.say(1, "build"), "fail     lint-root", "sites: a lint error")
+            stored("not-stored")
+        }
+        j.write("lint.mjs", "process.exit(0);\n")
+        contains(t, "lints put right", j.say(0, "build"), "pass     lint-root")
+        contains(t, "lints unchanged", j.say(0, "build"), "cached   lint-root")
+        stored("pass")
+        j.write("lint.mjs", "// another release of the tool\n")
+        stored("not-stored")
+        contains(t, "lints whose tool changed", j.say(0, "build"), "pass     lint-root")
+        stored("pass")
+    })
+}

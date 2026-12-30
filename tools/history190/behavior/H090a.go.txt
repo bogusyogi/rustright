@@ -1,0 +1,44 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestH090a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write("src.txt", "x\n")
+	sha := r.commit()
+	marker := t.TempDir() + "/named.out"
+	marker = filepath.ToSlash(marker)
+	cmd := "echo $GATE_WORKSPACES > \"" + marker + "\""
+	if runtime.GOOS == "windows" {
+		cmd = "echo %GATE_WORKSPACES% > \"" + filepath.FromSlash(marker) + "\""
+	}
+	encoded, err := json.Marshal(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := parseConfig(fmt.Sprintf(`{"checks":[{"id":"whole","cmd":%s,"reads":["."],"named":true}],"workspaces":[{"id":"alpha","dir":".","kind":"node","b":[{"cmd":"echo alpha"}]},{"id":"beta","dir":".","kind":"node","b":[{"cmd":"echo beta"}]}]}`, encoded), "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := planChecks(r.dir, sha, cfg, []string{"alpha"}, false)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("named check was not planned: %v %v", items, err)
+	}
+	got := runCheck(r.dir, items[0], t.TempDir(), Env{}, now()+10)
+	if got.code != 0 {
+		t.Fatalf("named check failed: %+v", got)
+	}
+	raw, err := os.ReadFile(marker)
+	if err != nil || !strings.Contains(string(raw), "alpha") {
+		t.Fatalf("H090a: check saw %q, want alpha; err=%v", raw, err)
+	}
+}

@@ -1,0 +1,21 @@
+package main
+
+import "testing"
+
+func TestH084(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	previousHeld := held
+	held = nil
+	t.Cleanup(func() { if held != nil { held.leave() }; held = previousHeld })
+	r := newRepo(t)
+	r.write("alpha/package.json", "{}\n"); r.write("beta/package.json", "{}\n")
+	r.write(".gate.toml", "[[check]]\nid=\"whole\"\ncmd=\"echo check\"\nreads=[\".\"]\nnamed=true\n[workspace.alpha]\ndir=\"alpha\"\nkind=\"node\"\nextra_reads=[\".gate.toml\"]\nb=[\"echo alpha\"]\n[workspace.beta]\ndir=\"beta\"\nkind=\"node\"\nextra_reads=[\".gate.toml\"]\nb=[\"echo beta\"]\n")
+	sha := r.commit()
+	cfg, _, err := resolveConfig(r.dir, sha); if err != nil { t.Fatal(err) }
+	items, err := planChecks(r.dir, sha, cfg, []string{"alpha", "beta"}, false)
+	if err != nil || len(items) == 0 { t.Fatalf("H084: unable to plan named check: %v %v", items, err) }
+	for _, item := range items { if err := writeJSON(cachePath(item.key), M{"key": item.key, "status": "pass", "kind": "check", "id": item.check.ID, "job": "fixture", "first_commit": sha}); err != nil { t.Fatal(err) } }
+	job := M{"repo": r.dir, "commit": sha, "workspace": "alpha", "to": "build", "named": "alpha beta", "steps_digest": cfg.digest(), "id": "H084", "deadline": now()+30}
+	got := execute(job, t.TempDir(), func(){})
+	if str(got, "status") != "pass" { t.Fatalf("H084: grouped named Class A was rejected: %v", got) }
+}

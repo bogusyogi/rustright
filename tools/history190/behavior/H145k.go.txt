@@ -1,0 +1,20 @@
+package main
+
+import (
+	"fmt"
+	"runtime"
+	"testing"
+)
+
+func TestH145k(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	python := "python3"; if runtime.GOOS == "windows" { python = "python" }
+	write := func(value string) string { return fmt.Sprintf(`%s -c "import os; open(os.path.join(os.environ['GATE_TARGET_DIR'],'p.bin'),'w').write('%s')"`, python, value) }
+	r.write(".gate.toml", fmt.Sprintf("[workspace.app]\ndir = \"web\"\nkind = \"node\"\nb = [{cmd = %q, outputs = [\"p.bin\"]}, %q]\n", write("aaaa"), write("bbbb")))
+	r.write("web/package.json", `{"name":"h145k","private":true}`)
+	r.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+	sha := r.commit()
+	if code := cliMain([]string{"preflight", r.dir, "--json"}); code != exitOK { t.Fatalf("H145k: preflight: %d", code) }
+	if code := cliMain([]string{"build", r.dir, "--commit", sha, "--workspace", "app", "--json"}); code == exitOK { t.Fatal("H145k: later step rewrote published output without invalidating it") }
+}

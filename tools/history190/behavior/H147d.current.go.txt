@@ -1,0 +1,15 @@
+package main
+
+import (
+	"os"
+	"testing"
+)
+
+func TestH147d(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	jobID, runID := "job-h147d", "run-h147d"
+	if err := os.MkdirAll(p("jobs", jobID), 0o755); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(p("jobs", jobID, "run"), []byte(runID), 0o644); err != nil { t.Fatal(err) }
+	if got := runOf(jobID); got != runID { t.Fatalf("H147d: owning run was not found: %q", got) }
+}

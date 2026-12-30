@@ -1,0 +1,41 @@
+package discover
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestH052b(t *testing.T) {
+	files := map[string]string{
+		"Cargo.toml": "[workspace]\nmembers = [\"app\", \"util\"]\n\n[workspace.dependencies]\nutil = { path = \"util\" }\n",
+		"Cargo.lock": "\n", "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nutil = { workspace = true }\n",
+		"app/src/lib.rs": "\n", "util/Cargo.toml": "[package]\nname = \"util\"\nversion = \"0.1.0\"\n", "util/src/lib.rs": "\n",
+	}
+	set := map[string]bool{}
+	for name := range files {
+		set[name] = true
+	}
+	plan, _, found, err := Discover(set, func(rel string) string { return files[rel] })
+	if err != nil || !found {
+		t.Fatalf("H052b: discovery failed: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(plan), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range doc["workspaces"].([]any) {
+		ws := item.(map[string]any)
+		if ws["id"] == "app" {
+			reads := ws["reads"].([]any)
+			seen := map[string]bool{}
+			for _, x := range reads {
+				seen[x.(string)] = true
+			}
+			if !seen["util"] {
+				t.Fatal("H052b: workspace dependency inherited from root was omitted")
+			}
+			return
+		}
+	}
+	t.Fatal("H052b: app workspace missing")
+}

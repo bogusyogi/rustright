@@ -1,0 +1,57 @@
+package e2e_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A live build must claim its command before another request can enter the
+// preflight/compile queue. The second request must be an immediate same-build
+// refusal, not a second queued runner.
+func TestH157(t *testing.T) {
+	b := newBox(t)
+	hold := b.held(filepath.Join(b.tmp, "hold-build"))
+	standardStub(b.write)
+	b.write("src.txt", "same package\n")
+	b.writeConfig(map[string]any{
+		"checks": []map[string]any{{"id": "ok", "cmd": stepCmd("pass"), "reads": []string{"src.txt"}}},
+		"workspaces": []map[string]any{{"id": "ws", "dir": ".", "kind": "cargo", "reads": []string{"src.txt"},
+			"b": []string{stepCmd("pass")}, "build": []string{stepCmd("hold", hold)}, "tests": []string{stepCmd("pass")}}},
+	})
+	b.commit("hold one build")
+	first := exec.Command(b.bin, "build", "--workspace", "ws")
+	first.Dir, first.Env = b.repo, b.envList()
+	if err := first.Start(); err != nil { t.Fatal(err) }
+	defer func() {
+		_ = os.Remove(hold)
+		if first.ProcessState == nil { _ = first.Process.Kill() }
+		done := make(chan struct{})
+		go func() { _ = first.Wait(); close(done) }()
+		select { case <-done: case <-time.After(5 * time.Second): t.Log("first build cleanup exceeded 5s") }
+	}()
+	running := filepath.Join(b.home, "running")
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if entries, err := os.ReadDir(running); err == nil && len(entries) > 0 { break }
+	}
+	entries, _ := os.ReadDir(running)
+	if len(entries) == 0 { t.Fatal("first build never became an admitted live request") }
+	second := exec.Command(b.bin, "build", "--workspace", "ws")
+	second.Dir, second.Env = b.repo, b.envList()
+	out := make(chan []byte, 1)
+	go func() { raw, _ := second.CombinedOutput(); out <- raw }()
+	var raw []byte
+	select {
+	case raw = <-out:
+	case <-time.After(3 * time.Second):
+		_ = second.Process.Kill()
+		_ = os.Remove(hold)
+		raw = <-out
+	}
+	if second.ProcessState == nil || second.ProcessState.ExitCode() != 2 || !strings.Contains(string(raw), "same-build") {
+		t.Fatalf("H157: duplicate build was not refused before queue admission: exit=%v output=%s", second.ProcessState, raw)
+	}
+}

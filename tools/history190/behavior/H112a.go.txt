@@ -1,0 +1,30 @@
+package discover
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestH112a(t *testing.T) {
+	files := map[string]string{
+		"app/package.json":          `{"scripts":{"lint":"biome lint ."}}`,
+		"app/pnpm-lock.yaml":        "lockfileVersion: '9.0'\n",
+		"core/Cargo.toml":    "[package]\nname=\"core\"\nversion=\"0.1.0\"\n",
+		"core/Cargo.lock":    "version=\"4\"\n",
+		"core/src/lib.rs":    "pub fn core() {}\n",
+		"app/linked/package.json": `{"scripts":{"typecheck":"tsc -b"},"devDependencies":{"near":"workspace:*"}}`,
+		"app/linked/tsconfig.json": "{}\n",
+	}
+	set := map[string]bool{}
+	for name := range files { set[name] = true }
+	raw, _, found, err := Discover(set, func(name string) string { return files[name] })
+	if err != nil || !found { t.Fatalf("H112a: discovery failed: found=%v err=%v", found, err) }
+	var doc struct { Checks []struct { ID, Cmd string } `json:"checks"` }
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil { t.Fatalf("H112a: invalid discovery JSON: %v", err) }
+	for _, c := range doc.Checks {
+		if strings.HasPrefix(c.ID, "types-") && strings.Contains(c.ID, "app") {
+			t.Fatalf("H112a: sibling workspace types were checked before its own build: %s (%s)", c.ID, c.Cmd)
+		}
+	}
+}

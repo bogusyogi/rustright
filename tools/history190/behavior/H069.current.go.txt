@@ -1,0 +1,17 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestH069(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir()); old := reposRoot; reposRoot = "any"; t.Cleanup(func(){ reposRoot = old })
+	r := newRepo(t); r.write("ws/package.json", "{}\n"); r.write(".gate.toml", "[workspace.ws]\ndir = \"ws\"\nkind = \"node\"\nextra_reads = [\".gate.toml\"]\nb = [\"echo built\"]\n"); sha := r.commit()
+	argsFn := func() *parsed { return &parsed{pos: []string{r.dir}, val: map[string][]string{"commit": {sha}, "workspace": {"ws"}}, flag: map[string]bool{"json": true}} }
+	if code := cmdBuild(argsFn()); code != exitOK { t.Fatalf("H069: first build failed: %d", code) }
+	path := p("logs", "builds.jsonl"); for _, row := range []M{{"repo":r.dir,"workspaces":"ws","status":"pass","worked_seconds":40},{"repo":r.dir,"workspaces":"ws","status":"pass","worked_seconds":500},{"repo":r.dir,"workspaces":"ws","status":"pass","worked_seconds":60}} { raw,_:=json.Marshal(row); appendLine(path,string(raw)) }
+	if code := cmdBuild(argsFn()); code != exitOK { t.Fatalf("H069: second build failed: %d", code) }
+	lines:=strings.Split(strings.TrimSpace(readText(path)),"\n"); var row M; if err:=json.Unmarshal([]byte(lines[len(lines)-1]),&row); err!=nil { t.Fatal(err) }; if got,ok:=num(row,"forecast_seconds"); !ok||got!=60 { t.Fatalf("H069: forecast_seconds=%v",row["forecast_seconds"]) }
+}

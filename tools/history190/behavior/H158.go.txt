@@ -1,0 +1,46 @@
+package e2e_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func slowDetachCallerH158() { time.Sleep(6 * time.Second) }
+
+func TestH158(t *testing.T) {
+	if os.Getenv("H158_CALLER") == "1" {
+		b := newBox(t)
+		hold := b.held(filepath.Join(b.tmp, "hold"))
+		defer os.Remove(hold)
+		b.writeConfig(map[string]any{"checks": []map[string]any{{"id": "slow", "cmd": stepCmd("hold", hold)}}})
+		b.commit("hold preflight while caller is delayed")
+		id := detached(t, b, "preflight")
+		if doc := runStatusOf(t, b, id); doc["state"] != "running" || doc["run_id"] != id {
+			t.Fatalf("unexpected run: %v", doc)
+		}
+		if err := os.Remove(hold); err != nil {
+			t.Fatal(err)
+		}
+		if code, out, err := b.gate("wait", id, "--timeout", "60"); code != 0 {
+			t.Fatalf("wait: %d %s %s", code, out, err)
+		}
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=^TestH158$", "-test.v")
+	cmd.Env = append(os.Environ(), "H158_CALLER=1")
+	raw, err := cmd.CombinedOutput()
+	if err != nil && strings.Contains(string(raw), "--detach took ") && strings.Contains(string(raw), "to give the run id") {
+		t.Fatalf("H158: live run rejected by elapsed caller time: %s", raw)
+	}
+	if err != nil || !strings.Contains(string(raw), "--- PASS: TestH158") {
+		t.Fatalf("detached caller: %v %s", err, raw)
+	}
+}

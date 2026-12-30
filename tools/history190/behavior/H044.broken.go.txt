@@ -1,0 +1,26 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestH044(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("src.txt", "data")
+	r.write(".gate.toml", "[workspace.app]\ndir = \".\"\nkind = \"node\"\nextra_reads = [\"src.txt\"]\nbuild = [\"echo built\"]\ntests = [\"echo tested\"]\n")
+	sha := r.commit()
+	if _, err := gitRun(r.dir, nil, "", "remote", "add", "origin", "https://github.com/example/app.git"); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(r.dir) == "app" {
+		t.Fatal("need noncanonical directory")
+	}
+	if code := cmdBuild([]string{r.dir, "--commit", sha, "--workspace", "app", "--json"}); code == 0 {
+		t.Fatal("H044: second checkout was allowed to build")
+	} else if code != 2 {
+		t.Fatalf("unrelated build failure %d", code)
+	}
+}

@@ -1,0 +1,27 @@
+package e2e_test
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestH184a(t *testing.T) {
+	j := newBox(t)
+	common := j.git("rev-parse", "--path-format=absolute", "--git-common-dir")
+	real, err := filepath.EvalSymlinks(common)
+	if err != nil {
+		t.Fatalf("H184a: resolve git common dir: %v", err)
+	}
+	key := strings.TrimRight(filepath.ToSlash(real), "/")
+	if len(key) > 1 && key[1] == ':' {
+		key = strings.ToLower(key[:1]) + key[1:]
+	}
+	sum := sha256.Sum256([]byte(key))
+	want := hex.EncodeToString(sum[:])[:16]
+	if got := stageKey(t, j); got != want {
+		t.Fatalf("H184a: stage key %q, want drive-normalized %q", got, want)
+	}
+}

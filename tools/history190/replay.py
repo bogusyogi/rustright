@@ -23,6 +23,9 @@ HOST = 'Dell' if WIN else 'Mac' if sys.platform == 'darwin' else 'Linux'
 
 # Reject failures of unrelated setup steps, hangs and absent subtests.
 DIAGNOSTICS = {
+    'H116a': r'the lint of clean files, twice: \[pass pass\]',
+    'H118a': r'H118a: held workspace hit its step limit',
+    'H121a': r'journey_queue_test[.]go:\d+:\d+: "errors" imported and not used',
     'H136': r'journey_runs_test[.]go:\d+:\d+: j.startReading undefined',
     'H113a': r'journey_checks_test[.]go:\d+:\d+: undefined: sort',
     'H339': r'it compiled while another project held the line|waiting for the machine.s compile lane',
@@ -68,6 +71,34 @@ JOURNEY_SECONDS = 55 * 60
 UNIT_SECONDS = 550
 
 
+def gated_command(args, root, timeout):
+    if WIN:
+        import msvcrt
+        while True:
+            for i in range(3):
+                with open(Path(tempfile.gettempdir()) / f"rustright-replay-{i}.lock", "a+b") as slot:
+                    slot.seek(0)
+                    try:
+                        msvcrt.locking(slot.fileno(), msvcrt.LK_NBLCK, 1)
+                    except OSError:
+                        continue
+                    return command(args, root, timeout)
+            time.sleep(2)
+    if sys.platform != "darwin":
+        return command(args, root, timeout)
+    # Independent replay processes share the machine's build queue.
+    import fcntl
+    while True:
+        for i in range(3):
+            with open(Path(tempfile.gettempdir()) / f"rustright-replay-{i}.lock", "a") as slot:
+                try:
+                    fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                return command(args, root, timeout)
+        time.sleep(2)
+
+
 def gate(root, probes, full=False):
     # The Windows-only refusal fixture predated execute's callback argument.
     # Apply only dbd0456b's one test-line edit, only for the affected snapshots.
@@ -87,6 +118,37 @@ def gate(root, probes, full=False):
             # 4fd96514 removed an unrelated unused import six seconds after fd8beba1.
             fixture.write_bytes(body.replace(b'\t"time"\n', b''))
             print('Journey fixture compatibility: 4fd96514', flush=True)
+    if 'H158' in dict(probes):
+        # Delay the test caller after launch, keeping the real detached check
+        # alive until its run id has been observed. Only touch the private copy.
+        folder = root / MODULE / 'e2e'
+        fixture = next(folder / name for name in ('detach_test.go', 'journey_runs_test.go')
+                       if (folder / name).exists() and 'func detached(' in (folder / name).read_text(encoding='utf-8'))
+        source = fixture.read_text(encoding='utf-8')
+        call = 'code, doc := gateJSON(t, b, append(args, "--detach", "--json")...)'
+        if source.count(call) != 1:
+            raise ValueError('cannot identify the detached caller')
+        fixture.write_text(source.replace(call,call+'\n\tslowDetachCallerH158()'), encoding='utf-8')
+    if 'H118a' in dict(probes):
+        # Inject only the slow-caller stimulus into a private journey copy. The
+        # workspace, timeout, binary, cancellation & fixture are the revision's.
+        fixture = root / MODULE / 'e2e/journey_queue_test.go'
+        source = fixture.read_text(encoding='utf-8')
+        next_build = 'killed := begin("C", c)'
+        if source.count(next_build) != 1:
+            raise ValueError('cannot identify the held B2 build')
+        delay = r'''
+        select {
+        case <-cancelled.ended:
+            reason := cancelled.out()+cancelled.err()
+            if strings.Contains(reason,"over the 5 s wall-clock cap") {
+                t.Fatalf("H118a: held workspace hit its step limit: %s",reason)
+            }
+            t.Fatalf("held build ended unexpectedly: %s",reason)
+        case <-time.After(8*time.Second):
+        }
+        '''
+        fixture.write_text(source.replace(next_build,delay+next_build),encoding='utf-8')
     paths = set()
     names = []
     for case, path in probes:
@@ -125,7 +187,7 @@ tests = ['go test -count=1 -timeout={seconds}s -v -run "{pattern}" {' '.join(sor
     git(root, '-c', 'core.autocrlf=false', 'add', '-f', '.')
     git(root, '-c', 'user.name=Gate replay', '-c', 'user.email=gate@example.invalid',
         'commit', '-qm', 'Historical regression project')
-    code, output = command(['gate','build','.', '--workspace','qualification-gate-src',
+    code, output = gated_command(['gate','build','.', '--workspace','qualification-gate-src',
                             '--commit', git(root,'rev-parse','HEAD')], root, budget + 60)
     matches = re.findall(r'(?m)^qualification-gate-src test:1 runs, log (.+)$', output)
     if not matches:
@@ -162,7 +224,7 @@ def run_group(repo, out, sha, role, group, full=False):
                         passed = re.search(r'(?m)^ +--- PASS: '+target+r' \(',log)
                         failed = re.search(r'(?m)^ +--- FAIL: '+target+r' \(',log)
                         marker = bool(failed and re.search(DIAGNOSTICS[key], log))
-                    if (key == 'H136' and role == 'broken' and code == 1
+                    if (key in ('H136','H121a') and role == 'broken' and code == 1
                             and re.search(DIAGNOSTICS[key], log) and '[build failed]' in log):
                         state = 'caught'
                     elif (key == 'H113a' and role == 'broken' and code == 1

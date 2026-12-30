@@ -1,0 +1,36 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// Report the console of the process Gate launches, before it starts any children.
+func init() {
+	if len(os.Args) == 4 && os.Args[1] == "-C" && os.Args[3] == "h140-console" && os.Getenv("H140_CHILD") == "yes" {
+		cp, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetConsoleCP").Call()
+		fmt.Printf("console=%d", cp)
+		os.Exit(0)
+	}
+}
+
+func TestH140(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := gitProgram
+	gitProgram = func() string { return exe }
+	t.Cleanup(func() { gitProgram = saved })
+	t.Setenv("H140_CHILD", "yes")
+	got, err := gitRun(t.TempDir(), nil, "", "h140-console")
+	if err != nil || !strings.HasPrefix(got, "console=") {
+		t.Fatalf("git fixture: %q, %v", got, err)
+	}
+	if strings.TrimSpace(got) != "console=0" {
+		t.Fatalf("H140: Git process allocated a Windows console: %q", got)
+	}
+}

@@ -1,0 +1,29 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestH145g(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write(".gate.toml", `[workspace.app]
+dir = "web"
+kind = "node"
+b = ["gate-h145g-no-such-program"]
+`)
+	r.write("web/package.json", `{"name":"h145g","private":true}`)
+	r.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+	sha := r.commit()
+	if code := cliMain([]string{"preflight", r.dir, "--json"}); code != exitOK { t.Fatalf("H145g: preflight: %d", code) }
+	ro, wo, err := os.Pipe(); if err != nil { t.Fatal(err) }
+	old := os.Stderr; os.Stderr = wo
+	_ = cliMain([]string{"build", r.dir, "--commit", sha, "--workspace", "app", "--json"})
+	_ = wo.Close(); os.Stderr = old
+	raw, _ := io.ReadAll(ro); _ = ro.Close()
+	if !strings.Contains(string(raw), "FLAG ") { t.Fatal(fmt.Sprintf("H145g: infrastructure failure gave no live notification: %q", raw)) }
+}

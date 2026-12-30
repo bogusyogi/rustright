@@ -1,0 +1,24 @@
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestH176a(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	holder, first, last := laneLock(), laneLock(), laneLock()
+	if !holder.acquire() { t.Fatal("H176: fresh compile lane was already held") }
+	tryFirst, leaveFirst := first.inTurn("H176 first")
+	time.Sleep(20 * time.Millisecond)
+	tryLast, leaveLast := last.inTurn("H176 last")
+	defer leaveLast()
+	if tryFirst() || tryLast() { t.Fatal("H176: queued build entered before lane release") }
+	holder.release()
+	if tryLast() || !tryFirst() { t.Fatal("H176: later arrival bypassed first queued build") }
+	leaveFirst()
+	first.release()
+	if !tryLast() { t.Fatal("H176: FIFO successor did not enter after first left") }
+	last.release()
+}

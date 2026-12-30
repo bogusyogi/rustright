@@ -1,0 +1,4293 @@
+{
+  "schema": 1,
+  "project": "rustright",
+  "version": "20261230-behavior-2",
+  "cases": [
+    {
+      "id": "H001",
+      "cause": "Doctest execution was duplicated or used an unlocked producer receipt",
+      "platform": "any",
+      "trigger": "gate 0.6.37: each crate's doctests run once, and always with the lockfile as it is",
+      "expected": "Each library doctest runs once with --locked and only matching stored receipts are reused",
+      "observed": "Doctest execution was duplicated or used an unlocked producer receipt",
+      "entry": "Gate regression H001 in tools/history190/behavior",
+      "broken": "42204304786125d2df3f78d296a27c46da91424b",
+      "fixed": "2a90b04b1a58003ef362a7bb46c1da0ba79fab96",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H001",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H001.go.txt"
+        ],
+        "failure": "H001 behavior failed",
+        "passed": "H001 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H002",
+      "cause": "gate stored accepted failed lint or type-check when no test step existed",
+      "platform": "any",
+      "trigger": "gate: a pass of 0.6.36 is no --locked doctest, and a failed lint is no stored pass",
+      "expected": "Any non-package failed step makes stored status fail",
+      "observed": "gate stored accepted failed lint or type-check when no test step existed",
+      "entry": "Gate regression H002 in tools/history190/behavior",
+      "broken": "734c70ac7110da1dab9e16ac8d226818799d5943",
+      "fixed": "2a90b04b1a58003ef362a7bb46c1da0ba79fab96",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H002",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H002.go.txt"
+        ],
+        "failure": "H002 behavior failed",
+        "passed": "H002 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H003",
+      "cause": "Every compiling step reread every Cargo manifest",
+      "platform": "any",
+      "trigger": "gate 0.6.37: the packages of a repository are read once in a run, and tests run beside the compiles of other tests",
+      "expected": "Manifest members are memoized by repository tree and workspace folder",
+      "observed": "Every compiling step reread every Cargo manifest",
+      "entry": "Gate regression H003 in tools/history190/behavior",
+      "broken": "a77c57a6975bce1e1d393d7f5086a7959d3af48b",
+      "fixed": "365084a6f885b6675a9090c5664e4f2a05575790",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H003",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H003.go.txt"
+        ],
+        "failure": "H003 behavior failed",
+        "passed": "H003 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H004",
+      "cause": "Test compiles waited until all other test compiles completed",
+      "platform": "any",
+      "trigger": "gate 0.6.37: the packages of a repository are read once in a run, and tests run beside the compiles of other tests",
+      "expected": "Eligible test compiles start beside other compiles and account for their queue wait",
+      "observed": "Test compiles waited until all other test compiles completed",
+      "entry": "Gate regression H004 in tools/history190/behavior",
+      "broken": "a77c57a6975bce1e1d393d7f5086a7959d3af48b",
+      "fixed": "365084a6f885b6675a9090c5664e4f2a05575790",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H005",
+      "cause": "Windows cleanup dropped delete errors and waited indefinitely",
+      "platform": "windows",
+      "trigger": "gate: a test that lets a held step go says when it cannot",
+      "expected": "A held file retries only sharing errors for ten seconds then reports path and error",
+      "observed": "Windows cleanup dropped delete errors and waited indefinitely",
+      "entry": "Gate regression H005 in tools/history190/behavior",
+      "broken": "9d980c3cd65e898774382f08e2c41949cfb1daf7",
+      "fixed": "6e8955b24c287c76bc84819e2ac5120add53dbfd",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H005",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H005.go.txt"
+        ],
+        "failure": "H005 behavior failed",
+        "passed": "H005 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H006",
+      "cause": "gate stored omitted lint-only repositories with no workspace",
+      "platform": "any",
+      "trigger": "gate: gate stored asks for the lints of a repository that has nothing else",
+      "expected": "The lint-only build is revalidated before stored can pass",
+      "observed": "gate stored omitted lint-only repositories with no workspace",
+      "entry": "Gate regression H006 in tools/history190/behavior",
+      "broken": "5b79c27f15b3782e9d1153e3e4fcd99e10a30b47",
+      "fixed": "881237749b78508ee0548885a904c68c986befe2",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H006",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H006.go.txt"
+        ],
+        "failure": "H006 behavior failed",
+        "passed": "H006 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H014",
+      "cause": "A library with ordinary tests schedules a second doctest step",
+      "platform": "any",
+      "trigger": "gate: a crate's doctests belong to its test build, not to a step beside it",
+      "expected": "f.cfg.docTests && hasLib && !tested",
+      "observed": "A library with ordinary tests schedules a second doctest step",
+      "entry": "Gate regression H014 in tools/history190/behavior",
+      "broken": "42204304786125d2df3f78d296a27c46da91424b",
+      "fixed": "d9cb49c2688ef260b7177de259f4ffddf9d254fb",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H027",
+      "cause": "A cached Go binary or preflight gives no answer and is blamed for a version mismatch",
+      "platform": "any",
+      "trigger": "gate: a silent Go is named so in preflight and for a cached toolchain too",
+      "expected": "value := didNotRun, if version == didNotRun",
+      "observed": "A cached Go binary or preflight gives no answer and is blamed for a version mismatch",
+      "entry": "Gate regression H027 in tools/history190/behavior",
+      "broken": "1374368cd1607b4a2ed27ace2b7290f8bf788935",
+      "fixed": "a8e8100d6361686d409cbc5b7315524f3c2f0598",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H030",
+      "cause": "A partial lint qualified a crate for joint compilation",
+      "platform": "any",
+      "trigger": "gate: only the full lint of a crate lets it be compiled with others",
+      "expected": "!strings.HasPrefix(lint[4], \" --all-targets \"), !slices.Equal(lint[2:4], build[2:4])",
+      "observed": "A partial lint qualified a crate for joint compilation",
+      "entry": "Gate regression H030 in tools/history190/behavior",
+      "broken": "f764d15c3ce8ce21c4487e3a3cb006f529612103",
+      "fixed": "803054a7151bafb1d582bf909b1dc33a30f3dc8b",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H030",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H030.current.go.txt",
+          "tools/history190/behavior/H030.go.txt"
+        ],
+        "failure": "H030 behavior failed",
+        "passed": "H030 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H031",
+      "cause": "Joint compilation mixed incompatible lint and build selections",
+      "platform": "any",
+      "trigger": "gate: what the review of the joint compiles found",
+      "expected": "!slices.Equal(lint[2:4], m[2:4]), !slices.Equal(lint[2:4], build[2:4])",
+      "observed": "Joint compilation mixed incompatible lint and build selections",
+      "entry": "Gate regression H031 in tools/history190/behavior",
+      "broken": "4c50f19c1d78f0b694ac26f610cbbb0af4c1bc5c",
+      "fixed": "f764d15c3ce8ce21c4487e3a3cb006f529612103",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H031",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H031.current.go.txt",
+          "tools/history190/behavior/H031.go.txt"
+        ],
+        "failure": "H031 behavior failed",
+        "passed": "H031 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H031b",
+      "cause": "Edits during a grouped build did not invalidate dependent output",
+      "platform": "any",
+      "trigger": "gate: what the review of the joint compiles found",
+      "expected": "job[\"changed\"] = l.edited, mixed := job[\"changed\"] != nil",
+      "observed": "Edits during a grouped build did not invalidate dependent output",
+      "entry": "Gate regression H031b in tools/history190/behavior",
+      "broken": "4c50f19c1d78f0b694ac26f610cbbb0af4c1bc5c",
+      "fixed": "f764d15c3ce8ce21c4487e3a3cb006f529612103",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H032",
+      "cause": "Crates of the same build each repeated dependency compilation",
+      "platform": "any",
+      "trigger": "gate: the crates of a build are compiled together, and each is linted alone",
+      "expected": "compileTogether(, compiledWith(",
+      "observed": "Crates of the same build each repeated dependency compilation",
+      "entry": "Gate regression H032 in tools/history190/behavior",
+      "broken": "42b9b5d49dbb1695cd15d465a13c4206b135116f",
+      "fixed": "4c50f19c1d78f0b694ac26f610cbbb0af4c1bc5c",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H036",
+      "cause": "A pending deletion on Windows fails the hold fixture",
+      "platform": "windows",
+      "trigger": "gate: two tests of the journeys hold on Windows",
+      "expected": "runtime.GOOS == \"windows\" && os.IsPermission(err)",
+      "observed": "A pending deletion on Windows fails the hold fixture",
+      "entry": "Gate regression H036 in tools/history190/behavior",
+      "broken": "d034ad18a84d10b6a4d092b4cb6b3e25b89095ff",
+      "fixed": "4500f02ed6c7d784e570f4a2755426cfad39eaf1",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H036",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H036.go.txt"
+        ],
+        "failure": "H036 behavior failed",
+        "passed": "H036 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H043",
+      "cause": "Windows tests start below normal priority",
+      "platform": "windows",
+      "trigger": "gate: tests on Windows run at the priority of the build",
+      "expected": "func endGroup, !CreationFlags |= 0x00004000",
+      "observed": "Windows tests start below normal priority",
+      "entry": "Gate regression H043 in tools/history190/behavior",
+      "broken": "d8e288534d84694e9c3cb6860f2d309c162f5bce",
+      "fixed": "2d67c97fa17e5463af9883f396e85d0032e67211",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H043",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H043.go.txt"
+        ],
+        "failure": "H043 behavior failed",
+        "passed": "H043 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H044",
+      "cause": "A second clone can start a build or CI",
+      "platform": "any",
+      "trigger": "gate: a repository is built only in its own folder, and the copies of test programs go",
+      "expected": "notBuiltHere(run.repo), refused(a, err)",
+      "observed": "A second clone can start a build or CI",
+      "entry": "Gate regression H044 in tools/history190/behavior",
+      "broken": "3e3cab25651bbfe42e64b8b5933045549c674b0f",
+      "fixed": "d8e288534d84694e9c3cb6860f2d309c162f5bce",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H044",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H044.broken.go.txt",
+          "tools/history190/behavior/H044.go.txt"
+        ],
+        "failure": "H044 behavior failed",
+        "passed": "H044 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H046a",
+      "cause": "A test compile can yield the lane indefinitely",
+      "platform": "any",
+      "trigger": "gate 0.6.35: what the independent reader found",
+      "expected": "l.last &&, testsWaitAtMost, l.last = false",
+      "observed": "A test compile can yield the lane indefinitely",
+      "entry": "Gate regression H046a in tools/history190/behavior",
+      "broken": "90d31d49d5f98b2ac9c8720a325498ebef5c5371",
+      "fixed": "e0da6af2b4f5d916931b59f3672ba5534a9e8c0b",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H046a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H046a.fixed.go.txt",
+          "tools/history190/behavior/H046a.go.txt",
+          "tools/history190/behavior/H046a.old.go.txt"
+        ],
+        "failure": "H046a behavior failed",
+        "passed": "H046a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H046b",
+      "cause": "Concurrent builds of one Go workspace can collide",
+      "platform": "any",
+      "trigger": "gate 0.6.35: what the independent reader found",
+      "expected": "lockBuilds(selected, ws.Kind == \"go\", lockRepo(",
+      "observed": "Concurrent builds of one Go workspace can collide",
+      "entry": "Gate regression H046b in tools/history190/behavior",
+      "broken": "90d31d49d5f98b2ac9c8720a325498ebef5c5371",
+      "fixed": "e0da6af2b4f5d916931b59f3672ba5534a9e8c0b",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H046b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H046b.fixed.go.txt",
+          "tools/history190/behavior/H046b.go.txt",
+          "tools/history190/behavior/H046b.old.go.txt"
+        ],
+        "failure": "H046b behavior failed",
+        "passed": "H046b behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H047",
+      "cause": "A cached compile survives missing test programs",
+      "platform": "any",
+      "trigger": "gate: a build tests its own programs, and a stored compile counts only while they are there",
+      "expected": "hit = hit && str(lastBuilt, testExesKept(",
+      "observed": "A cached compile survives missing test programs",
+      "entry": "Gate regression H047 in tools/history190/behavior",
+      "broken": "737e1d027eb805445da87963fcdae6e58e9e2840",
+      "fixed": "90d31d49d5f98b2ac9c8720a325498ebef5c5371",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H047",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H047.go.txt",
+          "tools/history190/behavior/H047.old.go.txt"
+        ],
+        "failure": "H047 behavior failed",
+        "passed": "H047 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H048a",
+      "cause": "Cleanup cannot distinguish a recycled PID",
+      "platform": "macos",
+      "trigger": "gate: work in progress on 0.6.35, two journeys fail and two hang",
+      "expected": "\"pid_start\", leaderStart(",
+      "observed": "Cleanup cannot distinguish a recycled PID",
+      "entry": "Gate regression H048a in tools/history190/behavior",
+      "broken": "82615f513c3c798b3df56cab51aa9cea073ae8de",
+      "fixed": "737e1d027eb805445da87963fcdae6e58e9e2840",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H048a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H048a.go.txt",
+          "tools/history190/behavior/H048a.old.go.txt"
+        ],
+        "failure": "H048a behavior failed",
+        "passed": "H048a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H048b",
+      "cause": "A Rust test exits without reporting results",
+      "platform": "any",
+      "trigger": "gate: work in progress on 0.6.35, two journeys fail and two hang",
+      "expected": "quitTests(, tests were announced",
+      "observed": "A Rust test exits without reporting results",
+      "entry": "Gate regression H048b in tools/history190/behavior",
+      "broken": "82615f513c3c798b3df56cab51aa9cea073ae8de",
+      "fixed": "737e1d027eb805445da87963fcdae6e58e9e2840",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H048b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H048b.go.txt",
+          "tools/history190/behavior/H048b.old.go.txt"
+        ],
+        "failure": "H048b behavior failed",
+        "passed": "H048b behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H050a",
+      "cause": "busy Dell step exceeded five-second fixture limit",
+      "platform": "any",
+      "trigger": "gate: a journey's own limit fits a busy Dell, and a failed request ends no other journey",
+      "expected": "journey fixture uses 15 seconds and extends wait by that limit",
+      "observed": "busy Dell step exceeded five-second fixture limit",
+      "entry": "Gate regression H050a in tools/history190/behavior",
+      "broken": "df28374b0dc40c6f097b374efbbd4268f8b918b9",
+      "fixed": "1a0c2d34d253e3ca81dbe3d863194f2992161bc4",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H050b",
+      "cause": "failed response omitted checks and helper panicked",
+      "platform": "any",
+      "trigger": "gate: a journey's own limit fits a busy Dell, and a failed request ends no other journey",
+      "expected": "checkRows treats absent checks as empty",
+      "observed": "failed response omitted checks and helper panicked",
+      "entry": "Gate regression H050b in tools/history190/behavior",
+      "broken": "df28374b0dc40c6f097b374efbbd4268f8b918b9",
+      "fixed": "1a0c2d34d253e3ca81dbe3d863194f2992161bc4",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H052a",
+      "cause": "partial or mismatched cache pass record was accepted",
+      "platform": "any",
+      "trigger": "gate: three tests of the old gate's that no Go test had",
+      "expected": "broken-record regression test is present",
+      "observed": "partial or mismatched cache pass record was accepted",
+      "entry": "Gate regression H052a in tools/history190/behavior",
+      "broken": "f48f82b582aef657e89f9378c9fa894886d6edf8",
+      "fixed": "05c743248846309d79a4777c8476c53091c66e19",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H052a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H052a.current.go.txt",
+          "tools/history190/behavior/H052a.go.txt"
+        ],
+        "failure": "H052a behavior failed",
+        "passed": "H052a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H052b",
+      "cause": "workspace dependency inherited from root was omitted",
+      "platform": "any",
+      "trigger": "gate: three tests of the old gate's that no Go test had",
+      "expected": "workspace dependency regression test is present",
+      "observed": "workspace dependency inherited from root was omitted",
+      "entry": "Gate regression H052b in tools/history190/behavior",
+      "broken": "f48f82b582aef657e89f9378c9fa894886d6edf8",
+      "fixed": "05c743248846309d79a4777c8476c53091c66e19",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H052b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H052b.go.txt"
+        ],
+        "failure": "H052b behavior failed",
+        "passed": "H052b behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H052c",
+      "cause": "second folder argument was silently accepted",
+      "platform": "any",
+      "trigger": "gate: three tests of the old gate's that no Go test had",
+      "expected": "second-folder refusal regression is present",
+      "observed": "second folder argument was silently accepted",
+      "entry": "Gate regression H052c in tools/history190/behavior",
+      "broken": "f48f82b582aef657e89f9378c9fa894886d6edf8",
+      "fixed": "05c743248846309d79a4777c8476c53091c66e19",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H052c",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H052c.current.go.txt",
+          "tools/history190/behavior/H052c.go.txt"
+        ],
+        "failure": "H052c behavior failed",
+        "passed": "H052c behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H053a",
+      "cause": "killed build child outlived owner and wrote shared output",
+      "platform": "macos",
+      "trigger": "gate: what a killed build had started is ended, and an option given twice is refused",
+      "expected": "next build ends orphan child first",
+      "observed": "killed build child outlived owner and wrote shared output",
+      "entry": "Gate regression H053a in tools/history190/behavior",
+      "broken": "beb908a9402e25f6a2304583163cb21568d29fee",
+      "fixed": "f48f82b582aef657e89f9378c9fa894886d6edf8",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H053a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H053a.fixed.go.txt",
+          "tools/history190/behavior/H053a.go.txt",
+          "tools/history190/behavior/H053a.old.go.txt"
+        ],
+        "failure": "H053a behavior failed",
+        "passed": "H053a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H054a",
+      "cause": "stored output was not one complete answer",
+      "platform": "any",
+      "trigger": "gate stored gives its whole answer in one word",
+      "expected": "status is derived from stored exit code",
+      "observed": "stored output was not one complete answer",
+      "entry": "Gate regression H054a in tools/history190/behavior",
+      "broken": "aa2b19056e45298459d5295e438d7494e73c3f3e",
+      "fixed": "beb908a9402e25f6a2304583163cb21568d29fee",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H054a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H054a.go.txt"
+        ],
+        "failure": "H054a behavior failed",
+        "passed": "H054a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H056a",
+      "cause": "grouped build lost workspace admitting preflight",
+      "platform": "any",
+      "trigger": "gate 0.6.34: gate stored finds the preflight of a workspace built in a group",
+      "expected": "stored retries class-A against admitting named preflight",
+      "observed": "grouped build lost workspace admitting preflight",
+      "entry": "Gate regression H056a in tools/history190/behavior",
+      "broken": "a47f41cfddf1d1925543b26207d16bc8e3d28503",
+      "fixed": "aa8ab7f6a2de97ec93efbbed8df6d5c68d031bcc",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H056a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H056a.current.go.txt",
+          "tools/history190/behavior/H056a.go.txt"
+        ],
+        "failure": "H056a behavior failed",
+        "passed": "H056a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H069",
+      "cause": "Forecast omitted prior passing workspace history and mixed wait with work",
+      "platform": "any",
+      "trigger": "gate 0.6.29: a build says how long its workspaces took before",
+      "expected": "Forecast uses the last five passing runs for exact workspace selection and records work separately from queue wait",
+      "observed": "Forecast omitted prior passing workspace history and mixed wait with work",
+      "entry": "Gate regression H069 in tools/history190/behavior",
+      "broken": "a787a224ac837a0146fc243a969bc22aae022761",
+      "fixed": "e4e6c922e56c7f4225dc74a10466bc180e5e8495",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H069",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H069.current.go.txt",
+          "tools/history190/behavior/H069.go.txt"
+        ],
+        "failure": "H069 behavior failed",
+        "passed": "H069 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H072",
+      "cause": "Lint failure reported only first part and misleading lane text",
+      "platform": "any",
+      "trigger": "gate 0.6.28: a build that ends at its lint errors says so and names the crates that have them",
+      "expected": "Every lint failure is named and no compile starts",
+      "observed": "Lint failure reported only first part and misleading lane text",
+      "entry": "Gate regression H072 in tools/history190/behavior",
+      "broken": "4fd3eaab4311039fa04af86211287c4c1a49237a",
+      "fixed": "91de2197599988b948d75f6e487711aa0bc6e45f",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H072",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H072.go.txt"
+        ],
+        "failure": "H072 behavior failed",
+        "passed": "H072 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H074",
+      "cause": "Failed part kept compiling while another build waited",
+      "platform": "any",
+      "trigger": "gate 0.6.27: a build goes on after a failed part while nobody waits for the lane",
+      "expected": "Release lane after first failing part only when another build waits and reports completeness",
+      "observed": "Failed part kept compiling while another build waited",
+      "entry": "Gate regression H074 in tools/history190/behavior",
+      "broken": "d7997f4430edfa13cfbc9aeaeeff20ef32cb5cfe",
+      "fixed": "80554c96c2939fe572f8744f3818105aed772ca2",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H076a",
+      "cause": "Workspace tests ran serially despite explicit repository parallel_tests",
+      "platform": "any",
+      "trigger": "gate: a repository can have its workspaces' tests run side by side (parallel_tests)",
+      "expected": "Independent workspace tests run side by side only under explicit setting",
+      "observed": "Workspace tests ran serially despite explicit repository parallel_tests",
+      "entry": "Gate regression H076a in tools/history190/behavior",
+      "broken": "d8e7affddc4e9fea95707bda1dcfd0dae29bddb8",
+      "fixed": "fe779d1f6ea5dbcdd6759b9ff955aac09b2a0a08",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H076a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H076a.go.txt"
+        ],
+        "failure": "H076a behavior failed",
+        "passed": "H076a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H076b",
+      "cause": "Long-run flags did not reach watchdog on every platform",
+      "platform": "any",
+      "trigger": "gate: each flag also goes to Pulse's watchdog chat, on every system (23 December 2026)",
+      "expected": "Gate flag delivery uses best-effort Pulse helper on every host",
+      "observed": "Long-run flags did not reach watchdog on every platform",
+      "entry": "Gate regression H076b in tools/history190/behavior",
+      "broken": "d8e7affddc4e9fea95707bda1dcfd0dae29bddb8",
+      "fixed": "de8b8530d7b30543ad84686a8e27f422be29e27f",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H076b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H076b.go.txt"
+        ],
+        "failure": "H076b behavior failed",
+        "passed": "H076b behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H084",
+      "cause": "Named check pass was keyed to one workspace and rejected multi-workspace builds",
+      "platform": "any",
+      "trigger": "gate v0.6.25: a build of several workspaces is not refused where the repository has a named check",
+      "expected": "Named check fingerprints preserve all selected workspace IDs",
+      "observed": "Named check pass was keyed to one workspace and rejected multi-workspace builds",
+      "entry": "Gate regression H084 in tools/history190/behavior",
+      "broken": "a646ab96bf924acf0721ab3f68338463891fda17",
+      "fixed": "53d1ae8f6ae6c9a36a9dd62015e299b8c4e462fc",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H084",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H084.go.txt"
+        ],
+        "failure": "H084 behavior failed",
+        "passed": "H084 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H086",
+      "cause": "Unrelated web lint/type checks refused a workspace that did not read them",
+      "platform": "any",
+      "trigger": "gate v0.6.24: a web package's lint and type checks are asked only of a workspace that reads it",
+      "expected": "Package checks run only for selected workspaces that touch that package",
+      "observed": "Unrelated web lint/type checks refused a workspace that did not read them",
+      "entry": "Gate regression H086 in tools/history190/behavior",
+      "broken": "2154a26b56283b630f63f4bcf33c1f9e5157b9f6",
+      "fixed": "c4d7f438749998579e2f98a0ab2bb479b480c035",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H086",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H086.go.txt"
+        ],
+        "failure": "H086 behavior failed",
+        "passed": "H086 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H088",
+      "cause": "Same-repository queue wait was omitted and cache counts absent from build record",
+      "platform": "any",
+      "trigger": "gate v0.6.23: the wait behind the same repository counts, and a build's row holds its crates built and reused",
+      "expected": "Build rows account for repository wait and built/reused crate totals",
+      "observed": "Same-repository queue wait was omitted and cache counts absent from build record",
+      "entry": "Gate regression H088 in tools/history190/behavior",
+      "broken": "0819a90648aa0b7bf31e42236286cea3820f5a65",
+      "fixed": "a9a7544f57a62e552b132f402e57bbf565f8c86c",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H088",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H088.current.go.txt",
+          "tools/history190/behavior/H088.go.txt"
+        ],
+        "failure": "H088 behavior failed",
+        "passed": "H088 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H090a",
+      "cause": "Whole-repository checks lacked selected workspace context",
+      "platform": "any",
+      "trigger": "gate v0.6.22: a check of the whole repository can be told which workspaces were asked for",
+      "expected": "Named checks receive GATE_WORKSPACES and include names in fingerprint",
+      "observed": "Whole-repository checks lacked selected workspace context",
+      "entry": "Gate regression H090a in tools/history190/behavior",
+      "broken": "9b9130f4bf859859e58541f29d91405496e086ab",
+      "fixed": "ee6352ec09502c9d1b50463c165b885f450152bc",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H090a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H090a.go.txt"
+        ],
+        "failure": "H090a behavior failed",
+        "passed": "H090a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H090b",
+      "cause": "Failed preflight names leaked into later requests on same commit",
+      "platform": "any",
+      "trigger": "gate v0.6.22: a check of the whole repository can be told which workspaces were asked for",
+      "expected": "Only a passing preflight carries named workspace state forward",
+      "observed": "Failed preflight names leaked into later requests on same commit",
+      "entry": "Gate regression H090b in tools/history190/behavior",
+      "broken": "9b9130f4bf859859e58541f29d91405496e086ab",
+      "fixed": "ee6352ec09502c9d1b50463c165b885f450152bc",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H090b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H090b.go.txt"
+        ],
+        "failure": "H090b behavior failed",
+        "passed": "H090b behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H092",
+      "cause": "onlyInCI rejected local RightKit builds",
+      "platform": "any",
+      "trigger": "gate v0.6.21: RightKit builds here like any other repository",
+      "expected": "local build is admitted while CI route remains available",
+      "observed": "onlyInCI rejected local RightKit builds",
+      "entry": "Gate regression H092 in tools/history190/behavior",
+      "broken": "2036bcd94dcd7df185e92c1f07f511d29f876a2b",
+      "fixed": "022c388b59dc55143628d78c59e0f119474fa180",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H092",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H092.current.go.txt",
+          "tools/history190/behavior/H092.go.txt"
+        ],
+        "failure": "H092 behavior failed",
+        "passed": "H092 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H096",
+      "cause": "host target omitted from Cargo environment",
+      "platform": "any",
+      "trigger": "gate: every Cargo step names the machine's triple, so Cargo keeps one layout",
+      "expected": "CARGO_BUILD_TARGET is host rustc triple for workspace Cargo steps",
+      "observed": "host target omitted from Cargo environment",
+      "entry": "Gate regression H096 in tools/history190/behavior",
+      "broken": "b60fbfb5d172d40bdec2ee95bb34fae1ff990ee5",
+      "fixed": "e7990285c484889d5f580d00652cb72cf0a5bf93",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H099",
+      "cause": "linted crates independently causing repeated feature resolution",
+      "platform": "any",
+      "trigger": "gate: the crates of a build are linted by one Cargo command",
+      "expected": "joint lint groups compatible crates and preserves per-crate failures",
+      "observed": "linted crates independently causing repeated feature resolution",
+      "entry": "Gate regression H099 in tools/history190/behavior",
+      "broken": "895c7c73d6d7b8d23b23ef74f6f52ad3b09549f7",
+      "fixed": "0b5ea0ff15cc59f0a98e261d725e4efd83b65a02",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H100",
+      "cause": "release check was global and build-only pass was ambiguous",
+      "platform": "any",
+      "trigger": "gate v0.6.19: an app's release check runs for the part that builds it; a pass says when tests were not run",
+      "expected": "release check is scoped to owning workspace and output says tests not run",
+      "observed": "release check was global and build-only pass was ambiguous",
+      "entry": "Gate regression H100 in tools/history190/behavior",
+      "broken": "76026ddf1f45f6c463d6f417723240ff283b9931",
+      "fixed": "895c7c73d6d7b8d23b23ef74f6f52ad3b09549f7",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H100",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H100.go.txt"
+        ],
+        "failure": "H100 behavior failed",
+        "passed": "H100 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H102",
+      "cause": "Class B report included wrong cardinality",
+      "platform": "any",
+      "trigger": "test: a crate has two Class B steps, so the stopped build lists two and not three",
+      "expected": "two Class B steps are reported exactly",
+      "observed": "Class B report included wrong cardinality",
+      "entry": "Gate regression H102 in tools/history190/behavior",
+      "broken": "9213a4491bad565f77592569fa9960147ac8aed1",
+      "fixed": "8ed8993db8a786486ec19e6d5c8f5d61a03776c7",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H103",
+      "cause": "CI-only rule was not exercised on Linux/CI",
+      "platform": "any",
+      "trigger": "test: the CI-only rule is checked on Linux and in CI too, where the build runs",
+      "expected": "CI-only local refusal is consistent with hosted route",
+      "observed": "CI-only rule was not exercised on Linux/CI",
+      "entry": "Gate regression H103 in tools/history190/behavior",
+      "broken": "9388e6fcd33c60fbc50602b78a2e49651f6cbd78",
+      "fixed": "9213a4491bad565f77592569fa9960147ac8aed1",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H104",
+      "cause": "Windows cancel killed before graceful stop",
+      "platform": "windows",
+      "trigger": "gate: on Windows a cancel asks the build to end, and kills it only when it does not",
+      "expected": "request stop is observed and process is killed only after grace period",
+      "observed": "Windows cancel killed before graceful stop",
+      "entry": "Gate regression H104 in tools/history190/behavior",
+      "broken": "c7a9986774470dee217a5d760b0442bed3bbe009",
+      "fixed": "9388e6fcd33c60fbc50602b78a2e49651f6cbd78",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H104",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H104.go.txt"
+        ],
+        "failure": "H104 behavior failed",
+        "passed": "H104 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H105",
+      "cause": "preflight compiled and failed build held lane",
+      "platform": "any",
+      "trigger": "gate v0.6.18: preflight compiles nothing; a build that cannot pass gives the line back",
+      "expected": "lint/type preflight runs outside compile lane and failed build yields it",
+      "observed": "preflight compiled and failed build held lane",
+      "entry": "Gate regression H105 in tools/history190/behavior",
+      "broken": "72c2c109a8db634b154050779a654d6f71ef7abf",
+      "fixed": "c7a9986774470dee217a5d760b0442bed3bbe009",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H107",
+      "cause": "undecided install scripts stopped lint install",
+      "platform": "any",
+      "trigger": "gate v0.6.17: an undecided install script does not stop the lint install",
+      "expected": "lint install uses strict-dep-builds=false while explicit app choice remains honored",
+      "observed": "undecided install scripts stopped lint install",
+      "entry": "Gate regression H107 in tools/history190/behavior",
+      "broken": "aafaf0b028824cb6447f4031d69c17d656f64967",
+      "fixed": "1556d563c77f69c747e6b556876749594b4159cc",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H107",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H107.go.txt"
+        ],
+        "failure": "H107 behavior failed",
+        "passed": "H107 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H109a",
+      "cause": "status omitted queued builds",
+      "platform": "any",
+      "trigger": "gate: the status of a folder names the builds that wait in line",
+      "expected": "status lists running and waiting builds",
+      "observed": "status omitted queued builds",
+      "entry": "Gate regression H109a in tools/history190/behavior",
+      "broken": "ad6783279e0bebdd8f5d2a4dd54264fc93505ccc",
+      "fixed": "75b53e02ee374f96f9200af3c733e624fff25ae4",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H110a",
+      "cause": "setup rebuilt unchanged files",
+      "platform": "any",
+      "trigger": "gate: web files a setup step makes again the same keep their time",
+      "expected": "unchanged outputs retain timestamps",
+      "observed": "setup rebuilt unchanged files",
+      "entry": "Gate regression H110a in tools/history190/behavior",
+      "broken": "1d0448c4818b9fa2eb256e58ffd11b5092af76bb",
+      "fixed": "ad6783279e0bebdd8f5d2a4dd54264fc93505ccc",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H110a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H110a.go.txt"
+        ],
+        "failure": "H110a behavior failed",
+        "passed": "H110a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H111a",
+      "cause": "test queue guard too short",
+      "platform": "any",
+      "trigger": "gate: the tests' limits allow for several app builds in front",
+      "expected": "guard permits several app builds in front",
+      "observed": "test queue guard too short",
+      "entry": "Gate regression H111a in tools/history190/behavior",
+      "broken": "d4792169c0d005c0aaf5f9fad062ac2293eb7480",
+      "fixed": "1d0448c4818b9fa2eb256e58ffd11b5092af76bb",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H111a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H111a.go.txt"
+        ],
+        "failure": "H111a behavior failed",
+        "passed": "H111a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H112a",
+      "cause": "sibling types checked redundantly",
+      "platform": "any",
+      "trigger": "gate: a package that needs a built sibling has its types checked by its own build",
+      "expected": "own build checks workspace sibling types",
+      "observed": "sibling types checked redundantly",
+      "entry": "Gate regression H112a in tools/history190/behavior",
+      "broken": "3c6b3fc4bcefaa9b909cd2aba5450f3f95a7fce5",
+      "fixed": "d4792169c0d005c0aaf5f9fad062ac2293eb7480",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H112a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H112a.go.txt"
+        ],
+        "failure": "H112a behavior failed",
+        "passed": "H112a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H113a",
+      "cause": "workspace test import missing",
+      "platform": "any",
+      "trigger": "gate: the workspace test's import",
+      "expected": "workspace test package compiles",
+      "observed": "workspace test import missing",
+      "entry": "Gate regression H113a in tools/history190/behavior",
+      "broken": "6a26c83b794061a867d17bc9b026fc6ed0960456",
+      "fixed": "3c6b3fc4bcefaa9b909cd2aba5450f3f95a7fce5",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H113a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H113a.journey"
+        ],
+        "failure": "H113a behavior failed",
+        "passed": "H113a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H114a",
+      "cause": "failed checks lacked reason",
+      "platform": "any",
+      "trigger": "gate: a check may name its workspace and says why it did not pass, and type checks are found as lints are",
+      "expected": "not-run results include setup-failed reason",
+      "observed": "failed checks lacked reason",
+      "entry": "Gate regression H114a in tools/history190/behavior",
+      "broken": "966ed7f666c814f83337addb5d473567186ac63c",
+      "fixed": "6a26c83b794061a867d17bc9b026fc6ed0960456",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H114a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H114a.current.go.txt",
+          "tools/history190/behavior/H114a.go.txt"
+        ],
+        "failure": "H114a behavior failed",
+        "passed": "H114a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H115a",
+      "cause": "queue evidence stale",
+      "platform": "any",
+      "trigger": "gate: a step the clock left no time for is not run, and the line says its place as it changes",
+      "expected": "waiting output reports position",
+      "observed": "queue evidence stale",
+      "entry": "Gate regression H115a in tools/history190/behavior",
+      "broken": "d736e8a24970fde5d0f65b2b89056a17b36fce90",
+      "fixed": "966ed7f666c814f83337addb5d473567186ac63c",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H115a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H115a.go.txt"
+        ],
+        "failure": "H115a behavior failed",
+        "passed": "H115a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H116a",
+      "cause": "stored lint status collapsed",
+      "platform": "any",
+      "trigger": "gate: the lint test reads a stored pass as stored, and the size limit counts the lint step",
+      "expected": "lint output distinguishes uncached and cached pass",
+      "observed": "stored lint status collapsed",
+      "entry": "Gate regression H116a in tools/history190/behavior",
+      "broken": "1fb27d13532ee9b6a738fbbc0abb8afa52de1733",
+      "fixed": "d736e8a24970fde5d0f65b2b89056a17b36fce90",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H116a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H116a.journey",
+          "tools/history190/behavior/H116a.old.journey"
+        ],
+        "failure": "H116a behavior failed",
+        "passed": "H116a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H117a",
+      "cause": "lint required manual declaration",
+      "platform": "any",
+      "trigger": "gate v0.6.16: every lint runs in preflight, found by Gate itself",
+      "expected": "lint configs discovered in preflight",
+      "observed": "lint required manual declaration",
+      "entry": "Gate regression H117a in tools/history190/behavior",
+      "broken": "8f9ad8933d979eb2dc478bfdb9003848fd3687d9",
+      "fixed": "1fb27d13532ee9b6a738fbbc0abb8afa52de1733",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H117a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H117a.go.txt"
+        ],
+        "failure": "H117a behavior failed",
+        "passed": "H117a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H118a",
+      "cause": "held journey inherited short timeout",
+      "platform": "any",
+      "trigger": "gate: a build a journey holds has no five-second limit",
+      "expected": "held journey has no artificial five-second limit",
+      "observed": "held journey inherited short timeout",
+      "entry": "Gate regression H118a in tools/history190/behavior",
+      "broken": "b877f0092db31e4a0b94a08e3cc49c75ef890df6",
+      "fixed": "12bbc17dc7790a0a8b1de6c25a3d5d0fc770c515",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H120a",
+      "cause": "edited build could move after compile",
+      "platform": "any",
+      "trigger": "gate: one place says when newer files are taken, and a wait names an edited build",
+      "expected": "compiled held build stays in place",
+      "observed": "edited build could move after compile",
+      "entry": "Gate regression H120a in tools/history190/behavior",
+      "broken": "2e524a15add6e0435135cfcbde30df22a458a0bf",
+      "fixed": "beb5e40c2519fe9e595d23ade4a66f6cdab2264d",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H121a",
+      "cause": "edited failure lacked explicit evidence",
+      "platform": "any",
+      "trigger": "gate: journeys of an edited build",
+      "expected": "edited failure names changed files",
+      "observed": "edited failure lacked explicit evidence",
+      "entry": "Gate regression H121a in tools/history190/behavior",
+      "broken": "d1a6108f3a6eafeb194b85747b9357ebc12ff04b",
+      "fixed": "2e524a15add6e0435135cfcbde30df22a458a0bf",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H121a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H121a.journey"
+        ],
+        "failure": "H121a behavior failed",
+        "passed": "H121a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H122a",
+      "cause": "edit behavior lacked held-build evidence",
+      "platform": "any",
+      "trigger": "gate: an edit does not stop a build, and Gate blocks no write",
+      "expected": "edited build ends without stored pass",
+      "observed": "edit behavior lacked held-build evidence",
+      "entry": "Gate regression H122a in tools/history190/behavior",
+      "broken": "67f061f37d50176a4d04b7c00a7b94a0dbd5e886",
+      "fixed": "d1a6108f3a6eafeb194b85747b9357ebc12ff04b",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H123a",
+      "cause": "write block lacked stable filename",
+      "platform": "any",
+      "trigger": "gate: the write block's file has its own name, and its step leaves nothing built",
+      "expected": "write block lives in writes.go",
+      "observed": "write block lacked stable filename",
+      "entry": "Gate regression H123a in tools/history190/behavior",
+      "broken": "88d4c2c4d31baa67d9baa566c92a50241e505524",
+      "fixed": "a41712f94d1821eb92ff3c319882cab201aaf439",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H124a",
+      "cause": "write refusal implementation absent",
+      "platform": "any",
+      "trigger": "gate: writes to a folder a run works in are refused by Gate itself",
+      "expected": "write refusal hook has independent identity",
+      "observed": "write refusal implementation absent",
+      "entry": "Gate regression H124a in tools/history190/behavior",
+      "broken": "ecfc6c5ae3ea014dc5db4b290db849976f0fb2e2",
+      "fixed": "88d4c2c4d31baa67d9baa566c92a50241e505524",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H125a",
+      "cause": "ignored target refused next build",
+      "platform": "any",
+      "trigger": "gate: the documents say what a run is of, and the Windows gate is stored",
+      "expected": "folder admits uncommitted on-disk files",
+      "observed": "ignored target refused next build",
+      "entry": "Gate regression H125a in tools/history190/behavior",
+      "broken": "d0c0a97d372e0d7ee796b18e29a1de3327346dec",
+      "fixed": "afaff40ca34d4ac2b9a4869b28f667777e50e0c8",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H131",
+      "cause": "same-second fixture edited before its first commit",
+      "platform": "any",
+      "trigger": "gate: the same-second edit follows a real commit",
+      "expected": "commit original bytes then detect equal-size same-second edit",
+      "observed": "same-second fixture edited before its first commit",
+      "entry": "Gate regression H131 in tools/history190/behavior",
+      "broken": "4e0e2e17c27a29bfb0404c84826b6c221002f8e9",
+      "fixed": "74aeb171fd9918d64585426267a24cfe4f9ebd01",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H131",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H131.current.go.txt",
+          "tools/history190/behavior/H131.go.txt"
+        ],
+        "failure": "H131 behavior failed",
+        "passed": "H131 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H132",
+      "cause": "failure roster could lack a journey and step witness",
+      "platform": "any",
+      "trigger": "gate: every failure on the list names its journey and step",
+      "expected": "every gate failure row has a journey-and-step witness",
+      "observed": "failure roster could lack a journey and step witness",
+      "entry": "Gate regression H132 in tools/history190/behavior",
+      "broken": "74aeb171fd9918d64585426267a24cfe4f9ebd01",
+      "fixed": "8ee4f829bd0b64bd48dee3a8674298ddf31c6ac2",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H132",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H132.broken.go.txt",
+          "tools/history190/behavior/H132.go.txt"
+        ],
+        "failure": "H132 behavior failed",
+        "passed": "H132 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H133",
+      "cause": "disk fingerprint reused index mtime and missed same-second edit",
+      "platform": "any",
+      "trigger": "gate: an edit in the second a file was staged is still seen",
+      "expected": "detect changed bytes when size and second are unchanged",
+      "observed": "disk fingerprint reused index mtime and missed same-second edit",
+      "entry": "Gate regression H133 in tools/history190/behavior",
+      "broken": "4e0e2e17c27a29bfb0404c84826b6c221002f8e9",
+      "fixed": "74aeb171fd9918d64585426267a24cfe4f9ebd01",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H133",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H133.go.txt",
+          "tools/history190/behavior/H133.old.go.txt"
+        ],
+        "failure": "H133 behavior failed",
+        "passed": "H133 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H134",
+      "cause": "standard only read tracked files",
+      "platform": "any",
+      "trigger": "gate: gate standard reads the files on disk, new ones too",
+      "expected": "standard reads files on disk including new files",
+      "observed": "standard only read tracked files",
+      "entry": "Gate regression H134 in tools/history190/behavior",
+      "broken": "4fd96514059fb6723ae7885fa0d1186732e5d355",
+      "fixed": "4e0e2e17c27a29bfb0404c84826b6c221002f8e9",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H134",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H134.go.txt"
+        ],
+        "failure": "H134 behavior failed",
+        "passed": "H134 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H136",
+      "cause": "Gate command inherited an open stdin pipe",
+      "platform": "any",
+      "trigger": "gate: a journey can hand a command an open pipe",
+      "expected": "commands terminate without waiting for terminal input",
+      "observed": "Gate command inherited an open stdin pipe",
+      "entry": "Gate regression H136 in tools/history190/behavior",
+      "broken": "42c23c6057614805f7b0a409fb78b04e5b11eadc",
+      "fixed": "fd8beba186e4f03efea499c206dab2ffae40d3cb",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H136",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H136.journey"
+        ],
+        "failure": "H136 behavior failed",
+        "passed": "H136 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H138",
+      "cause": "empty commit selector used repository HEAD instead of files on disk",
+      "platform": "any",
+      "trigger": "gate: a run is of the files on disk, committed or not",
+      "expected": "empty selector names current disk files and explicit commits remain commit-bound",
+      "observed": "empty commit selector used repository HEAD instead of files on disk",
+      "entry": "Gate regression H138 in tools/history190/behavior",
+      "broken": "c90253ed2a6a4c4723206febdc473bc056044b3a",
+      "fixed": "3e16f82216098688e28f32eae605eb4046eae3c0",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H138",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H138.go.txt",
+          "tools/history190/behavior/H138.old.go.txt"
+        ],
+        "failure": "H138 behavior failed",
+        "passed": "H138 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H139",
+      "cause": "non-compiling fixture occupied compile lane",
+      "platform": "any",
+      "trigger": "gate: four tests that compile nothing no longer stand in the compile line",
+      "expected": "non-compiling fixture is represented as node and cannot claim compile admission",
+      "observed": "non-compiling fixture occupied compile lane",
+      "entry": "Gate regression H139 in tools/history190/behavior",
+      "broken": "7e05fdf2b25d95955d6fb9127374e60193e38e27",
+      "fixed": "c90253ed2a6a4c4723206febdc473bc056044b3a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H140",
+      "cause": "Git spawned one process per query and Windows showed console windows",
+      "platform": "windows",
+      "trigger": "gate: one git process per question, and none with a console on Windows",
+      "expected": "reuse discovery and suppress owned Git console windows",
+      "observed": "Git spawned one process per query and Windows showed console windows",
+      "entry": "Gate regression H140 in tools/history190/behavior",
+      "broken": "57c6b31518fd5b432999d3444a3f63f49d618be5",
+      "fixed": "7e05fdf2b25d95955d6fb9127374e60193e38e27",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H140",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H140.go.txt"
+        ],
+        "failure": "H140 behavior failed",
+        "passed": "H140 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H141",
+      "cause": "discovery repeated Git work and test steps waited unnecessarily",
+      "platform": "any",
+      "trigger": "gate: half the git processes per command, and tests that do not wait on each other",
+      "expected": "one discovery batch and independent non-lane tests",
+      "observed": "discovery repeated Git work and test steps waited unnecessarily",
+      "entry": "Gate regression H141 in tools/history190/behavior",
+      "broken": "dbd0456b69636462533fc7faf1d5851721c558e3",
+      "fixed": "57c6b31518fd5b432999d3444a3f63f49d618be5",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H141",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H141.broken.go.txt",
+          "tools/history190/behavior/H141.current.go.txt",
+          "tools/history190/behavior/H141.fixed.go.txt"
+        ],
+        "failure": "H141 behavior failed",
+        "passed": "H141 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H143",
+      "cause": "one-turn test asked only one build part",
+      "platform": "any",
+      "trigger": "gate: the one-turn-per-build test asks every build for both of its parts",
+      "expected": "all parts of a build share one lane turn",
+      "observed": "one-turn test asked only one build part",
+      "entry": "Gate regression H143 in tools/history190/behavior",
+      "broken": "3a991f5bf90f1bff66df89b479ed9e91f2ae3205",
+      "fixed": "7d3bdc7cbd207ec68b12764339c11ef7db970faf",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H144",
+      "cause": "Windows junction path aliases counted as separate cache roots",
+      "platform": "windows",
+      "trigger": "gate: follow Windows junctions, so one shared Cargo or rustup folder is one",
+      "expected": "linked folders resolve to one physical path",
+      "observed": "Windows junction path aliases counted as separate cache roots",
+      "entry": "Gate regression H144 in tools/history190/behavior",
+      "broken": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "fixed": "3a991f5bf90f1bff66df89b479ed9e91f2ae3205",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H144",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H144.go.txt"
+        ],
+        "failure": "H144 behavior failed",
+        "passed": "H144 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145",
+      "cause": "old failure list and its fixed faults were absent",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "all 382 restored catalogue rows exist and each has a witness",
+      "observed": "old failure list and its fixed faults were absent",
+      "entry": "Gate regression H145 in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145.go.txt"
+        ],
+        "failure": "H145 behavior failed",
+        "passed": "H145 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145a",
+      "cause": "Non-compiling jobs stood in the Cargo line",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "usesCargo(repo, sha, steps), namesCargo.MatchString(s.Cmd)",
+      "observed": "Non-compiling jobs stood in the Cargo line",
+      "entry": "Gate regression H145a in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145a.go.txt"
+        ],
+        "failure": "H145a behavior failed",
+        "passed": "H145a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145b",
+      "cause": "Compiler denied a file was blamed on source",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "refusedWrite.MatchString(, Operation not permitted|Permission denied|Access is denied",
+      "observed": "Compiler denied a file was blamed on source",
+      "entry": "Gate regression H145b in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145b.go.txt"
+        ],
+        "failure": "H145b behavior failed",
+        "passed": "H145b behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145c",
+      "cause": "Standard, formatting and lock checks ran unrelated setup",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "func (c *Check) needsNoSetup, c.Standard || strings.HasPrefix(c.ID, \"fmt-\") || strings.HasPrefix(c.ID, \"lock-\")",
+      "observed": "Standard, formatting and lock checks ran unrelated setup",
+      "entry": "Gate regression H145c in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145c",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145c.broken.go.txt",
+          "tools/history190/behavior/H145c.current.go.txt",
+          "tools/history190/behavior/H145c.fixed.go.txt"
+        ],
+        "failure": "H145c behavior failed",
+        "passed": "H145c behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145d",
+      "cause": "Deleted inputs could not be dated against completed checks",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "func changedAt(name string), os.Lstat(name), up := filepath.Dir(name)",
+      "observed": "Deleted inputs could not be dated against completed checks",
+      "entry": "Gate regression H145d in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145d",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145d.go.txt"
+        ],
+        "failure": "H145d behavior failed",
+        "passed": "H145d behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145e",
+      "cause": "Automatic workflow starts were accepted by CI validation",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "func ciPolicy(, workflow_dispatch, CI starts only when asked",
+      "observed": "Automatic workflow starts were accepted by CI validation",
+      "entry": "Gate regression H145e in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145e",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145e.broken.go.txt",
+          "tools/history190/behavior/H145e.fixed.go.txt",
+          "tools/history190/behavior/H145e.go.txt"
+        ],
+        "failure": "H145e behavior failed",
+        "passed": "H145e behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145f",
+      "cause": "App release requirements were absent from discovery",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "func (f *finder) releaseChecks, rightKitFrom(f.read, at,",
+      "observed": "App release requirements were absent from discovery",
+      "entry": "Gate regression H145f in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145f",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145f.go.txt"
+        ],
+        "failure": "H145f behavior failed",
+        "passed": "H145f behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145g",
+      "cause": "Long runs reached limits without a live notification",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "func tellFlags(, func flagsOf(, tellAdrian(",
+      "observed": "Long runs reached limits without a live notification",
+      "entry": "Gate regression H145g in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145g",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145g.broken.go.txt",
+          "tools/history190/behavior/H145g.current.go.txt",
+          "tools/history190/behavior/H145g.fixed.go.txt"
+        ],
+        "failure": "H145g behavior failed",
+        "passed": "H145g behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145h",
+      "cause": "Formatting differences confused TOML policy checks",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "func stdPlain(, strings.ReplaceAll(text, \"\\r\\n\", \"\\n\")",
+      "observed": "Formatting differences confused TOML policy checks",
+      "entry": "Gate regression H145h in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145h",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145h.go.txt"
+        ],
+        "failure": "H145h behavior failed",
+        "passed": "H145h behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145i",
+      "cause": "Clippy and tests rebuilt macOS crates with inconsistent deployment targets",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "func minimumMacOS(, tauri.conf.json, isFixturePath(rel)",
+      "observed": "Clippy and tests rebuilt macOS crates with inconsistent deployment targets",
+      "entry": "Gate regression H145i in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145i",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145i.current.go.txt",
+          "tools/history190/behavior/H145i.go.txt"
+        ],
+        "failure": "H145i behavior failed",
+        "passed": "H145i behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145j",
+      "cause": "Missing program discovered only after work started",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "func missingProgram(, env[\"PATHEXT\"]",
+      "observed": "Missing program discovered only after work started",
+      "entry": "Gate regression H145j in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145j",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145j.go.txt"
+        ],
+        "failure": "H145j behavior failed",
+        "passed": "H145j behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145k",
+      "cause": "A later step rewrote a published output without invalidating it",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "func rewrittenOutputs(, len(step.Outputs) == 0, return later.Run",
+      "observed": "A later step rewrote a published output without invalidating it",
+      "entry": "Gate regression H145k in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145k",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145k.go.txt"
+        ],
+        "failure": "H145k behavior failed",
+        "passed": "H145k behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H145l",
+      "cause": "Compound commands evaded Cargo build-mode validation",
+      "platform": "any",
+      "trigger": "gate: the old failure list's tests are back, and the faults they still found are fixed",
+      "expected": "for _, run := range cargoRuns(cmd), release, folder := false, false",
+      "observed": "Compound commands evaded Cargo build-mode validation",
+      "entry": "Gate regression H145l in tools/history190/behavior",
+      "broken": "ac99cf0450080f02b37e4d7e359e0b97601ac6c8",
+      "fixed": "2e11df14dd85a0861fef42943ffe524ec6a9669a",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H145l",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H145l.go.txt"
+        ],
+        "failure": "H145l behavior failed",
+        "passed": "H145l behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H147a",
+      "cause": "missing tools were reported as code failures",
+      "platform": "any",
+      "trigger": "gate: say what runs, name a missing tool, fetch pnpm packages, and find a running build by its job; a test for each",
+      "expected": "missing executable is named as a host fault before work",
+      "observed": "missing tools were reported as code failures",
+      "entry": "Gate regression H147a in tools/history190/behavior",
+      "broken": "d3af1b2b264d787ecb5ad91035efd0ea0665064c",
+      "fixed": "0ed9ff0be9c0b69d8d106967a543f03f7ceaf1a5",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H147a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H147a.go.txt"
+        ],
+        "failure": "H147a behavior failed",
+        "passed": "H147a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H147b",
+      "cause": "Long-running child steps gave no progress or log location",
+      "platform": "any",
+      "trigger": "gate: say what runs, name a missing tool, fetch pnpm packages, and find a running build by its job; a test for each",
+      "expected": "still running after %.0f s: %s",
+      "observed": "Long-running child steps gave no progress or log location",
+      "entry": "Gate regression H147b in tools/history190/behavior",
+      "broken": "d3af1b2b264d787ecb5ad91035efd0ea0665064c",
+      "fixed": "0ed9ff0be9c0b69d8d106967a543f03f7ceaf1a5",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H147b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H147b.go.txt"
+        ],
+        "failure": "H147b behavior failed",
+        "passed": "H147b behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H147c",
+      "cause": "pnpm lock fetch lacked package installation",
+      "platform": "any",
+      "trigger": "gate: say what runs, name a missing tool, fetch pnpm packages, and find a running build by its job; a test for each",
+      "expected": "offline pnpm fetch populates the store from committed inputs",
+      "observed": "pnpm lock fetch lacked package installation",
+      "entry": "Gate regression H147c in tools/history190/behavior",
+      "broken": "d3af1b2b264d787ecb5ad91035efd0ea0665064c",
+      "fixed": "0ed9ff0be9c0b69d8d106967a543f03f7ceaf1a5",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H147c",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H147c.go.txt"
+        ],
+        "failure": "H147c behavior failed",
+        "passed": "H147c behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H147d",
+      "cause": "detached build lookup lacked job identity",
+      "platform": "any",
+      "trigger": "gate: say what runs, name a missing tool, fetch pnpm packages, and find a running build by its job; a test for each",
+      "expected": "stored result names owning run and missing workspaces",
+      "observed": "detached build lookup lacked job identity",
+      "entry": "Gate regression H147d in tools/history190/behavior",
+      "broken": "d3af1b2b264d787ecb5ad91035efd0ea0665064c",
+      "fixed": "0ed9ff0be9c0b69d8d106967a543f03f7ceaf1a5",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H147d",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H147d.broken.go.txt",
+          "tools/history190/behavior/H147d.current.go.txt",
+          "tools/history190/behavior/H147d.fixed.go.txt"
+        ],
+        "failure": "H147d behavior failed",
+        "passed": "H147d behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H148a",
+      "cause": "second build overwrote earlier workspace records",
+      "platform": "any",
+      "trigger": "gate: a second build of a commit keeps the first one's records; Go tests get 55 minutes; each step is named as it starts",
+      "expected": "earlier same-commit records survive narrower build",
+      "observed": "second build overwrote earlier workspace records",
+      "entry": "Gate regression H148a in tools/history190/behavior",
+      "broken": "62cfa4909deaee2e30a97f0983838a8fa615fe79",
+      "fixed": "d3af1b2b264d787ecb5ad91035efd0ea0665064c",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H148a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H148a.go.txt"
+        ],
+        "failure": "H148a behavior failed",
+        "passed": "H148a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H148b",
+      "cause": "discovered Go tests used short default timeout",
+      "platform": "any",
+      "trigger": "gate: a second build of a commit keeps the first one's records; Go tests get 55 minutes; each step is named as it starts",
+      "expected": "discovered Go tests use a 55-minute timeout",
+      "observed": "discovered Go tests used short default timeout",
+      "entry": "Gate regression H148b in tools/history190/behavior",
+      "broken": "62cfa4909deaee2e30a97f0983838a8fa615fe79",
+      "fixed": "d3af1b2b264d787ecb5ad91035efd0ea0665064c",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H148b",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H148b.go.txt"
+        ],
+        "failure": "H148b behavior failed",
+        "passed": "H148b behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H148c",
+      "cause": "step start was invisible during long runs",
+      "platform": "any",
+      "trigger": "gate: a second build of a commit keeps the first one's records; Go tests get 55 minutes; each step is named as it starts",
+      "expected": "each step emits workspace and log path at start",
+      "observed": "step start was invisible during long runs",
+      "entry": "Gate regression H148c in tools/history190/behavior",
+      "broken": "62cfa4909deaee2e30a97f0983838a8fa615fe79",
+      "fixed": "d3af1b2b264d787ecb5ad91035efd0ea0665064c",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H148c",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H148c.go.txt"
+        ],
+        "failure": "H148c behavior failed",
+        "passed": "H148c behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H149",
+      "cause": "Gate own tests used separate folder or lane",
+      "platform": "any",
+      "trigger": "test: Gate's own tests build in the machine's one folder and wait in its line",
+      "expected": "own tests use fixed machine folder and shared compile lane",
+      "observed": "Gate own tests used separate folder or lane",
+      "entry": "Gate regression H149 in tools/history190/behavior",
+      "broken": "22dd78348e682a1c0eb64871f1a075a95ba364f5",
+      "fixed": "62cfa4909deaee2e30a97f0983838a8fa615fe79",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H149",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H149.broken.go.txt",
+          "tools/history190/behavior/H149.current.go.txt",
+          "tools/history190/behavior/H149.fixed.go.txt"
+        ],
+        "failure": "H149 behavior failed",
+        "passed": "H149 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H150",
+      "cause": "Gate E2E fixtures used a private account cache instead of the machine compile lane",
+      "platform": "any",
+      "trigger": "test: Gate's own tests build in the machine's one folder and wait in its line",
+      "expected": "Gate's own test builds use fixedRoot and shared compile lane",
+      "observed": "Gate E2E fixtures used a private account cache instead of the machine compile lane",
+      "entry": "Gate regression H150 in tools/history190/behavior",
+      "broken": "22dd78348e682a1c0eb64871f1a075a95ba364f5",
+      "fixed": "62cfa4909deaee2e30a97f0983838a8fa615fe79",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H150",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H150.broken.go.txt",
+          "tools/history190/behavior/H150.current.go.txt",
+          "tools/history190/behavior/H150.fixed.go.txt"
+        ],
+        "failure": "H150 behavior failed",
+        "passed": "H150 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H151",
+      "cause": "Caller-selected cache paths created multiple machine identities",
+      "platform": "any",
+      "trigger": "gate: one build folder and one compile lock per machine, fixed in the gate",
+      "expected": "All sessions use one fixed machine build root",
+      "observed": "Caller-selected cache paths created multiple machine identities",
+      "entry": "Gate regression H151 in tools/history190/behavior",
+      "broken": "5e23ecc3ec29583bf45897ee5ba6f293059e892f",
+      "fixed": "22dd78348e682a1c0eb64871f1a075a95ba364f5",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H151",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H151.go.txt"
+        ],
+        "failure": "H151 behavior failed",
+        "passed": "H151 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H152",
+      "cause": "Cancelled queued run kept its turn unavailable for re-admission",
+      "platform": "windows",
+      "trigger": "test: a build cancelled in line can be asked for again and gets its turn",
+      "expected": "Cancel then re-ask receives a fresh turn",
+      "observed": "Cancelled queued run kept its turn unavailable for re-admission",
+      "entry": "Gate regression H152 in tools/history190/behavior",
+      "broken": "126cba0fd5574b522202d6fa155a658077e509d2",
+      "fixed": "5e23ecc3ec29583bf45897ee5ba6f293059e892f",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H153",
+      "cause": "E2E queue waits exceeded short test timeout",
+      "platform": "any",
+      "trigger": "test: no wait in the end-to-end tests is a speed limit any more",
+      "expected": "Long queue waits remain within bounded E2E timeout",
+      "observed": "E2E queue waits exceeded short test timeout",
+      "entry": "Gate regression H153 in tools/history190/behavior",
+      "broken": "13ae26c485df7877e2dd3821452435f0f04a74e7",
+      "fixed": "126cba0fd5574b522202d6fa155a658077e509d2",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H153",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H153.go.txt"
+        ],
+        "failure": "H153 behavior failed",
+        "passed": "H153 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H154",
+      "cause": "Compile priority was lowered and starved other Dell work",
+      "platform": "any",
+      "trigger": "gate: compile steps run at normal priority again",
+      "expected": "Compile runs at normal priority",
+      "observed": "Compile priority was lowered and starved other Dell work",
+      "entry": "Gate regression H154 in tools/history190/behavior",
+      "broken": "0532324e22d6298a99bc815b7a833b2055e36400",
+      "fixed": "13ae26c485df7877e2dd3821452435f0f04a74e7",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H154",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H154.broken.go.txt",
+          "tools/history190/behavior/H154.current.go.txt",
+          "tools/history190/behavior/H154.fixed.go.txt"
+        ],
+        "failure": "H154 behavior failed",
+        "passed": "H154 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H155",
+      "cause": "Push-hook profile did not share commit and tool state with shell profile",
+      "platform": "any",
+      "trigger": "test: a commit is as built for another profile's push hook as for the shell that built it",
+      "expected": "Other profiles resolve same selected commit and shared state",
+      "observed": "Push-hook profile did not share commit and tool state with shell profile",
+      "entry": "Gate regression H155 in tools/history190/behavior",
+      "broken": "7c8b1e94f9ca3105b8592da18895ed92799ca520",
+      "fixed": "ff459b73fa154ed376ec7d6cd67cb6eef0e3d020",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H155",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H155.go.txt"
+        ],
+        "failure": "H155 behavior failed",
+        "passed": "H155 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H157",
+      "cause": "Same build could be queued twice and compile admission did not yield correctly",
+      "platform": "any",
+      "trigger": "gate: a build that is already asked for is refused; a compile gives way to everything else",
+      "expected": "Duplicate build is refused and lane admission is ordered",
+      "observed": "Same build could be queued twice and compile admission did not yield correctly",
+      "entry": "Gate regression H157 in tools/history190/behavior",
+      "broken": "ac46c01dc22dbc0064efb2ab0512b6719ca7c516",
+      "fixed": "a387f88c7fd2b0b35ad9a796c65dd07c77845118",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H157",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H157.go.txt"
+        ],
+        "failure": "H157 behavior failed",
+        "passed": "H157 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H158",
+      "cause": "Detached test process ended before run completion",
+      "platform": "any",
+      "trigger": "gate: a background start takes one git process; its test holds the run open instead of timing it",
+      "expected": "Detached run remains observable until its test completes",
+      "observed": "Detached test process ended before run completion",
+      "entry": "Gate regression H158 in tools/history190/behavior",
+      "broken": "2d9d9b511506a490abdbe3e76f8041cdfe1929ee",
+      "fixed": "ac46c01dc22dbc0064efb2ab0512b6719ca7c516",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H158",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H158.go.txt"
+        ],
+        "failure": "H158 behavior failed",
+        "passed": "H158 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H162",
+      "cause": "Go test cache reused stale Gate journey result",
+      "platform": "any",
+      "trigger": "gate: its own Go tests keep no second result in Go's cache",
+      "expected": "Gate test commands use -count=1",
+      "observed": "Go test cache reused stale Gate journey result",
+      "entry": "Gate regression H162 in tools/history190/behavior",
+      "broken": "db2f5631544c0502c885b5b0619d5dd18ab75f94",
+      "fixed": "952280644c46e2028c19ace9c735b8d5a41aff2d",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H162",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H162.py"
+        ],
+        "failure": "H162 behavior failed",
+        "passed": "H162 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H164",
+      "cause": "Worktree builds could bypass main checkout restriction",
+      "platform": "any",
+      "trigger": "gate: builds run only in the repository's main checkout, never in a worktree",
+      "expected": "Worktree build refuses before compile",
+      "observed": "Worktree builds could bypass main checkout restriction",
+      "entry": "Gate regression H164 in tools/history190/behavior",
+      "broken": "7da1d7d4e4f18f54c1119ae120d9eab48a739c07",
+      "fixed": "a0a8f227e4cad691186738e40fd48d2a8bc0bd41",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H164",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H164.current.go.txt",
+          "tools/history190/behavior/H164.go.txt"
+        ],
+        "failure": "H164 behavior failed",
+        "passed": "H164 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H168",
+      "cause": "Gate did not hold caller folder while running checks/builds",
+      "platform": "any",
+      "trigger": "gate: checks and builds run in the caller's folder, and hold it while they run",
+      "expected": "Caller checkout is held and used for execution",
+      "observed": "Gate did not hold caller folder while running checks/builds",
+      "entry": "Gate regression H168 in tools/history190/behavior",
+      "broken": "4c1d68f6c40ce26baada8bf16f8d940bb1051f4a",
+      "fixed": "a37c974a5293b6a03f40b643a6865f0bffcdb9a1",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H168",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H168.go.txt"
+        ],
+        "failure": "H168 behavior failed",
+        "passed": "H168 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H170a",
+      "cause": "Preflight shared compile lock blocked independent preflights",
+      "platform": "any",
+      "trigger": "fix: any number of preflights run at once; every failure of this release is an end-to-end check",
+      "expected": "Independent preflights run in separate copies",
+      "observed": "Preflight shared compile lock blocked independent preflights",
+      "entry": "Gate regression H170a in tools/history190/behavior",
+      "broken": "95231c79ae547684a19c56c8c1b74fe813a39c06",
+      "fixed": "8df2f11655c575f39f4b39eda94fd46c8a2dccc3",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H171",
+      "cause": "Preflight waited behind builds of the same project",
+      "platform": "any",
+      "trigger": "fix: preflight has its own lock and never waits for a build",
+      "expected": "run.preflightInTurn(true), r.lockRepo(\"check.lock\"",
+      "observed": "Preflight waited behind builds of the same project",
+      "entry": "Gate regression H171 in tools/history190/behavior",
+      "broken": "728ed31d0947758721547283c1ccd5d768217f53",
+      "fixed": "95231c79ae547684a19c56c8c1b74fe813a39c06",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H171",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H171.go.txt"
+        ],
+        "failure": "H171 behavior failed",
+        "passed": "H171 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H173a",
+      "cause": "Version tests expected stale 0.6.11",
+      "platform": "any",
+      "trigger": "test: the version tests expect 0.6.12",
+      "expected": "Version journey agrees with Gate binary",
+      "observed": "Version tests expected stale 0.6.11",
+      "entry": "Gate regression H173a in tools/history190/behavior",
+      "broken": "1cfe27115dddb00798ff090a05a5920b2bd3bffb",
+      "fixed": "27c65eb0d20f8eb3145db68ea9737abcde5164b6",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H173a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H173a.go.txt",
+          "tools/history190/behavior/H173a.old.go.txt"
+        ],
+        "failure": "H173a behavior failed",
+        "passed": "H173a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H174a",
+      "cause": "Cargo telemetry omitted built/reused counts",
+      "platform": "any",
+      "trigger": "gate v0.6.12: a step prints the crates it built and reused, and a waiting build says so",
+      "expected": "Step reports literal built and reused crate counts",
+      "observed": "Cargo telemetry omitted built/reused counts",
+      "entry": "Gate regression H174a in tools/history190/behavior",
+      "broken": "d7a9cc122fd99bf32740f5e0c963f400b1df1f54",
+      "fixed": "1cfe27115dddb00798ff090a05a5920b2bd3bffb",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H174a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H174a.current.go.txt",
+          "tools/history190/behavior/H174a.go.txt"
+        ],
+        "failure": "H174a behavior failed",
+        "passed": "H174a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H175a",
+      "cause": "Dead waiter left compile lane state behind",
+      "platform": "any",
+      "trigger": "test: the queue test lets go of the lane, and covers a waiter that died",
+      "expected": "Dead queue tickets are discarded and live waiters proceed",
+      "observed": "Dead waiter left compile lane state behind",
+      "entry": "Gate regression H175a in tools/history190/behavior",
+      "broken": "439149667c245f010e491df63c26812eb5c8a851",
+      "fixed": "d7a9cc122fd99bf32740f5e0c963f400b1df1f54",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H175a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H175a.broken.go.txt",
+          "tools/history190/behavior/H175a.go.txt",
+          "tools/history190/behavior/H175a.old.go.txt"
+        ],
+        "failure": "H175a behavior failed",
+        "passed": "H175a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H176a",
+      "cause": "Compile lane admission was not FIFO",
+      "platform": "any",
+      "trigger": "fix: the compile lane is taken in the order of arrival",
+      "expected": "Builds are admitted in arrival order",
+      "observed": "Compile lane admission was not FIFO",
+      "entry": "Gate regression H176a in tools/history190/behavior",
+      "broken": "0261868963efd8519cfa3ed560f156e9c6c26b34",
+      "fixed": "439149667c245f010e491df63c26812eb5c8a851",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H176a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H176a.current.go.txt",
+          "tools/history190/behavior/H176a.go.txt"
+        ],
+        "failure": "H176a behavior failed",
+        "passed": "H176a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H177a",
+      "cause": "Cache location varied with Gate home",
+      "platform": "any",
+      "trigger": "fix: the shared cache is recorded for the machine, as the home is",
+      "expected": "Machine cache and compile lane are shared across homes",
+      "observed": "Cache location varied with Gate home",
+      "entry": "Gate regression H177a in tools/history190/behavior",
+      "broken": "0261868963efd8519cfa3ed560f156e9c6c26b34",
+      "fixed": "4784dba099a2af1b7ccf1d205a1c2f0abe86b8f1",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H177a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H177a.current.go.txt",
+          "tools/history190/behavior/H177a.go.txt"
+        ],
+        "failure": "H177a behavior failed",
+        "passed": "H177a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H178a",
+      "cause": "Windows tests could not reach cargo or rustc",
+      "platform": "windows",
+      "trigger": "fix: on Windows the tests can no longer reach cargo or rustc",
+      "expected": "Native tool assignment is preserved for tests",
+      "observed": "Windows tests could not reach cargo or rustc",
+      "entry": "Gate regression H178a in tools/history190/behavior",
+      "broken": "e6792816b1915330bce2564aac3e525a5228e7ba",
+      "fixed": "0261868963efd8519cfa3ed560f156e9c6c26b34",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H178a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H178a.go.txt"
+        ],
+        "failure": "H178a behavior failed",
+        "passed": "H178a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H179a",
+      "cause": "Qualification workflow did not run on every Gate change",
+      "platform": "any",
+      "trigger": "test: the end-to-end tests run for every change of the gate",
+      "expected": "Every Gate change is covered by uncached qualification e2e tests",
+      "observed": "Qualification workflow did not run on every Gate change",
+      "entry": "Gate regression H179a in tools/history190/behavior",
+      "broken": "51d26334a62bdcd967fa82552ee3d0c8317e0673",
+      "fixed": "e6792816b1915330bce2564aac3e525a5228e7ba",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H179a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H179a.py"
+        ],
+        "failure": "H179a behavior failed",
+        "passed": "H179a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H182a",
+      "cause": "Failed end-to-end step hid its logs",
+      "platform": "any",
+      "trigger": "test: a failed end-to-end test shows the logs of its steps",
+      "expected": "Failed step reports its own log and status",
+      "observed": "Failed end-to-end step hid its logs",
+      "entry": "Gate regression H182a in tools/history190/behavior",
+      "broken": "951c1ad1afda2bfb15144458250f28cafcedda93",
+      "fixed": "7498bdc46335701a78467a6e922ab573220cc2b9",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H182a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H182a.go.txt"
+        ],
+        "failure": "H182a behavior failed",
+        "passed": "H182a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H183a",
+      "cause": "Cargo home had inconsistent path spelling",
+      "platform": "any",
+      "trigger": "Every step gets one spelling of the Cargo home",
+      "expected": "Every Cargo step gets one canonical Cargo home",
+      "observed": "Cargo home had inconsistent path spelling",
+      "entry": "Gate regression H183a in tools/history190/behavior",
+      "broken": "3dd20ffeb2c0a77f98704be025d9ba348afeca48",
+      "fixed": "951c1ad1afda2bfb15144458250f28cafcedda93",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H183a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H183a.go.txt"
+        ],
+        "failure": "H183a behavior failed",
+        "passed": "H183a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H184a",
+      "cause": "Windows drive letter changed result key identity",
+      "platform": "windows",
+      "trigger": "test: the result key's drive letter is lower case, as the gate writes it",
+      "expected": "Equivalent drive spellings share result key",
+      "observed": "Windows drive letter changed result key identity",
+      "entry": "Gate regression H184a in tools/history190/behavior",
+      "broken": "8ad64cbd761776777eb666f9188ebb3094c8f0d4",
+      "fixed": "3dd20ffeb2c0a77f98704be025d9ba348afeca48",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H184a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H184a.go.txt"
+        ],
+        "failure": "H184a behavior failed",
+        "passed": "H184a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H185a",
+      "cause": "Test executable log emitted host separators",
+      "platform": "windows",
+      "trigger": "test: the test-executable log test writes slash paths into its JSON",
+      "expected": "Executable paths in JSON use slash form",
+      "observed": "Test executable log emitted host separators",
+      "entry": "Gate regression H185a in tools/history190/behavior",
+      "broken": "971d7c9ac1ef0703da457cf5a2117e50e47728d0",
+      "fixed": "8ad64cbd761776777eb666f9188ebb3094c8f0d4",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H185a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H185a.go.txt"
+        ],
+        "failure": "H185a behavior failed",
+        "passed": "H185a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H186a",
+      "cause": "CI dispatch used default branch instead of commit branch",
+      "platform": "any",
+      "trigger": "gate v0.6.11: a branch commit's CI run starts on its own branch",
+      "expected": "CI dispatch preserves validated branch ref",
+      "observed": "CI dispatch used default branch instead of commit branch",
+      "entry": "Gate regression H186a in tools/history190/behavior",
+      "broken": "cb0364993fe14394b85088912d8f5681850a3d20",
+      "fixed": "971d7c9ac1ef0703da457cf5a2117e50e47728d0",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H186a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H186a.go.txt"
+        ],
+        "failure": "H186a behavior failed",
+        "passed": "H186a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H188a",
+      "cause": "Windows PATH and Path environment keys diverged",
+      "platform": "windows",
+      "trigger": "gate: a Windows step gets one PATH, not Path and PATH",
+      "expected": "Native PATH is normalized once",
+      "observed": "Windows PATH and Path environment keys diverged",
+      "entry": "Gate regression H188a in tools/history190/behavior",
+      "broken": "7c8b1e94f9ca3105b8592da18895ed92799ca520",
+      "fixed": "9620d4340ed54645885f0763d1498315d323118b",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H188a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H188a.go.txt"
+        ],
+        "failure": "H188a behavior failed",
+        "passed": "H188a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H189a",
+      "cause": "Cargo home spelling changed machine configuration key",
+      "platform": "any",
+      "trigger": "gate: one Cargo home has one key, however its path is spelled",
+      "expected": "Equivalent Cargo home spellings share machine configuration key",
+      "observed": "Cargo home spelling changed machine configuration key",
+      "entry": "Gate regression H189a in tools/history190/behavior",
+      "broken": "7c8b1e94f9ca3105b8592da18895ed92799ca520",
+      "fixed": "ff459b73fa154ed376ec7d6cd67cb6eef0e3d020",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H189a",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H189a.go.txt"
+        ],
+        "failure": "H189a behavior failed",
+        "passed": "H189a behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H301",
+      "cause": "Lint or type work entered preflight instead of the build",
+      "platform": "any",
+      "trigger": "gate v0.6.18: preflight compiles nothing; a build that cannot pass gives the line back",
+      "expected": ", false, r.rkey, logDir, started+stepTimeoutS), r.lint(deadline, say), , true, r.rkey, p(\"logs\", \"checks\"",
+      "observed": "Lint or type work entered preflight instead of the build",
+      "entry": "Gate regression H301 in tools/history190/behavior",
+      "broken": "72c2c109a8db634b154050779a654d6f71ef7abf",
+      "fixed": "c7a9986774470dee217a5d760b0442bed3bbe009",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H301",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H301.go.txt"
+        ],
+        "failure": "H301 behavior failed",
+        "passed": "H301 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H308",
+      "cause": "Test alerts escaped to the desktop",
+      "platform": "macos",
+      "trigger": "gate: every failure on the list names its journey and step",
+      "expected": "filepath.Join(quiet, \"osascript\"), GATE_TEST_LEDGER.notices",
+      "observed": "Test alerts escaped to the desktop",
+      "entry": "Gate regression H308 in tools/history190/behavior",
+      "broken": "4e0e2e17c27a29bfb0404c84826b6c221002f8e9",
+      "fixed": "8ee4f829bd0b64bd48dee3a8674298ddf31c6ac2",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H308",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H308.go.txt"
+        ],
+        "failure": "H308 behavior failed",
+        "passed": "H308 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H315",
+      "cause": "Cancellation recorded machine failure and overwrote earlier build",
+      "platform": "any",
+      "trigger": "gate v0.6.18: preflight compiles nothing; a build that cannot pass gives the line back",
+      "expected": "status, machine = \"cancelled\", \"\", if status != \"cancelled\"",
+      "observed": "Cancellation recorded machine failure and overwrote earlier build",
+      "entry": "Gate regression H315 in tools/history190/behavior",
+      "broken": "72c2c109a8db634b154050779a654d6f71ef7abf",
+      "fixed": "c7a9986774470dee217a5d760b0442bed3bbe009",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H315",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H315.go.txt",
+          "tools/history190/behavior/H315.old.go.txt"
+        ],
+        "failure": "H315 behavior failed",
+        "passed": "H315 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H317",
+      "cause": "Nested test builds lost their parent queue position",
+      "platform": "any",
+      "trigger": "gate v0.6.18: preflight compiles nothing; a build that cannot pass gives the line back",
+      "expected": "env.with(\"GATE_ARRIVED\", strconv.FormatInt(arrived.UnixNano(), 10)",
+      "observed": "Nested test builds lost their parent queue position",
+      "entry": "Gate regression H317 in tools/history190/behavior",
+      "broken": "72c2c109a8db634b154050779a654d6f71ef7abf",
+      "fixed": "c7a9986774470dee217a5d760b0442bed3bbe009",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H317",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H317.go.txt"
+        ],
+        "failure": "H317 behavior failed",
+        "passed": "H317 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H324",
+      "cause": "Unrun end-to-end tests appeared successful",
+      "platform": "any",
+      "trigger": "gate v0.6.19: an app's release check runs for the part that builds it; a pass says when tests were not run",
+      "expected": "tests: not run",
+      "observed": "Unrun end-to-end tests appeared successful",
+      "entry": "Gate regression H324 in tools/history190/behavior",
+      "broken": "76026ddf1f45f6c463d6f417723240ff283b9931",
+      "fixed": "895c7c73d6d7b8d23b23ef74f6f52ad3b09549f7",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H324",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H324.go.txt"
+        ],
+        "failure": "H324 behavior failed",
+        "passed": "H324 behavior passed",
+        "timeout_seconds": 3600
+      }
+    },
+    {
+      "id": "H347",
+      "cause": "clean crates were re-linted individually after one lint failure",
+      "platform": "any",
+      "trigger": "gate: the clean crates of a build are linted together, whatever one of them does",
+      "expected": "clean crates lint together once while failed crate stays isolated",
+      "observed": "clean crates were re-linted individually after one lint failure",
+      "entry": "Gate regression H347 in tools/history190/behavior",
+      "broken": "4500f02ed6c7d784e570f4a2755426cfad39eaf1",
+      "fixed": "e4b9a67d1d635aef362da04b98422b16720faeb7",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H348",
+      "cause": "step list was read once per crate instead of once per build",
+      "platform": "any",
+      "trigger": "gate: a build reads its own step list, and a joint lint out of time is not repeated",
+      "expected": "one readOnce step list is shared by build jobs",
+      "observed": "step list was read once per crate instead of once per build",
+      "entry": "Gate regression H348 in tools/history190/behavior",
+      "broken": "e4b9a67d1d635aef362da04b98422b16720faeb7",
+      "fixed": "42b9b5d49dbb1695cd15d465a13c4206b135116f",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H349",
+      "cause": "joint lint feature state leaked between crates",
+      "platform": "any",
+      "trigger": "gate: each crate is built and tested alone again, and a run keeps the history it was checked with",
+      "expected": "crate features are not merged into joint lint command",
+      "observed": "joint lint feature state leaked between crates",
+      "entry": "Gate regression H349 in tools/history190/behavior",
+      "broken": "42b9b5d49dbb1695cd15d465a13c4206b135116f",
+      "fixed": "64ab91c76a5b7dc8620a89dcacf0018d611b2dd6",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H349b",
+      "cause": "file restored after compile was incorrectly considered clean",
+      "platform": "any",
+      "trigger": "gate: the test of a file edited under one crate's compile is back, and the lint journey reads Cargo's calls on Windows",
+      "expected": "crate-specific edit remains observable and prevents pass",
+      "observed": "file restored after compile was incorrectly considered clean",
+      "entry": "Gate regression H349b in tools/history190/behavior",
+      "broken": "64ab91c76a5b7dc8620a89dcacf0018d611b2dd6",
+      "fixed": "350349257e4abae6dc1b43240d95911c02dc475c",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H350",
+      "cause": "Go probe timeout was reported as empty wrong-version Go",
+      "platform": "any",
+      "trigger": "gate: a Go that does not answer is not a Go of another version",
+      "expected": "silent Go is named and no version mismatch is claimed",
+      "observed": "Go probe timeout was reported as empty wrong-version Go",
+      "entry": "Gate regression H350 in tools/history190/behavior",
+      "broken": "eb98516d80300669092f58bfab842616cc9d9aa3",
+      "fixed": "1374368cd1607b4a2ed27ace2b7290f8bf788935",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ]
+    },
+    {
+      "id": "H351",
+      "cause": "history receipt reused after trunk or HEAD moved",
+      "platform": "any",
+      "trigger": "gate: each crate is built and tested alone again, and a run keeps the history it was checked with",
+      "expected": "history key is held for request and carried into build receipt",
+      "observed": "history receipt reused after trunk or HEAD moved",
+      "entry": "Gate regression H351 in tools/history190/behavior",
+      "broken": "bb944f6b0a905f6a927b2db6fc5e5231590b84a3",
+      "fixed": "64ab91c76a5b7dc8620a89dcacf0018d611b2dd6",
+      "impact": "medium",
+      "recurrence": 1,
+      "sources": [
+        "tools/history190/audit.csv",
+        "tools/history190/probes/cases.csv"
+      ],
+      "check": {
+        "test": "behavior_H351",
+        "command": [
+          "python3",
+          "tools/history190/behavior_case.py",
+          "{case}",
+          "{test}",
+          "{result}"
+        ],
+        "files": [
+          "tools/history190/behavior_case.py",
+          "tools/history190/replay.py",
+          "tools/history190/behavior/variants.json",
+          "tools/history190/behavior/H351.go.txt"
+        ],
+        "failure": "H351 behavior failed",
+        "passed": "H351 behavior passed",
+        "timeout_seconds": 3600
+      }
+    }
+  ]
+}

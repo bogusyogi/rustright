@@ -1,0 +1,34 @@
+package main
+
+import (
+    "os"
+    "os/exec"
+    "path/filepath"
+    "testing"
+)
+
+func mustOutput(t *testing.T, dir string, args ...string) []byte { t.Helper(); c:=exec.Command("git",args...); c.Dir=dir; out,err:=c.Output(); if err!=nil{t.Fatal(err)}; return out }
+
+func TestH030(t *testing.T) {
+    dir := t.TempDir()
+    run := func(args ...string) { c := exec.Command("git", args...); c.Dir = dir; if out, err := c.CombinedOutput(); err != nil { t.Fatalf("H030: git %v: %v %s", args, err, out) } }
+    write := func(name, body string) { p := filepath.Join(dir, name); if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { t.Fatal(err) }; if err := os.WriteFile(p, []byte(body), 0o644); err != nil { t.Fatal(err) } }
+    run("init", "-q"); run("config", "user.email", "gate@example.invalid"); run("config", "user.name", "Gate")
+    write("Cargo.toml", "[workspace]\nmembers=[\"a\",\"b\"]\n")
+    write("Cargo.lock", "version = 3\n")
+    for _, name := range []string{"a", "b"} { write(name+"/Cargo.toml", "[package]\nname=\""+name+"\"\nversion=\"0.1.0\"\n"); write(name+"/src/lib.rs", "pub fn f() {}\n") }
+    run("add", "."); run("commit", "-qm", "fixture")
+    sha := string(mustOutput(t, dir, "rev-parse", "HEAD"))
+    cfg, _, err := resolveConfig(dir, stringsTrim(sha)); if err != nil { t.Fatal(err) }
+    var selected []*Workspace
+    for i := range cfg.Workspaces { if cfg.Workspaces[i].ID == "a" { selected = append(selected, &cfg.Workspaces[i]) } }
+    if len(selected) != 1 { t.Fatalf("H030: fixture workspace not discovered: %#v", cfg.Workspaces) }
+    ws := selected[0]
+    ws.B = []Step{{Cmd:"cargo clippy -p a --locked --release"}, {Cmd:"cargo test -p a --locked --release --no-run --lib --bins --tests"}}
+    ws.Build = []Step{{Cmd:"cargo build -p a --locked --release"}}
+    jobs := []M{{}}
+    (&stageRun{repo: dir, sha: stringsTrim(sha), cfg: cfg}).compileTogether("build", selected, jobs)
+    if shared, _ := jobs[0]["together"].([]*together); len(shared) > 0 { t.Fatal("H030: partial clippy lint incorrectly qualified crate for grouped compile") }
+}
+
+func stringsTrim(s string) string { for len(s)>0 && (s[len(s)-1]=='\n' || s[len(s)-1]=='\r') { s=s[:len(s)-1] }; return s }

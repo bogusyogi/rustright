@@ -1,0 +1,25 @@
+package main
+
+import (
+	"os"
+	"runtime"
+	"testing"
+)
+
+func TestH188a(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("H188a requires Windows environment key spelling")
+	}
+	// Windows environment names are case-insensitive, so remove inherited PATH before
+	// installing a deliberately native-spelled key. This exercises the production
+	// normalizer rather than whichever spelling the runner happened to inherit.
+	_ = os.Unsetenv("PATH")
+	_ = os.Unsetenv("Path")
+	if err := os.Setenv("Path", `C:\fixture-path`); err != nil {
+		t.Fatalf("H188a: set native Path: %v", err)
+	}
+	env := stepEnv(nil)
+	if env["PATH"] != `C:\fixture-path` || env["Path"] != "" {
+		t.Fatalf("H188a: step environment retained native Path spelling: PATH=%q Path=%q", env["PATH"], env["Path"])
+	}
+}

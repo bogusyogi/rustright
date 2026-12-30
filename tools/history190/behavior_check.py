@@ -33,6 +33,9 @@ def validate():
     for c in cases:
         key = c['id']
         require(c['platform'] in ('any','win32','darwin','linux'), key)
+        category = c['classification']
+        require(category in ('reproduced', 'parent-pass', 'unresolved'), key + ' invalid classification')
+        require((category == 'unresolved') == (c['mode'] == 'unresolved'), key + ' inconsistent status')
         if c['mode'] == 'unresolved':
             require(c['reason'], key + ' missing blocker')
             continue
@@ -44,7 +47,8 @@ def validate():
                 probe = probe_file(FOLDER,c,role)
                 require(record and record['revision'] == c[host if role == 'current' else role], f'{key} {host} {role} revision')
                 require(record['probe'] == hashlib.sha256(probe.read_bytes()).hexdigest(), key + ' changed')
-                require(record['state'] == ('caught' if role == 'broken' else 'pass'), key + ' failed')
+                expected = 'miss' if category == 'parent-pass' else 'caught'
+                require(record['state'] == (expected if role == 'broken' else 'pass'), key + ' failed')
                 if c['mode'] in ('go','journey'):
                     require(record['job'], key + ' lacks Gate job')
     require(not actual, 'unexpected evidence')

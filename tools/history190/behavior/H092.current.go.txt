@@ -1,0 +1,3 @@
+package main
+import("os";"path/filepath";"testing")
+func TestH092(t *testing.T){t.Setenv("GATE_HOME",t.TempDir());old:=reposRoot;reposRoot="any";t.Cleanup(func(){reposRoot=old});r:=newRepo(t);marker:=filepath.Join(r.dir,"ws","built.out");r.write(".rightkit-local-build.json",`{"allow":"build-test-publish","queue":"never","reason":"local test"}`);r.write("ws/package.json","{}\n");r.write(".gitignore","built.out\nws/built.out\n");r.write(".gate.toml","[workspace.ws]\ndir=\"ws\"\nkind=\"node\"\nextra_reads=[\".gate.toml\"]\nb=[\"echo built > built.out\"]\n");sha:=r.commit();a:=&parsed{pos:[]string{r.dir},val:map[string][]string{"commit":{sha},"workspace":{"ws"}}};if c:=cmdBuild(a);c!=exitOK{t.Fatalf("H092: build refused: %d",c)};if _,e:=os.Stat(marker);e!=nil{t.Fatal(e)}}

@@ -1,0 +1,36 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestH154(t *testing.T) {
+	dir, log := t.TempDir(), filepath.Join(t.TempDir(), "priority")
+	if code, _, timed := runLogged(priorityCommand(log), false, dir, stepEnv(nil), log+".runner", 30); code != 0 || timed {
+		t.Fatalf("normal priority probe: code=%d timed=%t", code, timed)
+	}
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := strings.TrimSpace(string(raw))
+	if runtime.GOOS == "windows" {
+		if value == "BelowNormal" || value == "BelowNormal\r" {
+			t.Fatal("H154: compile process remained below normal priority")
+		}
+	} else if n, err := strconv.Atoi(value); err != nil || n != 0 {
+		t.Fatalf("H154: expected normal Unix nice value, got %q (%v)", value, err)
+	}
+}
+
+func priorityCommand(path string) string {
+	if runtime.GOOS == "windows" {
+		return `powershell -NoProfile -Command "(Get-Process -Id $PID).PriorityClass | Out-File -Encoding ascii '` + path + `'"`
+	}
+	return "ps -o ni= -p $$ > '" + path + "'"
+}

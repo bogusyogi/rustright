@@ -1,0 +1,55 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func h131Git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	c := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := c.Output()
+	if err != nil { t.Fatalf("git %v: %v", args, err) }
+	return strings.TrimSpace(string(out))
+}
+
+// H131 reproduces 74aeb171's real failure: an equal-size edit made in the
+// same second as staging must be visible to diskID despite Git's stat cache.
+func TestH131(t *testing.T) {
+	repo := t.TempDir()
+	h131Git(t, repo, "init", "-q")
+	h131Git(t, repo, "config", "user.name", "Gate probe")
+	h131Git(t, repo, "config", "user.email", "gate@example.invalid")
+	h131Git(t, repo, "config", "core.trustctime", "false")
+	h131Git(t, repo, "config", "core.checkStat", "minimal")
+	file := filepath.Join(repo, "same.txt")
+	if err := os.WriteFile(file, []byte("one\n"), 0o644); err != nil { t.Fatal(err) }
+	past := time.Now().Add(-10 * time.Minute).Truncate(time.Second)
+	if err := os.Chtimes(file, past, past); err != nil { t.Fatal(err) }
+	initial, err := os.Stat(file)
+	if err != nil { t.Fatal(err) }
+	stamp := initial.ModTime()
+	h131Git(t, repo, "add", "same.txt")
+	h131Git(t, repo, "commit", "-qm", "initial")
+	index := filepath.Join(repo, ".git", "index")
+	if err := os.Chtimes(file, stamp, stamp); err != nil { t.Fatal(err) }
+	if err := os.Chtimes(index, stamp, stamp); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(file, []byte("two\n"), 0o644); err != nil { t.Fatal(err) }
+	if err := os.Chtimes(file, stamp, stamp); err != nil { t.Fatal(err) }
+	got, err := diskID(repo)
+	if err != nil { t.Fatal(err) }
+	blob := h131Git(t, repo, "hash-object", "-w", "same.txt")
+	line := h131Git(t, repo, "ls-tree", "HEAD", "--", "same.txt")
+	fields := strings.Fields(line)
+	if len(fields) != 4 { t.Fatal("unexpected tree entry: ", line) }
+	entry := fields[0] + " " + fields[1] + " " + blob + "\t" + fields[3] + "\n"
+	cmd := exec.Command("git", "-C", repo, "mktree")
+	cmd.Stdin = strings.NewReader(entry)
+	out, err := cmd.Output()
+	if err != nil { t.Fatal(err) }
+	if got != strings.TrimSpace(string(out)) { t.Fatalf("H131: same-second edit was missed: got %s want %s", got, strings.TrimSpace(string(out))) }
+}
