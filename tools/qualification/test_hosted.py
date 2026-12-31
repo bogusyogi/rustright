@@ -1,6 +1,12 @@
 import copy
+import io
+import tarfile
+import zipfile
 import unittest
+import tempfile
+from pathlib import Path
 from hosted import SYSTEMS, TARGETS, validate
+from release_evidence import sha, verify_archive
 
 
 class HostedTests(unittest.TestCase):
@@ -18,6 +24,29 @@ class HostedTests(unittest.TestCase):
                     run='7', attempt='1', target=target, bundle=self.bundles[target], version='v', passed=1,
                     lane=lane, revision='sha', tree='tree', wall_s=12, eligible=n,
                     results_by_name={f'Test{i}': 'PASS'})
+
+    def test_archive_must_contain_the_signing_output(self):
+        data = b'signed Gate'
+        for target in TARGETS:
+            stream = io.BytesIO()
+            if target.startswith('windows'):
+                with zipfile.ZipFile(stream, 'w') as z:
+                    z.writestr('./bin/', b'')
+                    z.writestr('./bin/gate.exe', data)
+            else:
+                with tarfile.open(fileobj=stream, mode='w:gz') as tar:
+                    directory = tarfile.TarInfo('bin/')
+                    directory.type = tarfile.DIRTYPE
+                    tar.addfile(directory)
+                    program = tarfile.TarInfo('bin/gate')
+                    program.size = len(data)
+                    tar.addfile(program, io.BytesIO(data))
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'archive'
+                path.write_bytes(stream.getvalue())
+                verify_archive(path, target, sha(data))
+                with self.assertRaises(RuntimeError):
+                    verify_archive(path, target, sha(b'other product'))
 
     def test_complete_and_unambiguous(self):
         validate('sha', 'tree', self.jobs, self.reports, 7, self.bundles, 'v')

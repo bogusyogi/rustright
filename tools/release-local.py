@@ -14,7 +14,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_evidence import (HEX40, TARGETS, checkout, digest, git,
-                              release_settings, require, stored, verify_gate)
+                              release_settings, require, stored, verify_archive, verify_gate)
 
 ROOT = Path("/Volumes/D/claude/rustright")
 RIGHTKIT = ROOT.parent / "rightkit"
@@ -81,7 +81,7 @@ def verify_remote_release(sha, version):
             "release tag already exists")
 
 
-def verify_assets(out, commit, version):
+def verify_assets(out, commit, version, inputs):
     names = {"checksums.json", "release-manifest.json", "release-manifest.cat", "release-manifest.sig",
              "install.sh", "install.ps1"}
     for target in TARGETS:
@@ -101,6 +101,10 @@ def verify_assets(out, commit, version):
     require(len(m["assets"]) == len(TARGETS) and {x["target"] for x in m["assets"]} == set(TARGETS),
             "incomplete target list")
     for asset in m["assets"]:
+        target = asset["target"]
+        ext = "zip" if target.startswith("windows") else "tar.gz"
+        require(asset["name"] == f"rustright-{version}-{target}.{ext}", "archive target mismatch")
+        verify_archive(out / asset["name"], target, inputs[target])
         require(checks[asset["name"]] == asset["sha256"]
                 and checks[asset["sbomName"]] == asset["sbomSha256"]
                 and checks[asset["provenanceName"]] == asset["provenanceSha256"],
@@ -183,6 +187,9 @@ def main():
             (tmp / "native-inputs.json").write_text(json.dumps(inputs, sort_keys=True))
             transfer(tmp / "native-inputs.json", f"win:{folder}/native-inputs.json")
             dell_action("make", folder, a)
+            signed = tmp / "gate.exe"
+            transfer(f"win:{folder}/native/windows-x86_64/bin/gate.exe", signed)
+            inputs["windows-x86_64"] = digest(signed)
             out = tmp / "out"
             out.mkdir()
             call(["scp", "-q", "-r", f"win:{folder}/out/.", out])
@@ -191,8 +198,11 @@ def main():
             recheck(evidence)
             require(release_settings(ROOT / "right-direct.json") == settings_sha,
                     "release settings changed during preparation")
+            for target in TARGETS:
+                ext = "zip" if target.startswith("windows") else "tar.gz"
+                verify_archive(out / f"rustright-{a.version}-{target}.{ext}", target, inputs[target])
             sign_manifest(rk["bin/right-direct"], out)
-            names = verify_assets(out, a.sha, a.version)
+            names = verify_assets(out, a.sha, a.version, inputs)
             # Keep verified public file digests after the temporary assets are removed.
             (evidence / "asset-digests.json").write_text(
                 json.dumps({n: digest(out / n) for n in names}, indent=2, sort_keys=True) + "\n")

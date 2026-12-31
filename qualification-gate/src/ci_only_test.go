@@ -26,6 +26,14 @@ func TestGateSelfWorkRequiresHostedQualification(t *testing.T) {
 	if selfWork(root) == nil {
 		t.Fatal("local replay accepted")
 	}
+	for _, name := range []string{"cli.go", "stages.go"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte("package main\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if selfWork(src) == nil || selfWork(filepath.Dir(src), Workspace{Dir: "src", Kind: "go"}) == nil {
+		t.Fatal("relocated replay accepted")
+	}
 	t.Setenv("RUNNER_ENVIRONMENT", "github-hosted")
 	if err := selfWork(root); err != nil {
 		t.Fatal(err)

@@ -15,6 +15,7 @@ from shard import inventory, partition, verify
 
 def main():
     hosted(os.environ['EXPECTED_SHA'])
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     gate, lane = Path(sys.argv[1]).resolve(), sys.argv[2]
     home = Path(os.environ['RUNNER_TEMP']) / 'qualify-home'
     env = dict(os.environ, GATE_HOME=str(home))
@@ -64,6 +65,8 @@ def main():
     report['version'] = (home.parent / 'product-version').read_text(encoding='utf8')
     if lane == 'unit':
         report['passed'] = len(re.findall(r'(?m)^--- PASS: ', logs))
+        report['skipped'] = re.findall(r'(?m)^--- SKIP: (\w+) ', logs)
+        print(f"Unit tests passed {report['passed']}, skipped {report['skipped']}")
         if not report['passed']:
             raise SystemExit('No unit tests passed')
     else:

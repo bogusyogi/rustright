@@ -37,8 +37,13 @@ func mainFolder(root string) string {
 var reposRoot string
 
 // Recognize historical replay copies even when the original Git remote is gone.
-func selfWork(root string) error {
-	if _, err := os.Stat(filepath.Join(root, "qualification-gate", "src", "go.mod")); os.IsNotExist(err) {
+func selfWork(root string, workspaces ...Workspace) error {
+	gateSource := func(dir string) bool {
+		return isFile(filepath.Join(dir, "cli.go")) && isFile(filepath.Join(dir, "stages.go")) &&
+			strings.TrimSpace(strings.SplitN(readText(filepath.Join(dir, "go.mod")), "\n", 2)[0]) == "module gate"
+	}
+	if !isFile(filepath.Join(root, "qualification-gate", "src", "go.mod")) && !gateSource(root) &&
+		!slices.ContainsFunc(workspaces, func(ws Workspace) bool { return ws.Kind == "go" && gateSource(filepath.Join(root, ws.Dir)) }) {
 		return nil
 	}
 	const workflow = "bogusyogi/rustright/.github/workflows/consolidated-gate-qualification.yml@"
@@ -51,8 +56,8 @@ func selfWork(root string) error {
 }
 
 // Only the canonical checkout on a desktop can build. Runners without the desktop root are exempt (24 December 2026).
-func notBuiltHere(root string) error {
-	if err := selfWork(root); err != nil {
+func notBuiltHere(root string, workspaces ...Workspace) error {
+	if err := selfWork(root, workspaces...); err != nil {
 		return err
 	}
 	if _, err := sharedRoot(); err != nil {

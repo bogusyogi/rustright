@@ -106,5 +106,7 @@ again for up to a second, because Windows refuses to replace an open file.
 
 ## Tests
 
-`gate build . --workspace qualification-gate-src` runs the unit tests and `./e2e`, which builds the gate and runs each
-journey of the stage contract against real git repositories and real Cargo in an isolated home.
+Use `gate remote . --commit <pushed-sha>` for Gate. Hosted Linux builds the
+executables, unit tests, journeys & helpers. Linux, macOS & Windows execute
+the native suites against fixture repositories with real Git & Cargo. No
+local self-build, test or replay is supported. See [release evidence](../RELEASING.md).

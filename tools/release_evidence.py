@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import struct
+import tarfile
+import zipfile
 import subprocess
 
 HEX40 = re.compile(r"[0-9a-f]{40}")
@@ -153,3 +155,17 @@ def binary_target(path, target, commit):
         offset = struct.unpack_from("<I", data, 60)[0]
         require(offset + 6 <= len(data) and data[offset:offset+4] == b"PE\0\0"
                 and struct.unpack_from("<H", data, offset+4)[0] == 0x8664, "wrong PE architecture")
+
+def verify_archive(path, target, expected):
+    """Compare the sole program in the packed release with its signing output."""
+    if target.startswith('windows'):
+        with zipfile.ZipFile(path) as archive:
+            require(sorted(archive.namelist()) == ['./bin/', './bin/gate.exe'], 'unexpected Windows archive')
+            actual = sha(archive.read('./bin/gate.exe'))
+    else:
+        with tarfile.open(path, 'r:gz') as archive:
+            entries = archive.getmembers()
+            require(len(entries) == 2 and entries[0].isdir() and entries[0].name == 'bin'
+                    and entries[1].isfile() and entries[1].name == 'bin/gate', 'unexpected Gate archive')
+            actual = sha(archive.extractfile(entries[1]).read())
+    require(actual == expected, f'wrong packed executable for {target}')
