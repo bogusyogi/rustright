@@ -13,6 +13,7 @@ func TestStdCodeCandidatePreservesDetectorDecisions(t *testing.T) {
 	}{
 		{stdTarget, "let path = target/release/app", true}, {stdTarget, "// target/release/app", false}, {stdTarget, "/* target/debug */\ntarget/release/app", true},
 		{suiteOldRust, `#[cfg(feature = "qa-native")]`, true}, {suiteOldRust, "// rightkit_qa::run()", false},
+		{suiteOldRust, `#![cfg(feature = "qa-native")]`, true}, {suiteOldRust, "# rightkit_qa::run()", false},
 		{suiteOldCommand, "right-release journeys-build", true}, {suiteOldCommand, "# right-release journeys-build", false},
 		{stdBespoke, "Azure.CodeSigning", true}, {stdBespoke, "/* XCRUN notarytool */", false},
 	} {

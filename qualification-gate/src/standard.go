@@ -405,7 +405,8 @@ func stdCode(text string, re *regexp.Regexp) bool {
 				break
 			}
 		}
-		if inBlock || strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") || strings.HasPrefix(code, "::") || strings.HasPrefix(strings.ToLower(code), "rem ") {
+		rustAttribute := re == suiteOldRust && (strings.HasPrefix(code, "#[") || strings.HasPrefix(code, "#!["))
+		if inBlock || strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") && !rustAttribute || strings.HasPrefix(code, "::") || strings.HasPrefix(strings.ToLower(code), "rem ") {
 			continue
 		}
 		for _, name := range []string{"CARGO_TARGET_DIR", "GATE_TARGET_DIR"} {

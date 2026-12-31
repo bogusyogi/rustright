@@ -90,7 +90,11 @@ func TestJourneyGCA18FailedTestCompileStaysOneRequest(t *testing.T) {
 	if len(tests) != 1 || !strings.Contains(tests[0], "-p "+bad+" ") || !strings.Contains(tests[0], "-p "+good+" ") || !strings.Contains(tests[0], "-p "+top+" ") {
 		t.Fatalf("GC-A18: failed test compile was retried or split: %v", tests)
 	}
-	if !strings.Contains(fmt.Sprint(at(doc, "build", "workspaces", bad, "steps")), "GC-A18 test compile sentinel") || at(doc, "build", "workspaces", bad, "status") != "fail" || at(doc, "build", "status") == "pass" || at(doc, "status") == "pass" {
-		t.Fatalf("GC-A18: failed test compile produced green aggregate: %v", doc)
+	steps := fmt.Sprint(at(doc, "build", "workspaces", bad, "steps"))
+	diagnostic := strings.Contains(steps, "GC-A18 test compile sentinel")
+	status := at(doc, "build", "workspaces", bad, "status")
+	if !diagnostic || status != "fail" || at(doc, "build", "status") == "pass" || at(doc, "status") == "pass" {
+		t.Fatalf("GC-A18: test compile diagnostic=%t blocked=%t member=%v build=%v aggregate=%v steps=%s",
+			diagnostic, strings.Contains(steps, "blocked"), status, at(doc, "build", "status"), at(doc, "status"), steps)
 	}
 }
