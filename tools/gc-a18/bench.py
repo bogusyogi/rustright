@@ -43,10 +43,10 @@ def phase_summary(records):
     for phase in sorted({r['phase'] for r in records}):
         all_rows=[r for r in records if r['phase']==phase]
         a=[r for r in all_rows if r['seconds'] is not None]
-        units=[name for r in a for name in r['compiled']]
+        units=[name for r in all_rows for name in r['compiled']]
         out[phase]=dict(completions=len(a),logs=len(all_rows),
            cargo_s=round(sum(r['seconds'] for r in a),3) if a else None,
-           compile_lines=len(units),distinct=len(set(units)),fresh=sum(r['fresh'] for r in a))
+           compile_lines=len(units),distinct=len(set(units)),fresh=sum(r['fresh'] for r in all_rows))
     return out
 
 def safe(text):
@@ -76,7 +76,7 @@ def main():
         x['elapsed_s']=round(time.monotonic()-started,3)
         summary['observations'].append(x)
         save(out/'measurements.json',summary)
-        print(json.dumps(x),flush=True)
+        print(json.dumps({k:v for k,v in x.items() if k not in ('steps','test_outcomes','verdicts','step_seconds')}),flush=True)
         with (out/'summary.md').open('a',encoding='utf8') as f:
             f.write('- '+x['name']+' '+x['status']+' · '+str(x['wall_s'])+'s wall · '+str(x.get('work_s','—'))+'s work · '+str(x.get('queue_s','—'))+'s queued\n')
     def call(name,op,selectors):
@@ -139,12 +139,15 @@ def main():
                              test_step_s=round(sum((row.get('test_seconds') or {}).values()),3),ledger=row['status'])
             spaces=(doc.get('build') or {}).get('workspaces') or {}
             x['verdicts']={safe(k):safe(v.get('status')) for k,v in spaces.items()}
+            x['steps']={safe(k):[{'name':safe(s.get('name')),'status':safe(s.get('status')),'seconds':s.get('seconds')} for s in v.get('steps',[])] for k,v in spaces.items()}
+            x['test_outcomes']=[[safe(r.get('workspace')),safe(r.get('status')),r.get('seconds')] for r in (doc.get('test') or {}).get('outcomes',[])]
             x['test_counts']=dict(collections.Counter(safe(r.get('status')) for r in (doc.get('test') or {}).get('outcomes',[])))
             x['failed_steps']={safe(k):[[safe(s.get('name')),safe(s.get('status'))] for s in v.get('steps',[]) if s.get('status') in ('fail','cancelled','timeout')] for k,v in spaces.items() if v.get('status')!='pass'}
             x['complete']=bool(rid) and doc.get('status') in ('pass','complete') and set(spaces)==set(selectors) and all(v.get('status')=='pass' for v in spaces.values()) and x.get('ledger')=='pass'
             x['under_600']=x['complete'] and x['work_s']<600 and proc.returncode==0
         record(x)
         return proc.returncode or int(x['status'] not in ('pass','complete') or not x.get('complete',True) or not x.get('under_600',True))
+    print('Inputs',summary['platform'],summary['arch'],summary['cores'],summary['restored'] or 'no compiler cache restored',flush=True)
     for name,op,selection in [('locked-fetch','fetch',ws[:1]),('preflight','preflight',ws),
                               ('first','build',ws),('stored','stored',ws)]:
         result=call(name,op,selection)
