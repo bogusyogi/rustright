@@ -1,10 +1,10 @@
-env = ["GATE_RELEASE_TARGET"]
+env = ["GATE_RELEASE_TARGET", "GATE_QUALIFICATION_PATTERN"]
 # The gate's own step list. Native manifests give the rest.
 exclude = ["qualification-gate/fixture-app", "qualification-gate/sample-app"]
 
 [workspace.qualification-gate-src]
 toolchain = "go1.27.5"
-timeout_s = 3600
+timeout_s = 600
 extra_reads = ["qualification-gate/sample-app"]
 # The gate's own binary, built and stored by the gate, stamped with the commit; signing stays in RightKit’s Go release tools.
 build = [
@@ -15,8 +15,8 @@ tests = [
   "go vet ./...",
   # -count=1: the gate stores results itself. To cache one, Go looks again at every file the tests touched: 10 minutes of a Dell run.
   # All packages at once. The journeys build the gate themselves: Go's test cache does not see that its source changed.
-  # The limit covers the wait too: the journeys that compile Rust take their turn in the machine's one line, behind the apps' builds.
-  "go test -v -count=1 -timeout=58m ./...",
+  # Keep the full local suite. Hosted qualification distributes whole journeys across runners.
+  "go test -v -count=1 -timeout=9m50s ./...",
 ]
 
 [ci]
@@ -33,3 +33,36 @@ systems = ["macos"]
 extra_reads = ["qualification-gate/src", "qualification-gate/sample-app"]
 build = [{ cmd = 'sh build.sh "$GATE_COMMIT"', outputs = ["gate"] }]
 tests = ['test -s "$GATE_TARGET_DIR/gate"']
+
+# CI scopes stay distinct from the full local release receipt.
+
+[workspace.qualification-gate-unit]
+dir = "qualification-gate/src"
+kind = "go"
+toolchain = "go1.27.5"
+timeout_s = 600
+extra_reads = ["qualification-gate/sample-app"]
+build = [
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/gate\" .", outputs = ["gate"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },
+]
+tests = [
+  "go vet ./...",
+  "go test -count=1 -timeout=9m . ./internal/...",
+]
+
+[workspace.qualification-gate-journeys]
+dir = "qualification-gate/src"
+kind = "go"
+toolchain = "go1.27.5"
+timeout_s = 600
+extra_reads = ["qualification-gate/sample-app"]
+build = [
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/gate\" .", outputs = ["gate"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },
+]
+tests = [
+  "go test -count=1 -list=. ./e2e",
+  { systems = ["macos", "linux"], cmd = 'go test -v -count=1 -timeout=9m -run "$GATE_QUALIFICATION_PATTERN" ./e2e' },
+  { systems = ["windows"], cmd = 'go test -v -count=1 -timeout=9m -run "%GATE_QUALIFICATION_PATTERN%" ./e2e' },
+]
