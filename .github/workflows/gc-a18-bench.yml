@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · 59a54466 · 22 probes, retained test fixture lookup"
+run-name: "GC-A18 · 748e7853 · 22 probes, retained test fixture lookup"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -18,7 +18,7 @@ jobs:
       run:
         shell: bash
     env:
-      GATE_SOURCE: 59a544661c030f545228383f9939f7e6a6c61add
+      GATE_SOURCE: 748e7853e3dc25c120fa25a9133bd48173280121
       GATE_BEFORE: a401150eb8b47acf0be69a619b7fac26a88facca
       CASE: ${{ matrix.suite }}
       RK_GATE_VERSION: 0.6.45

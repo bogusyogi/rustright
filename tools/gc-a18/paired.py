@@ -75,7 +75,7 @@ def collect(role):
     diagnostics += re.findall(r'ancestor comparison allocated [0-9 ]+times for [0-9]+ paths|marker scan allocated [0-9 ]+times for [0-9]+ ordinary lines|lost inferred test|lost workspace input|detector skipped|rem comment was counted|lost a sibling or retained a child',logs)
     diagnostics += re.findall(r'shared manifest added [0-9 ]+allocations for [0-9]+ paths|unselected inputs|transitive inputs|obsolete inputs|edited inputs',logs)
     diagnostics += re.findall(r'(?m)shared_paths_test\.go:\d+: [\w .,;:\[\]"/=-]{1,170}',logs)
-    diagnostics += re.findall(r'retained launch lost sibling extension|modified program was accepted|retained launch name|unexpected retained launch result|cannot prepare retained test executable',logs)
+    diagnostics += re.findall(r'retained launch lost sibling extension|retained program failed with exit \d+|retained launch missed native peer|unsupported Cargo test arguments|no test executable|modified program was accepted|retained launch name|unexpected retained launch result|cannot prepare retained test executable',logs)
     evidence = dict(diagnostics=diagnostics, run=rid, bootstrap=version['commit'], commit=head, tree=git('rev-parse', 'HEAD:'+SRC), role=role,
                     source=os.environ['GATE_SOURCE' if role=='after' else 'GATE_'+role.upper()],
                     results=results, samples=samples, wall_s=elapsed, exit=done.returncode,
