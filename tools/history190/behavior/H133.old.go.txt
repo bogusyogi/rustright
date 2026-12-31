@@ -1,0 +1,82 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func h133Git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	c := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := c.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestH133(t *testing.T) {
+	repo := t.TempDir()
+	h133Git(t, repo, "init", "-q")
+	h133Git(t, repo, "config", "user.name", "Gate probe")
+	h133Git(t, repo, "config", "user.email", "gate@example.invalid")
+	h133Git(t, repo, "config", "core.trustctime", "false")
+	h133Git(t, repo, "config", "core.checkStat", "minimal")
+	file := filepath.Join(repo, "same.txt")
+	if err := os.WriteFile(file, []byte("one\n"), 0o644); err != nil {
+		t.Fatal("initial file: ", err)
+	}
+	past := time.Now().Add(-10 * time.Minute).Truncate(time.Second)
+	if err := os.Chtimes(file, past, past); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := os.Stat(file)
+	if err != nil {
+		t.Fatal("initial stat: ", err)
+	}
+	initialStamp := initial.ModTime()
+	h133Git(t, repo, "add", "same.txt")
+	h133Git(t, repo, "commit", "-qm", "initial")
+	stamp := initialStamp
+	index := filepath.Join(repo, ".git", "index")
+	if err := os.Chtimes(file, stamp, stamp); err != nil {
+		t.Fatal("initial timestamp: ", err)
+	}
+	if err := os.Chtimes(index, stamp, stamp); err != nil {
+		t.Fatal("index timestamp: ", err)
+	}
+	if err := os.WriteFile(file, []byte("two\n"), 0o644); err != nil {
+		t.Fatal("edited file: ", err)
+	}
+	// Git's index stat cache uses second-resolution timestamps. Make the
+	// changed file look unchanged to the old index while keeping its bytes new.
+	if err := os.Chtimes(file, stamp, stamp); err != nil {
+		t.Fatal("timestamp: ", err)
+	}
+	blob := h133Git(t, repo, "hash-object", "-w", "same.txt")
+	line := h133Git(t, repo, "ls-tree", "HEAD", "--", "same.txt")
+	fields := strings.Fields(line)
+	if len(fields) != 4 {
+		t.Fatal("unexpected tree entry: ", line)
+	}
+	entry := fields[0] + " " + fields[1] + " " + blob + "\t" + fields[3] + "\n"
+	var want string
+	cmd := exec.Command("git", "-C", repo, "mktree")
+	cmd.Stdin = strings.NewReader(entry)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal("expected tree: ", err)
+	}
+	want = strings.TrimSpace(string(out))
+	got, err := diskTree(repo)
+	if err != nil {
+		t.Fatal("disk tree: ", err)
+	}
+	if got != want {
+		t.Fatalf("H133: same-second edit was missed: got %s want %s", got, want)
+	}
+}

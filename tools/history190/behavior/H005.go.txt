@@ -1,0 +1,34 @@
+package e2e_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestH005(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hold")
+	released := make(chan struct{})
+	if !t.Run("real sharing violation", func(t *testing.T) {
+		b := &envBox{t: t}
+		b.held(path)
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err == nil {
+			f.Close()
+			t.Fatal("delete was not blocked")
+		}
+		go func() { time.Sleep(400 * time.Millisecond); f.Close(); close(released) }()
+	}) {
+		return
+	}
+	<-released
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("H005: cleanup silently left the held file after a sharing violation")
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,31 @@
+//go:build windows
+
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestH178a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	dir := noCargoDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("PATHEXT", ".EXE")
+	for _, tool := range []string{"cargo", "rustc"} {
+		path, err := exec.LookPath(tool + ".exe")
+		if err != nil {
+			if _, e := os.Stat(filepath.Join(dir, tool+".cmd")); e == nil {
+				t.Errorf("H178a: native lookup passed over %s.cmd", tool)
+				continue
+			}
+			t.Fatal(err)
+		}
+		if !strings.EqualFold(path, filepath.Join(dir, tool+".exe")) {
+			t.Fatal(path)
+		}
+	}
+}

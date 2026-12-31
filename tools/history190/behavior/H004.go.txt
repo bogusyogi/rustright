@@ -1,0 +1,50 @@
+package e2e_test
+
+import (
+    "os"
+    "path/filepath"
+    "runtime"
+    "slices"
+    "strings"
+    "testing"
+    "time"
+)
+
+func TestH004(t *testing.T) {
+    j := newJourney(t)
+    // Start from a clean journey and commit the plan: this is the same
+    // installed-entrypoint setup used by the historical end-to-end case.
+    j.clear()
+    standardStub(j.write)
+    compile := func(id string, slow ...string) string {
+        steps := append(append([]string{j.note(id + "-start")}, slow...), j.note(id+"-end"), stepCmd("pass", "cargo test --release"))
+        return strings.Join(steps, " && ")
+    }
+    part := func(id, kind string, build []string, test string) map[string]any {
+        return map[string]any{"id": id, "dir": ".", "kind": kind, "reads": []string{"src.txt"}, "b": []string{stepCmd("pass")}, "build": build, "tests": []string{test}}
+    }
+    j.write("src.txt", "early")
+    j.plan(planOf(nil,
+        part("a", "cargo", []string{compile("a-compile")}, j.note("a-test")),
+        part("b", "cargo", []string{compile("b-compile", stepCmd("sleep", "4"))}, j.note("b-test-start")+" && "+stepCmd("sleep", "2")+" && "+j.note("b-test-end")),
+        part("c", "node", []string{j.note("c-build")}, j.note("c-test"))))
+    j.write(".gate.toml", "parallel_tests = true\n"+readText(t, filepath.Join(j.repo, ".gate.toml")))
+    j.commit("tests beside compiles")
+    _ = os.WriteFile(j.ledger, nil, 0o644)
+    // Own the Gate process so timeout cleanup cannot leave a scheduler behind
+    // and block the next historical replay on the machine-wide compile lane.
+    r := j.start(j.repo, "build", "--workspace", "a", "--workspace", "b", "--workspace", "c")
+    select {
+    case <-r.ended:
+        if code := r.cmd.ProcessState.ExitCode(); code != 0 {
+            t.Fatalf("fixture build failed with exit %d: %s%s", code, r.out(), r.err())
+        }
+    case <-time.After(hangGuard):
+        _ = r.cmd.Process.Kill()
+        t.Fatalf("fixture exceeded the queue wait guard: %s%s", r.out(), r.err())
+    }
+    ran := strings.Split(j.noted(), ",")
+    in := func(a, b string) bool { x, y := slices.Index(ran, a), slices.Index(ran, b); return x >= 0 && x < y }
+    if runtime.NumCPU() >= 3 && !in("a-test", "b-compile-end") { t.Fatalf("H004: test waited for later compile: %v", ran) }
+    if !in("a-compile-end", "a-test") || !in("b-compile-end", "b-test-start") || !in("b-test-end", "c-build") { t.Fatalf("H004: invalid execution order: %v", ran) }
+}

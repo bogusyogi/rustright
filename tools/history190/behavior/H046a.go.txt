@@ -1,0 +1,9 @@
+package main
+
+import "testing"
+
+func TestH046a(t *testing.T) {
+	if !t.Run("test compile yields after its wait limit", TestACompileOfTestsWaitsNoLongerThanItsLimit) {
+		t.Fatal("H046a: test compile waited indefinitely behind later work")
+	}
+}

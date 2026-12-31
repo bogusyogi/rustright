@@ -1,0 +1,26 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestH189a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	cargoHome := t.TempDir()
+	t.Setenv("CARGO_HOME", cargoHome)
+	ensureHome()
+	if err := os.WriteFile(filepath.Join(cargoHome, "config.toml"), []byte("[target.x86_64-pc-windows-msvc]\nlinker = \"lld-link.exe\"\n"), 0o644); err != nil {
+		t.Fatalf("H189a: write Cargo config: %v", err)
+	}
+	want := digestOf((&Config{}).contextFor(".", "", true))
+	link := filepath.Join(t.TempDir(), "cargo-home-link")
+	if err := os.Symlink(cargoHome, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	t.Setenv("CARGO_HOME", link)
+	if got := digestOf((&Config{}).contextFor(".", "", true)); got != want {
+		t.Fatalf("H189a: Cargo home alias changed machine key from %q to %q", want, got)
+	}
+}

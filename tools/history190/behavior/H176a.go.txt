@@ -1,0 +1,41 @@
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestH176a(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	for trial := 0; trial < 12; trial++ {
+		holder, first, last := laneLock(), laneLock(), laneLock()
+		if !holder.acquire() { t.Fatal("H176a: fresh compile lane was already held") }
+		firstDone, lastDone := make(chan string, 1), make(chan string, 1)
+		go func() { firstDone <- takeLane(first, M{"deadline": now() + 10}) }()
+		// The old polling waiter has just tried and sleeps for 200 ms. Letting the
+		// later waiter ask immediately after release exposes its non-FIFO admission.
+		time.Sleep(160 * time.Millisecond)
+		holder.release()
+		go func() { lastDone <- takeLane(last, M{"deadline": now() + 10}) }()
+		select {
+		case why := <-lastDone:
+			if why == "" {
+				last.release()
+				<-firstDone
+				first.release()
+				t.Fatalf("H176a: later arrival bypassed first compile waiter (trial %d)", trial)
+			}
+		case why := <-firstDone:
+			if why != "" { t.Fatalf("H176a: first arrival could not enter: %s", why) }
+			first.release()
+			select {
+			case why := <-lastDone:
+				if why != "" { t.Fatalf("H176a: later arrival could not enter: %s", why) }
+				last.release()
+			case <-time.After(5 * time.Second):
+				t.Fatal("H176a: FIFO successor never entered")
+			}
+		}
+	}
+}

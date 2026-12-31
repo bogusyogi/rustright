@@ -1,0 +1,111 @@
+package e2e_test
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"strings"
+)
+
+func nativeCargoCallsH032(t *testing.T, b *envBox) string {
+	t.Helper()
+	real, err := exec.LookPath("cargo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(b.tmp, "cargo-native-shim")
+	calls := filepath.Join(b.tmp, "cargo-calls.log")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	source, shim := filepath.Join(dir, "main.go"), filepath.Join(dir, "cargo"+exeExt)
+	body := `package main
+
+import (
+    "os"
+    "os/exec"
+    "path/filepath"
+    "strings"
+)
+
+const calls = %s
+const realCargo = %s
+
+func main() {
+    f, _ := os.OpenFile(calls, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+    if f != nil {
+        _, _ = f.WriteString(os.Getenv("CARGO_TARGET_DIR") + "|" + os.Getenv("CARGO_BUILD_BUILD_DIR") + "|" + strings.Join(os.Args[1:], " ") + "\n")
+        _ = f.Close()
+    }
+    if raw, err := os.ReadFile(filepath.Join(filepath.Dir(os.Args[0]), "edits.txt")); err == nil && strings.HasPrefix(strings.Join(os.Args[1:], " "), "build ") {
+        file := string(raw)
+        text := "as it was\n"
+        if strings.Contains(strings.Join(os.Args[1:], " "), "--keep-going") { text = "edited\n" }
+        _ = os.WriteFile(file, []byte(text), 0644)
+    }
+    c := exec.Command(realCargo, os.Args[1:]...)
+    c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+    if err := c.Run(); err != nil {
+        if e, ok := err.(*exec.ExitError); ok { os.Exit(e.ExitCode()) }
+        os.Exit(1)
+    }
+}
+`
+	body = fmt.Sprintf(body, strconv.Quote(calls), strconv.Quote(real))
+	if err := os.WriteFile(source, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "build", "-trimpath", "-o", shim, source)
+	cmd.Env = os.Environ()
+	if raw, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("native Cargo shim build: %v\n%s", err, raw)
+	}
+	b.env["PATH"] = dir + string(os.PathListSeparator) + b.env["PATH"]
+	return calls
+}
+
+func TestH032(t *testing.T) {
+ requireCargo(t)
+ j := newJourney(t)
+	names := []string{"many_bad", "many_gated", "many_plain", "many_shared", "many_tool", "many_top"}
+	list, asked := "", []string{"build"}
+	for _, name := range names {
+		id, deps := j.ownCrate(name), ""
+		list, asked = list+", \""+name+"\"", append(asked, "--workspace", id)
+		if on := map[string]string{"many_top": "many_bad", "many_gated": "many_shared", "many_plain": "many_shared"}[name]; on != "" {
+			deps = "\n[dependencies]\n" + j.ownCrate(on) + " = { path = \"../" + on + "\"" + either(name == "many_gated", ", features = [\"extra\"]", "") + " }\n"
+		}
+		j.write(name+"/Cargo.toml", crate(id)+either(name == "many_gated", "\n[features]\nmore = []\n", either(name == "many_shared", "\n[features]\nextra = []\n", ""))+deps)
+	}
+	tool := j.ownCrate("many_tool")
+	// lib is a crate's library with a test and a doc test of its own; n makes its files new.
+	lib := func(name, n, more string) {
+		j.write(name+"/src/lib.rs", "/// ```\n/// assert_eq!("+j.ownCrate(name)+"::one(), "+n+");\n/// ```\npub fn one() -> u32 {\n    "+n+"\n}\n"+more+
+			"\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn is_"+name+"() {\n        assert_eq!(super::one(), "+n+");\n    }\n}\n")
+	}
+	const extra = "\n#[cfg(feature = \"extra\")]\npub fn extra() -> u32 {\n    9\n}\n"
+	all := func(n string) {
+		for _, name := range names {
+			lib(name, n, either(name == "many_shared", extra, ""))
+		}
+	}
+	j.write("many_tool/src/main.rs", "fn main() {\n    println!(\"{}\", "+tool+"::one());\n}\n")
+	j.write("many_tool/tests/runs.rs", "#[test]\nfn its_program_runs() {\n    let program = env!(\"CARGO_BIN_EXE_"+tool+"\");\n    let out = std::process::Command::new(program).output().unwrap();\n"+
+		"    let said = String::from_utf8_lossy(&out.stdout);\n    assert_eq!(said.trim(), "+tool+"::one().to_string());\n}\n")
+	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = ["+list[2:]+"]\n"+release)
+	ownPin := pin + "# " + filepath.Base(j.tmp) + "\n" // no other run has asked rustup for it
+	j.write("rust-toolchain.toml", ownPin)
+	j.write(".gitignore", "target/\n")
+	j.write(".gate.toml", "doc_tests = true\n[workspace."+j.ownCrate("many_gated")+"]\nfeatures = \"more\"\n")
+	all("1")
+	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
+ calls := nativeCargoCallsH032(t,j.envBox)
+ j.ask(0,asked...)
+ for _,line:=range strings.Split(readText(t,calls),"\n") {
+    if strings.Contains(line,"|build ") && strings.Contains(line,"-p "+j.ownCrate("many_bad")) && strings.Contains(line,"-p "+j.ownCrate("many_top")) {return}
+ }
+ t.Fatalf("H032: dependency and consumer built separately: %s",readText(t,calls))
+}

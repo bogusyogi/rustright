@@ -1,0 +1,54 @@
+package main
+
+import (
+	"io"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func h171CLI(args ...string) (int, string) {
+	oldOut, oldErr := os.Stdout, os.Stderr
+	rOut, wOut, err := os.Pipe()
+	if err != nil { panic(err) }
+	rErr, wErr, err := os.Pipe()
+	if err != nil { panic(err) }
+	os.Stdout, os.Stderr = wOut, wErr
+	code := cliMain(args)
+	_ = wOut.Close(); _ = wErr.Close()
+	os.Stdout, os.Stderr = oldOut, oldErr
+	out, _ := io.ReadAll(rOut); errOut, _ := io.ReadAll(rErr)
+	_ = rOut.Close(); _ = rErr.Close()
+	return code, string(out) + string(errOut)
+}
+
+func TestH171(t *testing.T) {
+	oldStop := stopping.Load()
+	t.Cleanup(func() { stopping.Store(oldStop) })
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write(".gate.toml", "[[check]]\nid = \"ok\"\ncmd = \"echo ok\"\nreads = [\".gate.toml\"]\n")
+	sha := r.commit()
+	rkey, err := repoKey(r.dir)
+	if err != nil { t.Fatal(err) }
+	buildLock := &OsLock{path: p("builds", rkey, "stage.lock")}
+	if !buildLock.acquire() { t.Fatal("H171: could not hold build lock") }
+	defer buildLock.release()
+	result := make(chan struct{ code int; said string }, 1)
+	go func() {
+		code, said := h171CLI("preflight", r.dir, "--commit", sha, "--json")
+		result <- struct{ code int; said string }{code, said}
+	}()
+	select {
+	case got := <-result:
+		if got.code != exitOK || strings.Contains(got.said, "another run of this repository did not end") {
+			t.Fatalf("H171: preflight failed beside held build lock: exit=%d output=%s", got.code, got.said)
+		}
+	case <-time.After(3 * time.Second):
+		stopping.Store(true)
+		got := <-result
+		t.Fatalf("H171: preflight waited on build lock: exit=%d output=%s", got.code, got.said)
+	}
+}

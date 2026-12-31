@@ -1,0 +1,9 @@
+package main
+
+import "testing"
+
+func TestH048a(t *testing.T) {
+	if !t.Run("PID reuse cleanup", TestALeftoverIsEndedOnlyWhenItsRunIsProvenDead) {
+		t.Fatal("H048a: cleanup ended or retained a run without proving PID ownership")
+	}
+}

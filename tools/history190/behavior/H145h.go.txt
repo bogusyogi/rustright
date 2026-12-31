@@ -1,0 +1,16 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestH145h(t *testing.T) {
+	r := stdApp(t)
+	// Same TOML written by a Windows editor: standard must judge it as the same policy.
+	r.write("app/Cargo.toml", "[workspace]\r\nmembers = ['crates/core']\r\n[profile.release]\r\nstrip = 'symbols'\r\n")
+	r.write("rust-toolchain.toml", "[toolchain]\r\nchannel = '1.100.1'\r\ncomponents = ['rustfmt', 'clippy']\r\n")
+	if got, lines := stdBroken(t, r); got != "[]" {
+		t.Fatalf("H145h: CRLF/single-quoted policy was misread: %s\n%s", got, strings.Join(lines, "\n"))
+	}
+}

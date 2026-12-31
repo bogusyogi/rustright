@@ -1,0 +1,10 @@
+package main
+
+import "testing"
+
+func TestH145i(t *testing.T) {
+	r := newRepo(t)
+	r.write("web/tauri.conf.json", `{"bundle":{"macOS":{"minimumSystemVersion":"14.0"}}}`)
+	sha := r.commit()
+	if got := minimumMacOS(r.dir, sha, "web"); got != "14.0" { t.Fatalf("H145i: minimum macOS target was %q", got) }
+}

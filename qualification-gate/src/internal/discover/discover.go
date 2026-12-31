@@ -85,14 +85,15 @@ type document struct {
 }
 
 type finder struct {
-	files map[string]bool
-	read  func(string) string
-	dirs  map[string]bool // every folder that holds a committed file
-	cfg   *gateConfig
-	used  map[string]bool
-	all   []string            // every committed file, sorted
-	names map[string][]string // a crate's named files (named), once
-	apps  map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
+	files   map[string]bool
+	read    func(string) string
+	dirs    map[string]bool // every folder that holds a committed file
+	cfg     *gateConfig
+	used    map[string]bool
+	all     []string            // every committed file, sorted
+	sources map[string][]string // Rust files by owning manifest
+	names   map[string][]string // a crate's named files (named), once
+	apps    map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
 
 	installs []any // what the lints need installed first (lintChecks)
 	unread   error // a file that says what to build and could not be read: the repository is refused
@@ -280,10 +281,18 @@ func relative(from, to string) string {
 func collapse(reads []string) []string {
 	slices.Sort(reads)
 	var out []string
-	for _, r := range slices.Compact(reads) {
-		if r == "" || r == "." || slices.ContainsFunc(out, func(o string) bool { return strings.HasPrefix(r, o+"/") }) {
+	seen := make(map[string]bool, len(reads))
+next:
+	for _, r := range reads {
+		if r == "" || r == "." || seen[r] {
 			continue
 		}
+		for i := range r {
+			if r[i] == '/' && seen[r[:i]] {
+				continue next
+			}
+		}
+		seen[r] = true
 		out = append(out, r)
 	}
 	return out
@@ -502,12 +511,7 @@ func (f *finder) scriptWorkspace(ws *outWS, over *wsConf) error {
 			return strings.HasPrefix(n, ".") || n == "docs" || n == "target" || n == "node_modules" || strings.HasSuffix(n, ".md")
 		})
 	}
-	if isGo {
-		reads = append(reads, over.extraReads...)
-	} else {
-		reads = append(over.extraReads, reads...)
-	}
-	if ws.Reads = collapse(reads); len(ws.Reads) == 0 {
+	if ws.Reads = collapse(append(reads, over.extraReads...)); len(ws.Reads) == 0 {
 		return fmt.Errorf("%s", either(isGo, "it names nothing to read", "a Node workspace at the repository's root names its 'extra_reads'"))
 	}
 	ws.Setup, ws.B, ws.Build = stage(over, "setup", nil), stage(over, "b", nil), stage(over, "build", nil)

@@ -1,0 +1,20 @@
+package main
+
+import (
+    "os"
+    "os/exec"
+    "path/filepath"
+    "testing"
+)
+
+func mustOutput(t *testing.T, dir string, args ...string) []byte { t.Helper(); c:=exec.Command("git",args...); c.Dir=dir; out,err:=c.Output(); if err!=nil{t.Fatal(err)}; return out }
+func stringsTrim(s string) string { for len(s)>0 && (s[len(s)-1]=='\n' || s[len(s)-1]=='\r') { s=s[:len(s)-1] }; return s }
+
+func TestH031(t *testing.T) {
+    dir := t.TempDir(); run := func(args ...string) { c:=exec.Command("git",args...); c.Dir=dir; if out,err:=c.CombinedOutput(); err!=nil { t.Fatalf("H031: git: %v %s",err,out) } }; write:=func(n,b string){p:=filepath.Join(dir,n); _=os.MkdirAll(filepath.Dir(p),0755); if err:=os.WriteFile(p,[]byte(b),0644);err!=nil{t.Fatal(err)}}
+    run("init","-q"); run("config","user.email","gate@example.invalid"); run("config","user.name","Gate"); write("Cargo.toml","[workspace]\nmembers=[\"a\"]\n"); write("Cargo.lock","version = 3\n"); write("a/Cargo.toml","[package]\nname=\"a\"\nversion=\"0.1.0\"\n"); write("a/src/lib.rs","pub fn f() {}\n"); run("add","."); run("commit","-qm","fixture"); sha:=stringsTrim(string(mustOutput(t,dir,"rev-parse","HEAD")))
+    cfg,_,err:=resolveConfig(dir,sha); if err!=nil{t.Fatal(err)}; var ws *Workspace; for i:=range cfg.Workspaces {if cfg.Workspaces[i].ID=="a"{ws=&cfg.Workspaces[i]}}; if ws==nil{t.Fatal("H031: workspace not discovered")}
+    ws.B=[]Step{{Cmd:"cargo clippy -p a --all-targets --no-deps --locked --release -- -D warnings"},{Cmd:"cargo test -p a --locked --release --no-run --lib --bins --tests"}}; ws.Build=[]Step{{Cmd:"cargo build -p b --locked --release"}}
+    jobs:=[]M{{}}; (&stageRun{repo:dir,sha:sha,cfg:cfg}).compileTogether("build",[]*Workspace{ws},jobs)
+    if shared,_:=jobs[0]["together"].([]*together); len(shared)>0 { t.Fatal("H031: incompatible lint/build selections were grouped") }
+}

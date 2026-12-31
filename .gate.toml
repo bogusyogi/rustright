@@ -73,3 +73,19 @@ tests = [
   { systems = ["macos", "linux"], cmd = 'go test -v -count=1 -timeout=9m -run "$GATE_QUALIFICATION_PATTERN" ./e2e' },
   { systems = ["windows"], cmd = 'go test -v -count=1 -timeout=9m -run "%GATE_QUALIFICATION_PATTERN%" ./e2e' },
 ]
+
+# Supplemental history probes run on their own hosted checkout.
+[workspace.qualification-gate-history]
+dir = "qualification-gate/src"
+kind = "go"
+toolchain = "go1.27.5"
+timeout_s = 600
+extra_reads = ["qualification-gate/sample-app"]
+build = [
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/gate\" .", outputs = ["gate"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },
+]
+tests = [
+  { systems = ["macos", "linux"], cmd = 'go test -v -count=1 -timeout=9m -run "$GATE_QUALIFICATION_PATTERN" . ./internal/discover ./e2e' },
+  { systems = ["windows"], cmd = 'go test -v -count=1 -timeout=9m -run "%GATE_QUALIFICATION_PATTERN%" . ./internal/discover ./e2e' },
+]

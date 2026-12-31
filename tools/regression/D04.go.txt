@@ -1,0 +1,97 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"sync"
+	"testing"
+)
+
+func captureReplayD04(t *testing.T, args ...string) (int, M) {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	data := make(chan []byte, 1)
+	go func() { b, _ := io.ReadAll(r); data <- b }()
+	code := cliMain(args)
+	_ = w.Close()
+	os.Stdout = old
+	raw := <-data
+	_ = r.Close()
+	leaveLane()
+	if held != nil {
+		held.leave()
+		held = nil
+	}
+	var doc M
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("invalid Gate JSON: %v", err)
+		}
+	}
+	return code, doc
+}
+
+// A sealed package remains usable when only Gate's own binary digest changes.
+func TestReplayD04(t *testing.T) {
+	replayStart(t)
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	oldRepos, oldOwn := reposRoot, ownDigest
+	reposRoot = "any"
+	digest := "gate-binary-0.6.43"
+	ownDigest = func() string { return digest }
+	t.Cleanup(func() {
+		reposRoot, ownDigest = oldRepos, oldOwn
+		leaveLane()
+		if held != nil {
+			held.leave()
+			held = nil
+		}
+	})
+	r := newRepo(t)
+	r.write("src.txt", "release payload\n")
+	r.write(".gate.toml", `[[check]]
+id = "fast-check"
+cmd = "git status --porcelain"
+reads = ["src.txt"]
+
+[workspace.pkg]
+dir = "."
+kind = "node"
+extra_reads = ["src.txt", ".gate.toml"]
+b = ["git status --porcelain"]
+build = [
+  { systems = ["macos", "linux"], cmd = "sh -c 'echo built > \"$GATE_TARGET_DIR/pkg.txt\"'", outputs = ["pkg.txt"] },
+  { systems = ["windows"], cmd = "cmd /c \"echo built> \"%GATE_TARGET_DIR%\\pkg.txt\"\"", outputs = ["pkg.txt"] },
+]
+tests = ["git rev-parse HEAD"]
+`)
+	sha := r.commit()
+	if code := cliMain([]string{"build", r.dir, "--commit", sha, "--workspace", "pkg", "--to", "package"}); code != exitOK {
+		t.Fatalf("baseline build setup failed: exit %d", code)
+	}
+	if code, doc := captureReplayD04(t, "stored", r.dir, "--commit", sha, "--to", "package", "--workspace", "pkg"); code != exitOK || str(doc, "status") != "pass" {
+		t.Fatalf("baseline stored setup failed: exit=%d doc=%v", code, doc)
+	}
+	r.write("unrelated.md", "later work on main\n")
+	_ = r.commit()
+	digest = "gate-binary-0.6.44"
+	keptProcessCache = sync.Map{}
+	historyProcessCache = sync.Map{}
+	_ = os.Remove(p("cache", "standard-rs.json"))
+	code, doc := captureReplayD04(t, "stored", r.dir, "--commit", sha, "--to", "package", "--workspace", "pkg")
+	if code != exitOK || str(doc, "class_a") != "pass" || str(doc, "status") != "pass" {
+		if code != exitFailed || str(doc, "class_a") != "none" || str(doc, "build_status") != "pass" || str(doc, "tests_status") != "pass" {
+			t.Fatal("unexpected stored result")
+		}
+		replayMiss(t, "Valid stored package lost Class A admission after upgrade")
+	}
+}

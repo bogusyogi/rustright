@@ -1,0 +1,67 @@
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestH339(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	oldHeld, oldSteps := held, stepsFile
+	held = nil
+	defer func() {
+		if held != nil {
+			held.leave()
+		}
+		held, stepsFile = oldHeld, oldSteps
+	}()
+	tmp := t.TempDir()
+	previous := sharedRoot
+	sharedRoot = func() (string, error) { return tmp, nil }
+	defer func() { sharedRoot = previous }()
+	r := newRepo(t)
+	r.write(".gate.toml", `[[check]]
+id = "probe"
+cmd = "git status --porcelain"
+reads = [".gate.toml"]
+[workspace.phone]
+dir = "."
+kind = "node"
+extra_reads = [".gate.toml"]
+build = ["git status --porcelain -- cargo"]
+`)
+	sha := r.commit()
+	cfg, _, err := resolveConfig(r.dir, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := repoKey(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = classARun(r.dir, sha, cfg, []string{"phone"}, false, key, t.TempDir(), now()+30); err != nil {
+		t.Fatal(err)
+	}
+	lock := laneLock()
+	if !lock.acquire() {
+		t.Fatal("cannot hold fixture lane")
+	}
+	done := make(chan struct{})
+	go func() { time.Sleep(3 * time.Second); lock.release(); close(done) }()
+	job := M{"named": "phone", "id": "phone-build", "commit": sha, "workspace": "phone", "repo": r.dir, "to": "build", "steps_digest": cfg.digest()}
+	result := execute(job, t.TempDir(), func() {})
+	early := false
+	select {
+	case <-done:
+	default:
+		early = true
+		<-done
+	}
+	if str(result, "status") != "pass" {
+		t.Fatalf("unexpected result %v", result)
+	}
+	if early {
+		t.Fatal("H339: web build naming cargo passed while another compiler held lane")
+	}
+}

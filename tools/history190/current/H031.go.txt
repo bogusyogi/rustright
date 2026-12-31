@@ -1,0 +1,18 @@
+package main
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestH031(t *testing.T) {
+	selected := []*Workspace{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	trees := []map[string]string{{"shared v1": "std"}, {"shared v1": "extra"}, {"shared v1": "std"}}
+	ids := []int{0, 1, 2}
+	if g := jointGroups(ids, selected, nil, trees); len(g) != 1 || !slices.Equal(g[0], []string{"a", "b", "c"}) {
+		t.Fatalf("H031: shared request split or lost members: %v", g)
+	}
+	if g := packAsked(ids, selected, trees, trees); len(g) != 2 || !slices.Equal(g[0], []string{"a", "c"}) || !slices.Equal(g[1], []string{"b"}) {
+		t.Fatalf("H031: verification widened features or lost a member: %v", g)
+	}
+}

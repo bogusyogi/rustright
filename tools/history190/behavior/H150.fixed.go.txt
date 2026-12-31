@@ -1,0 +1,17 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestH150(t *testing.T) {
+	caller := t.TempDir()
+	t.Setenv("GATE_CACHE_DIR", filepath.Join(caller, "override"))
+	root, err := sharedRoot(); if err != nil { t.Fatal(err) }
+	if filepath.Clean(buildDir()) != filepath.Clean(filepath.Join(root, "cargo-build")) {
+		t.Fatalf("H150: Cargo lane=%q root=%q", buildDir(), root)
+	}
+	if _, err := os.Stat(buildDir()); err != nil && !os.IsNotExist(err) { t.Fatal(err) }
+}

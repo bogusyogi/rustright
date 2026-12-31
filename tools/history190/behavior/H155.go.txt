@@ -1,0 +1,43 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestH155(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	shell := t.TempDir()
+	hook := t.TempDir()
+	for _, name := range []string{".rustup", ".cargo"} {
+		original := filepath.Join(shell, name)
+		if err := os.Mkdir(original, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(original, filepath.Join(hook, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cargo := filepath.Join(shell, ".cargo")
+	if err := os.WriteFile(filepath.Join(cargo, "config.toml"), []byte("[build]\njobs = 4\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", shell)
+	t.Setenv("USERPROFILE", shell)
+	t.Setenv("CARGO_HOME", cargo)
+	t.Setenv("RUSTUP_HOME", filepath.Join(shell, ".rustup"))
+	key := func() string { return digestOf((&Config{}).contextFor(".", "", true)) }
+	before := key()
+	t.Setenv("HOME", hook)
+	t.Setenv("USERPROFILE", hook)
+	for _, name := range []string{"CARGO_HOME", "RUSTUP_HOME"} {
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := key(); got != before {
+		t.Fatalf("H155: hook cannot reuse shell key %s, got %s", before, got)
+	}
+}

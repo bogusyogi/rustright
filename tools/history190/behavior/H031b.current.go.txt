@@ -1,0 +1,10 @@
+package main
+
+import "testing"
+
+func TestH031b(t *testing.T) {
+    raw:=`{"reason":"compiler-message","package_id":"path+file:///tmp/a#a@1.0.0","manifest_path":"/tmp/a/Cargo.toml","message":{"level":"error"}}`
+    names:=[]string{"a","b","c"}
+    got:=cleanCohort(raw,names,map[string]map[string]string{"b":{"normal,build:a v1.0.0":""}})
+    if len(got)!=1||got[0]!="c"{t.Fatalf("H031b: dependent cohort retry set was not invalidated: %v",got)}
+}

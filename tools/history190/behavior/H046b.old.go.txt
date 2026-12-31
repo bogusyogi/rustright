@@ -1,0 +1,47 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// Old revisions expose only lockRepo. Backport lockBuilds' single-Go-workspace
+// stimulus: A holds the repository/stage lock, B's distinct Go workspace may
+// proceed, but a second A build must not acquire A's output lock concurrently.
+func TestH046b(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := &stageRun{rkey: "h046b"}
+	base := p("builds", r.rkey)
+	first, err := r.lockRepo(filepath.Join(base, "stage.lock"), "the first Go build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.lockRepo(filepath.Join(base, "go-b.lock"), "a different Go workspace")
+	if err != nil {
+		first()
+		t.Fatal(err)
+	}
+	other()
+	done := make(chan struct{})
+	go func() {
+		second, e := r.lockRepo(filepath.Join(base, "go-a.lock"), "the second Go build")
+		if e == nil {
+			second()
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+		first()
+		t.Fatal("H046b: concurrent Go workspace acquired the first workspace lock")
+	case <-time.After(300 * time.Millisecond):
+	}
+	first()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("H046b: queued Go build did not proceed")
+	}
+}

@@ -1,0 +1,14 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestH145e(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir()); r := newRepo(t)
+	r.write(".gate.toml", "[ci]\nworkflow = \"ci.yml\"\n")
+	r.write(".github/workflows/ci.yml", "run-name: ci ${{ inputs.request_id }}\non:\n  push:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n")
+	sha := r.commit(); r.git("remote", "add", "origin", "https://github.com/x/y.git")
+	if why := ciStartable(r.dir, sha); why == "" || !strings.Contains(why, "starts only when asked") { t.Fatalf("H145e: workflow trigger policy was not enforced: %q", why) }
+}

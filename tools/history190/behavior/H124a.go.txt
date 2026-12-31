@@ -1,0 +1,11 @@
+package main
+
+import "testing"
+
+// H124a invokes the real hook entry point. The historical implementation was
+// absent on broken ecfc and available on fixed 88d4.
+func TestH124a(t *testing.T) {
+	if code := cliMain([]string{"_hook"}); code != 0 {
+		t.Fatalf("H124a: hook entry refused an empty safe request: %d", code)
+	}
+}

@@ -1,0 +1,34 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestH147b(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "step.log")
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	exe, err := os.Executable()
+	if err != nil {
+		_ = w.Close()
+		os.Stderr = old
+		t.Fatal(err)
+	}
+	env := stepEnv(nil).with("GATE_TEST_NATIVE_COMPLETION_SLEEP", "child-fixture")
+	_, _, _ = runLogged("portable native child", true, t.TempDir(), env, log, 20, exe, "-test.run=^$")
+	_ = w.Close()
+	os.Stderr = old
+	raw, _ := io.ReadAll(r)
+	_ = r.Close()
+	if !strings.Contains(string(raw), "still running after") || !strings.Contains(string(raw), log) {
+		t.Fatalf("H147b: long-running step gave no progress/log location: %q", raw)
+	}
+}

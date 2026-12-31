@@ -1,0 +1,34 @@
+package main
+
+import (
+	"os"
+	"testing"
+)
+
+// No marker for a skip, a failed control, or a setup error. A successful
+// cleanup cannot turn a failing test into a pass.
+func replayStart(t *testing.T) {
+	t.Cleanup(func() {
+		if !t.Failed() && !t.Skipped() {
+			replayWrite(t, "pass")
+		}
+	})
+}
+
+func replayMiss(t *testing.T, reason string) {
+	t.Helper()
+	replayWrite(t, reason)
+	t.Fatal(reason)
+}
+
+func replayWrite(t *testing.T, value string) {
+	t.Helper()
+	f, err := os.OpenFile(replayResult, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(t.Name() + "\n" + value)
+	if closeErr := f.Close(); err != nil || closeErr != nil {
+		t.Fatal("could not record replay outcome")
+	}
+}

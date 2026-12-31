@@ -1,0 +1,45 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func h124Pnpm(t *testing.T) {
+	d := t.TempDir()
+	if err := os.WriteFile(filepath.Join(d, "pnpm.cmd"), []byte("@echo off\r\nexit /b 0\r\n"), 0o755); err != nil { t.Fatal(err) }
+	sh := filepath.Join(d, "pnpm")
+	if err := os.WriteFile(sh, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil { t.Fatal(err) }
+	if err := os.Chmod(sh, 0o755); err != nil { t.Fatal(err) }
+	t.Setenv("PATH", d+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// The historical write hook is retired. Its successor trigger is an edit
+// during a real build, which must report changed output and store no pass.
+func TestH124a(t *testing.T) {
+	h124Pnpm(t)
+	r := newRepo(t)
+	r.write("src/a.txt", "committed\n")
+	r.write("package.json", `{"name":"ws","private":true}`)
+	r.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+	r.write(".gate.toml", `[workspace.ws]
+dir = "."
+kind = "node"
+extra_reads = ["src"]
+build = ["node -e \"require('fs').writeFileSync('started','x');setTimeout(()=>{},5000)\""]
+`)
+	r.write(".gitignore", "node_modules/\nstarted\n")
+	r.commit()
+	t.Setenv("GATE_HOME", t.TempDir())
+	savedRoot := reposRoot; t.Cleanup(func() { reposRoot = savedRoot }); reposRoot = "any"
+	done := make(chan int, 1)
+	go func() { done <- cliMain([]string{"build", r.dir, "--workspace", "ws"}) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for { if _, err := os.Stat(filepath.Join(r.dir, "started")); err == nil { break }; if time.Now().After(deadline) { t.Fatal("H124a: build marker did not appear") }; time.Sleep(25 * time.Millisecond) }
+	r.write("src/a.txt", "edited\n")
+	code := <-done
+	if code != 5 { t.Fatalf("H124a: successor precompile edit should return changed without a pass, got %d", code) }
+	if _, err := os.Stat(filepath.Join(r.dir, "src", "a.txt")); err != nil { t.Fatal(err) }
+}

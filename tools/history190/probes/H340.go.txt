@@ -1,0 +1,35 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestH340(t *testing.T) {
+	tmp := t.TempDir()
+	previous := sharedRoot
+	sharedRoot = func() (string, error) { return tmp, nil }
+	defer func() { sharedRoot = previous }()
+	if buildDir() != filepath.Join(tmp, "cargo-build") {
+		t.Fatal("fixture requires isolated build folder")
+	}
+	put := func(path, value string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	interrupted := filepath.Join(buildDir(), "release", "build", "partial", "0", "fingerprint", "lib-a")
+	valid := filepath.Join(buildDir(), "release", "build", "whole", "0", "fingerprint", "lib-b")
+	put(interrupted, "")
+	put(valid, "abc")
+	put(sharedPath("cargo-compiling"), "")
+	clearUnfinished()
+	if exists(interrupted) || exists(sharedPath("cargo-compiling")) || !exists(valid) {
+		t.Fatal("H340: interrupted compile cleanup left partial output or removed intact unit")
+	}
+}

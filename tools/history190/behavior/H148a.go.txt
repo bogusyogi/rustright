@@ -1,0 +1,31 @@
+package e2e_test
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestH148a(t *testing.T) {
+	j := newBox(t)
+	j.write("src.txt", "same content\n")
+	ws := func(id string) map[string]any {
+		return map[string]any{"id": id, "dir": ".", "reads": []string{"src.txt"}, "kind": "node", "build": []string{stepCmd("pass")}, "tests": []string{stepCmd("pass")}}
+	}
+	j.writeConfig(map[string]any{"workspaces": []map[string]any{ws("alpha"), ws("beta")}})
+	j.meetStandard()
+	j.commit("independent workspaces")
+	for _, id := range []string{"alpha", "beta"} {
+		for _, route := range []string{"build", "stored"} {
+			if code, out, diag := j.gate(route, "--workspace", id, "--to", "build"); code != 0 {
+				t.Fatalf("%s %s %d %s %s", route, id, code, out, diag)
+			}
+		}
+	}
+	code, out, errOut := j.gate("stored", "--workspace", "alpha", "--to", "build")
+	if code == 2 && strings.Contains(out, `"tests_status": "missing"`) && strings.Contains(out, `"build_status": "pass"`) {
+		t.Fatalf("H148a: second build discarded alpha: %s", out)
+	}
+	if code != 0 {
+		t.Fatalf("stored query failed: %d %s %s", code, out, errOut)
+	}
+}

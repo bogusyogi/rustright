@@ -1,0 +1,48 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// H122a drives the command entry point through a real held build. The edit is
+// made after the build step starts, same trigger as the journey.
+func TestH122a(t *testing.T) {
+	r := newRepo(t)
+	r.git("remote", "add", "origin", "https://example.invalid/rustright.git")
+	r.write("src/a.txt", "committed\n")
+	r.write("package.json", `{"name":"ws","private":true}`)
+	r.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+	r.write(".gate.toml", `[workspace.ws]
+dir = "."
+kind = "node"
+extra_reads = ["src"]
+build = ["node -e \"require('fs').writeFileSync('started','x');setTimeout(()=>{},5000)\""]
+`)
+	r.write(".gitignore", "node_modules/\nstarted\n")
+	r.commit()
+	t.Setenv("GATE_HOME", t.TempDir())
+	result := make(chan int, 1)
+	go func() { result <- cliMain([]string{"build", r.dir, "--workspace", "ws"}) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for { if _, err := os.Stat(filepath.Join(r.dir, "started")); err == nil { break }; if time.Now().After(deadline) { t.Fatal("H122a: build marker did not appear") }; time.Sleep(25 * time.Millisecond) }
+	r.write("src/a.txt", "somebody's edit\n")
+	r.write("other.txt", "another edit\n")
+	r.git("add", "-A")
+	r.git("commit", "-q", "-m", "edit while build works")
+	code := <-result
+	if code != 5 {
+		t.Fatalf("H122a: edited build exit=%d, want 5", code)
+	}
+	if got, err := os.ReadFile(filepath.Join(r.dir, "src", "a.txt")); err != nil || string(got) != "somebody's edit\n" {
+		t.Fatalf("H122a: edit was not left in checkout: %q (%v)", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "other.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if code := cliMain([]string{"stored", r.dir, "--to", "build"}); code == exitOK {
+		t.Fatal("H122a: changed build stored a pass")
+	}
+}

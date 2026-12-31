@@ -1,0 +1,23 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestH141(t *testing.T) {
+	repo := t.TempDir()
+	root := t.TempDir()
+	bin := filepath.Join(root, "git")
+	log := filepath.Join(root, "git-count")
+	script := "#!/bin/sh\necho x >>\"$H141_LOG\"\nrepo=\"\"\nif [ \"$1\" = \"-C\" ]; then repo=\"$2\"; shift 2; fi\nif [ \"$1\" = \"rev-parse\" ]; then shift; if [ \"$1\" = \"--show-toplevel\" ]; then printf '%s\\n' \"$repo\"; elif [ \"$1\" = \"--git-common-dir\" ]; then printf '%s\\n' \"$repo/.git\"; elif [ \"$1\" = \"HEAD\" ]; then printf '0123456789012345678901234567890123456789\\n'; fi; fi\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil { t.Fatal("H141: fake git: ", err) }
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH")); t.Setenv("H141_LOG", log)
+	if got, err := toplevel(repo); err != nil || got != repo { t.Fatalf("H141: toplevel: %q %v", got, err) }
+	if _, err := commonDir(repo); err != nil { t.Fatal("H141: common dir: ", err) }
+	if _, err := headOf(repo); err != nil { t.Fatal("H141: head: ", err) }
+	raw, err := os.ReadFile(log); if err != nil { t.Fatal("H141: invocation log: ", err) }
+	if count := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); count != 2 { t.Fatalf("H141: repeated Git discovery was not reused: %d invocations", count) }
+}

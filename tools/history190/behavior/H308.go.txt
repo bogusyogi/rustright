@@ -1,0 +1,36 @@
+//go:build darwin
+
+package e2e_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestH308(t *testing.T) {
+	binary, err := exec.LookPath("osascript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := os.ReadFile(filepath.Join(filepath.Dir(binary), "owner"))
+	if err != nil || string(owner) != strconv.Itoa(os.Getpid()) {
+		t.Fatal("refusing to contact system notification service")
+	}
+	ledger := filepath.Join(t.TempDir(), "events")
+	t.Setenv("GATE_TEST_LEDGER", ledger)
+	marker := "a fault of the machine"
+	if err := exec.Command(binary, "-e", marker).Run(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(ledger + ".notices")
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), marker) {
+		t.Fatalf("H308: stand-in lost notice %q", data)
+	}
+}

@@ -1,0 +1,28 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestH037n0(t *testing.T) {
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log("H037n0: TestALockThatADiskDoesNotGiveIsNamed failed")
+		}
+	})
+
+	was := lockFaultFor
+	defer func() { lockFaultFor = was }()
+	lockFaultFor = 200 * time.Millisecond
+	path := filepath.Join(t.TempDir(), "lane.lock")
+	if err := syscall.Mkfifo(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if why := takeJobLock(&OsLock{path: path}, M{"deadline": now() + 5}, "the lane", 10*time.Millisecond); !strings.HasPrefix(why, "lock-fault") || !strings.Contains(why, path) {
+		t.Errorf("a lock that the disk does not give: %q", why)
+	}
+}

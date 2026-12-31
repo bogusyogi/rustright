@@ -1,0 +1,59 @@
+package e2e_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+)
+
+// H349 guards the feature isolation fixed by 64ab91c7.  The direct gate call
+// is intentional: the broken revision exits 0, while the fixed revision
+// exits 1 for own_uses/build:1.  j.ask(1) would abort before the H349
+// assertion on the broken revision.
+func TestH349(t *testing.T) {
+	requireCargo(t)
+	j := newJourney(t)
+	const tested = "\n#[cfg(test)]\nmod its {\n    #[test]\n    fn own() {\n        assert_ne!(module_path!(), \"\");\n    }\n}\n"
+	lib, asks, uses := j.ownCrate("own_library"), j.ownCrate("own_asks"), j.ownCrate("own_uses")
+	j.write("own_library/Cargo.toml", crate(lib)+"\n[features]\nextra = []\n")
+	j.write("own_library/src/lib.rs", "#[cfg(feature = \"extra\")]\npub fn extra() -> u32 {\n    9\n}\n"+tested)
+	j.write("own_asks/Cargo.toml", crate(asks)+"\n[dependencies]\n"+lib+" = { path = \"../own_library\", features = [\"extra\"] }\n")
+	j.write("own_asks/src/lib.rs", "pub fn asks() -> u32 {\n    "+lib+"::extra()\n}\n"+tested)
+	// The normal dependency is compiled without extra; only own_uses' tests
+	// request it through its dev-dependency. Resolver 2 keeps that feature out
+	// of own_uses' library build when each crate is built alone.
+	j.write("own_uses/Cargo.toml", crate(uses)+"\n[dependencies]\n"+lib+" = { path = \"../own_library\" }\n[dev-dependencies]\n"+lib+" = { path = \"../own_library\", features = [\"extra\"] }\n")
+	j.write("own_uses/src/lib.rs", "pub fn uses() -> u32 {\n    "+lib+"::extra()\n}\n"+tested)
+	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"own_library\", \"own_asks\", \"own_uses\"]\n"+release)
+	j.write("rust-toolchain.toml", pin)
+	j.write(".gitignore", "target/\n")
+	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
+
+	code, raw, errRaw := j.gate("build", "--workspace", lib, "--workspace", asks, "--workspace", uses, "--json")
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("fixture gate did not return JSON (exit %d): %v\nstdout: %s\nstderr: %s", code, err, raw, errRaw)
+	}
+	steps, ok := at(doc, "build", "workspaces", uses, "steps").([]any)
+	if !ok {
+		t.Fatalf("fixture gate response has no own_uses build steps (exit %d)", code)
+	}
+	for _, step := range steps {
+		if fmt.Sprint(at(step, "name")) != "build:1" {
+			continue
+		}
+		status := fmt.Sprint(at(step, "status"))
+		switch status {
+		case "fail":
+			if code != 1 {
+				t.Fatalf("fixture own_uses build:1 failed with unexpected exit %d", code)
+			}
+			return
+		case "pass", "changed", "cached":
+			t.Fatal("H349: own_uses passed build:1 because another crate's feature graph leaked into its build")
+		default:
+			t.Fatalf("fixture own_uses build:1 has unknown status %q", status)
+		}
+	}
+	t.Fatalf("fixture gate response has no own_uses build:1 step (exit %d)", code)
+}

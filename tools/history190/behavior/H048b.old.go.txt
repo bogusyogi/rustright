@@ -1,0 +1,32 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func TestH048b(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("src/main.go", "package main\nfunc main() {}\n")
+	sha := r.commit()
+	bin := t.TempDir()
+	cargo, body, mode := "cargo", []byte("#!/bin/sh\nprintf '     Running tests/b.rs (b)\\nrunning 59 tests\\n'\n"), os.FileMode(0o755)
+	if runtime.GOOS == "windows" {
+		cargo, body, mode = "cargo.cmd", []byte("@echo off\necho      Running tests/b.rs (b)\necho running 59 tests\n"), 0o644
+	}
+	if err := os.WriteFile(filepath.Join(bin, cargo), body, mode); err != nil {
+		t.Fatal(err)
+	}
+	logDir := t.TempDir()
+	step := planStep{Name: "tests", Class: "test", Cmd: "cargo test", Key: fmt.Sprintf("h048b-%d", time.Now().UnixNano()), Run: true}
+	report := runSteps(M{"id": "h048b", "repo": r.dir, "deadline": now() + 60}, []planStep{step}, false, r.dir, Env{"PATH": bin + string(os.PathListSeparator) + os.Getenv("PATH")}, logDir, &Workspace{Kind: "cargo", TimeoutS: 30}, sha, filepath.Join(t.TempDir(), "target"))
+	if len(report) == 0 || report[0]["status"] == "pass" {
+		t.Fatal("H048b: Rust test that quit without a result passed")
+	}
+}

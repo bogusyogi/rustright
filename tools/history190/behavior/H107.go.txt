@@ -1,0 +1,34 @@
+package discover
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestH107(t *testing.T) {
+	files := map[string]string{
+		"Cargo.toml":         "[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+		"Cargo.lock":         "version = 4\n",
+		"src/lib.rs":         "pub fn app() {}\n",
+		".gate.toml":         "\n",
+		"app/package.json":   `{"scripts":{"lint":"eslint ."},"devDependencies":{"eslint":"9.0.0"}}`,
+		"app/pnpm-lock.yaml": "lock\n",
+		"app/eslint.config.js": "export default [];\n",
+	}
+	set := map[string]bool{}
+	for name := range files { set[name] = true }
+	raw, _, found, err := Discover(set, func(name string) string { return files[name] })
+	if err != nil || !found { t.Fatalf("H107: discovery failed: found=%v err=%v", found, err) }
+	var doc struct {
+		LintSetup []struct { Cmd string `json:"cmd"` } `json:"lint_setup"`
+		Setup []struct { Cmd string `json:"cmd"` } `json:"setup"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil { t.Fatalf("H107: invalid discovery JSON: %v", err) }
+	var commands []string
+	for _, step := range append(doc.LintSetup, doc.Setup...) { commands = append(commands, step.Cmd) }
+	joined := strings.Join(commands, "\n")
+	if !strings.Contains(joined, "strict-dep-builds=false") || !strings.Contains(joined, "install --frozen-lockfile") {
+		t.Fatalf("H107: undecided install did not use non-strict dependency builds: %v", commands)
+	}
+}

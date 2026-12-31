@@ -1,0 +1,37 @@
+package e2e_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const h182aLogToken = "H182a: failed step diagnostic from production job log"
+
+// This child deliberately fails after creating a real Gate step log. The production
+// e2e harness must expose that log in its failure output before tearing the box down.
+func TestH182aChild(t *testing.T) {
+	b := newBox(t)
+	logDir := filepath.Join(b.home, "jobs", "h182a")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logDir, "failed-step.log"), []byte(h182aLogToken+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Fail()
+}
+
+func TestH182a(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run", "^TestH182aChild$")
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatal("H182a child unexpectedly passed")
+	}
+	if !strings.Contains(string(out), h182aLogToken) {
+		t.Fatal("H182a: failed end-to-end step did not report its production log")
+	}
+}

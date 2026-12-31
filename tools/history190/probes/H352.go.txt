@@ -1,0 +1,10 @@
+package discover
+
+import "testing"
+
+func TestH352(t *testing.T) {
+	doc, err := ParseTOML("title = 1.25\nmessage = \"\"\"\nfirst\nsecond\n\"\"\"\n")
+	if err != nil || doc["title"] == nil || doc["message"] != "first\nsecond\n" {
+		t.Fatalf("H352: valid TOML float or multiline string was rejected: %#v %v", doc, err)
+	}
+}

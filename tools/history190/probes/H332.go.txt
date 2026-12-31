@@ -1,0 +1,6 @@
+package main
+import "testing"
+func TestH332(t *testing.T) {
+ t.Cleanup(func() { if t.Failed() {t.Log("H332: TestAMachineWithoutItsDiskBuildsNothing failed")} })
+ TestAMachineWithoutItsDiskBuildsNothing(t)
+}

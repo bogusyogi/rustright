@@ -1,0 +1,11 @@
+package main
+
+import "testing"
+
+func TestH052c(t *testing.T) {
+	for _, args := range [][]string{{"preflight", ".", "more"}, {"build", ".", "more", "--workspace", "alpha"}, {"stored", ".", "more"}} {
+		if code := cliMain(args); code != exitUsage {
+			t.Fatalf("H052c: %v returned %d for a second folder, want usage", args, code)
+		}
+	}
+}

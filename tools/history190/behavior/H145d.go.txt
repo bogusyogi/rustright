@@ -1,0 +1,54 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestH145d(t *testing.T) {
+	if child := os.Getenv("H145D_CHILD"); child != "" {
+		if child == "delete" { time.Sleep(300 * time.Millisecond); _ = os.Remove("input.txt") } else { time.Sleep(50 * time.Millisecond) }
+		return
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write("input.txt", "x\n")
+	sha := r.commit()
+	cfg := &Config{repo: r.dir, sha: sha, Checks: []Check{
+		{ID: "fast", Cmd: childCommand(os.Args[0], "fast"), Dir: ".", Reads: []string{"input.txt"}},
+		{ID: "delete", Cmd: childCommand(os.Args[0], "delete"), Dir: ".", Reads: []string{"input.txt"}},
+	}}
+	logDir := filepath.Join(t.TempDir(), "logs")
+	_ = os.MkdirAll(logDir, 0o755)
+	fn := reflect.ValueOf(classARun)
+	args := []reflect.Value{reflect.ValueOf(r.dir), reflect.ValueOf(sha), reflect.ValueOf(cfg)}
+	if fn.Type().NumIn() >= 7 {
+		args = append(args, reflect.ValueOf([]string(nil)))
+	}
+	if fn.Type().NumIn() >= 8 {
+		args = append(args, reflect.ValueOf(false))
+	}
+	args = append(args, reflect.ValueOf("h145d"), reflect.ValueOf(logDir), reflect.ValueOf(now()+20))
+	got := fn.Call(args)
+	if len(got) != 2 || !got[1].IsNil() {
+		t.Fatalf("H145d: class A run failed: %v", got)
+	}
+	doc, ok := got[0].Interface().(M)
+	if !ok {
+		t.Fatalf("H145d: unexpected class A result %T", got[0].Interface())
+	}
+	for _, row := range objs(doc["checks"]) {
+		if str(row, "id") == "fast" && str(row, "status") != "pass" {
+			t.Fatalf("H145d: a check that ended before deleted input was invalidated: %v", row)
+		}
+	}
+}
+
+func childCommand(exe, mode string) string {
+	if os.PathSeparator == '\\' { return fmt.Sprintf(`set H145D_CHILD=%s&& "%s" -test.run=TestH145d`, mode, exe) }
+	return fmt.Sprintf(`H145D_CHILD=%s "%s" -test.run=TestH145d`, mode, exe)
+}

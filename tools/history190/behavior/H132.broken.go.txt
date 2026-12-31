@@ -1,0 +1,39 @@
+package main
+
+import (
+	"encoding/csv"
+	"os"
+
+	"strings"
+	"testing"
+)
+
+func TestH132(t *testing.T) {
+	file, err := os.Open("e2e/testdata/failures.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	rows, err := csv.NewReader(file).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	witness := ""
+	for _, row := range rows[1:] {
+		if row[1] != "gate" || row[0] != "L1" {
+			continue
+		}
+		if !strings.Contains(row[5], " > ") {
+			t.Fatalf("H132: cannot select journey step for %s via %s", row[0], row[5])
+		}
+		if row[0] == "L1" {
+			witness = row[5]
+		}
+	}
+	parent, step, ok := strings.Cut(witness, " > ")
+	if !ok || !strings.HasPrefix(parent, "TestJourney") {
+		t.Fatal("L1 missing")
+	}
+	step = strings.ReplaceAll(step, " ", "_")
+	t.Log(parent, step)
+}

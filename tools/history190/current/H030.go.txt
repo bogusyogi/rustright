@@ -1,0 +1,16 @@
+package main
+
+import "testing"
+
+func TestH030(t *testing.T) {
+	if !differs(map[string]string{"db v1": "default"}, map[string]string{"db v1": "extra"}) {
+		t.Fatal("H030: missed a widened dependency during verification")
+	}
+	if differs(map[string]string{"shared v1": "std"}, map[string]string{"leaf v1": "", "shared v1": "std"}) {
+		t.Fatal("H030: identical shared dependency graph rejected")
+	}
+	ws := []*Workspace{{ID: "a"}, {ID: "b"}}
+	if len(jointGroups([]int{0, 1}, ws, nil, []map[string]string{nil, {"db v1": ""}})) != 0 {
+		t.Fatal("H030: absent feature graph qualified for a shared build")
+	}
+}

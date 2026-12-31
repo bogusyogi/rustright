@@ -1,0 +1,21 @@
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestH016(t *testing.T) {
+	before := inLine.Load()
+	defer inLine.Store(before)
+	ws := &Workspace{TimeoutS: 3600}
+	job := M{"deadline": now() + 10, "in_line": float64(before) / 1e9}
+	inLine.Add(int64(100 * time.Second))
+	if got := capFor(job, ws); got < 108 || got > 112 {
+		t.Fatalf("H016: sibling wait consumed work budget: %v", got)
+	}
+	delete(job, "in_line")
+	if got := capFor(job, ws); got > 12 {
+		t.Fatalf("H016: duplicate compensation: %v", got)
+	}
+}

@@ -1,0 +1,29 @@
+package main
+
+import (
+	"io"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestH145e(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write(".gate.toml", "[ci]\nworkflow = \"ci.yml\"\n")
+	r.write(".github/workflows/ci.yml", "run-name: ci ${{ inputs.request_id }}\non:\n  push:\n  workflow_dispatch:\n    inputs:\n      expected_sha:\n        required: true\n      expected_tree:\n        required: true\n      request_id:\n        required: true\njobs:\n  run:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: []\n")
+	r.commit()
+	r.git("remote", "add", "origin", "https://github.com/x/y.git")
+	oldOut, oldErr := os.Stdout, os.Stderr
+	ro, wo, err := os.Pipe()
+	if err != nil { t.Fatal(err) }
+	os.Stdout, os.Stderr = wo, wo
+	code := cliMain([]string{"remote", r.dir, "--json"})
+	_ = wo.Close()
+	os.Stdout, os.Stderr = oldOut, oldErr
+	raw, _ := io.ReadAll(ro)
+	_ = ro.Close()
+	if code == exitOK || !strings.Contains(string(raw), "starts only when asked") {
+		t.Fatalf("H145e: automatic workflow was accepted: code=%d output=%q", code, raw)
+	}
+}

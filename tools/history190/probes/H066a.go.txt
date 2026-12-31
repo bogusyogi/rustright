@@ -1,0 +1,23 @@
+package main
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestH066a(t *testing.T) {
+	cfg, err := parseConfig(`{"checks":[{"id":"c","cmd":"echo checked","reads":["src","!src/generated"]}]}`, "h066a")
+	if err != nil || len(cfg.Checks) != 1 {
+		t.Fatalf("H066a: exact read config rejected: %v", err)
+	}
+	field := reflect.ValueOf(cfg.Checks[0]).FieldByName("Skips")
+	if !field.IsValid() || field.Len() != 1 || field.Index(0).String() != "src/generated" {
+		t.Fatalf("H066a: exclusion not retained: %#v", field)
+	}
+	for _, bad := range []string{`{"checks":[{"id":"c","cmd":"echo","reads":["src/*.json"]}]}`, `{"checks":[{"id":"c","cmd":"echo","reads":["src","!docs"]}]}`} {
+		if _, err := parseConfig(strings.TrimSpace(bad), "h066a"); err == nil {
+			t.Fatal("H066a: ambiguous read or out-of-scope exclusion was accepted")
+		}
+	}
+}

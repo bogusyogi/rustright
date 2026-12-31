@@ -1,0 +1,14 @@
+package main
+
+import "testing"
+
+func TestH062a(t *testing.T) {
+	check := &Check{ID: "lint-rightkit", Lint: true, Dir: "."}
+	if !check.ofOnePackage() {
+		t.Fatal("H062a: root lint is still excluded from package scope")
+	}
+	ws := &Workspace{ID: "app", Dir: "app", Kind: "go", Reads: []string{"app"}}
+	if ws.touches(".") {
+		t.Fatal("H062a: Go workspace reading only its own folder still touches repository root")
+	}
+}

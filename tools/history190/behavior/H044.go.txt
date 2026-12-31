@@ -1,0 +1,33 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestH044(t *testing.T) {
+	home := t.TempDir()
+	old := reposRoot
+	reposRoot = home
+	t.Cleanup(func() { reposRoot = old })
+	canonical := filepath.Join(home, "app")
+	clone := filepath.Join(home, "scratch")
+	for _, dir := range []string{canonical, clone} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gitRun(dir, nil, "", "init", "-q"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gitRun(dir, nil, "", "remote", "add", "origin", "https://github.com/example/app.git"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := notBuiltHere(canonical); err != nil {
+		t.Fatalf("H044: canonical checkout refused: %v", err)
+	}
+	if err := notBuiltHere(clone); err == nil {
+		t.Fatal("H044: second checkout was allowed to build")
+	}
+}

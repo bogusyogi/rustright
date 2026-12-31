@@ -1,0 +1,25 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// Exercise the revision's own Cargo transcript writer and parser together.
+func TestH185a(t *testing.T) {
+	const name = "TestTestExeTheLogIsReadAsAPersonReadsItAndKeepsTheTestExecutables"
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := exec.Command(exe, "-test.run=^"+name+"$", "-test.v").CombinedOutput()
+	result := string(raw)
+	if err != nil && strings.Contains(result, "--- FAIL: "+name+" (") && strings.Contains(result, "[] false <nil>") {
+		t.Fatalf("H185a: Windows fixture lost the executable and library records: %s", result)
+	}
+	if err != nil || !strings.Contains(result, "--- PASS: "+name+" (") {
+		t.Fatalf("Cargo log fixture: %v: %s", err, result)
+	}
+}

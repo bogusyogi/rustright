@@ -1,0 +1,19 @@
+package main
+
+import "testing"
+
+func TestH114a(t *testing.T) {
+	r := newRepo(t)
+	r.write("input.txt", "stable\n")
+	sha := r.commit()
+	cfg := &Config{repo: r.dir, sha: sha, probeOnly: true, Setup: []Step{{Cmd: "false", Reads: []string{"input.txt"}}}, Checks: []Check{{ID: "machine-check", Cmd: "echo should-not-run", Reads: []string{"input.txt"}}}}
+	doc, err := classARun(r.dir, sha, cfg, nil, "h114", t.TempDir(), now()+30)
+	if err != nil { t.Fatal(err) }
+	for _, row := range objs(doc["checks"]) {
+		if str(row, "id") == "machine-check" {
+			if str(row, "status") != "not-run" || str(row, "reason") != "setup-failed" { t.Fatalf("H114a: failed setup result: %v", row) }
+			return
+		}
+	}
+	t.Fatal("H114a: machine check row missing")
+}

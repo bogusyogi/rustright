@@ -1,0 +1,12 @@
+package main
+
+import "testing"
+
+func TestH056a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir()); old := reposRoot; reposRoot = "any"; t.Cleanup(func(){ reposRoot = old })
+	r := newRepo(t); r.write("src.txt", "group\n"); r.write("alpha/package.json", "{}\n"); r.write("beta/package.json", "{}\n")
+	r.write(".gate.toml", "[[check]]\nid = \"whole\"\ncmd = \"echo check\"\nreads = [\"src.txt\"]\nnamed = true\n[workspace.alpha]\ndir = \"alpha\"\nkind = \"node\"\nextra_reads = [\"src.txt\"]\nb = [\"echo alpha\"]\n[workspace.beta]\ndir = \"beta\"\nkind = \"node\"\nextra_reads = [\"src.txt\"]\nb = [\"echo beta\"]\n")
+	sha := r.commit(); p := &parsed{pos: []string{r.dir}, val: map[string][]string{"commit": {sha}, "workspace": {"alpha", "beta"}}}
+	if code := cmdBuild(p); code != exitOK { t.Fatalf("H056a: grouped build did not pass: %d", code) }
+	if code := cmdStored([]string{r.dir, "--commit", sha, "--workspace", "alpha", "--to", "build"}); code != exitOK { t.Fatalf("H056a: stored rejected grouped preflight: %d", code) }
+}

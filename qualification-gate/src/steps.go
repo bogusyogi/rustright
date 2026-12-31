@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -16,9 +15,13 @@ import (
 // the clippy and tests beside it rebuilt each other's crates in every run (22 December 2026). "" is a repository with no Tauri app.
 func minimumMacOS(repo, sha, dir string) string {
 	entries, _ := commitEntries(repo, sha)
-	confs := slices.DeleteFunc(slices.Sorted(maps.Keys(entries)), func(rel string) bool {
-		return path.Base(rel) != "tauri.conf.json" || isFixturePath(rel)
-	})
+	var confs []string
+	for rel := range entries {
+		if path.Base(rel) == "tauri.conf.json" && !isFixturePath(rel) {
+			confs = append(confs, rel)
+		}
+	}
+	slices.Sort(confs)
 	if len(confs) == 0 {
 		return ""
 	}

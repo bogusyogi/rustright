@@ -359,10 +359,24 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	return result, nil
 }
 
+// A run repeatedly asks for the same paths. Keep one read-only index,
+// keyed by the actual ls-tree bytes. Mutable refs and deadlines still go
+// through Git, and a history walk cannot retain an index for every commit.
+var lastInventory struct {
+	sync.Mutex
+	text    string
+	entries map[string][3]string
+}
+
 func commitEntries(repo, sha string, budget ...float64) (map[string][3]string, error) {
 	text, err := gitRunUntil(repo, nil, "", deadlineOf(budget), "ls-tree", "-r", "-t", "-z", sha)
 	if err != nil {
 		return nil, err
+	}
+	lastInventory.Lock()
+	defer lastInventory.Unlock()
+	if text == lastInventory.text && lastInventory.entries != nil {
+		return lastInventory.entries, nil
 	}
 	entries := map[string][3]string{} // path: (type, id, mode), including folders
 	for item := range strings.SplitSeq(text, "\x00") {
@@ -371,6 +385,7 @@ func commitEntries(repo, sha string, budget ...float64) (map[string][3]string, e
 			entries[path] = [3]string{parts[1], parts[2], parts[0]}
 		}
 	}
+	lastInventory.text, lastInventory.entries = text, entries
 	return entries, nil
 }
 
@@ -383,12 +398,17 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 }
 
 func indexedFiles(entries map[string][3]string, paths []string, collect bool) ([][2]string, error) {
-	var names []string
+	names := make(map[string]bool, len(paths))
 	for _, path := range paths {
-		names = append(names, cleanOrDot(path))
+		names[cleanOrDot(path)] = true
 	}
 	under := func(path string) bool {
-		return slices.ContainsFunc(names, func(n string) bool { return n == "." || path == n || strings.HasPrefix(path, n+"/") })
+		for i := len(path); i >= 0; i = strings.LastIndexByte(path[:i], '/') {
+			if names[path[:i]] || names["."] {
+				return true
+			}
+		}
+		return false
 	}
 	var out [][2]string
 	for path, entry := range entries {

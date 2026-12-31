@@ -1,0 +1,40 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestH175a(t *testing.T) {
+	isolateAccountCache(t)
+	holder, first, last := laneLock(), laneLock(), laneLock()
+	if !holder.acquire() {
+		t.Fatal("H175a: could not reserve compile lane")
+	}
+	dead := filepath.Join(holder.path+".queue", "00000000000000000001-1")
+	if err := writeBytes(dead, nil); err != nil {
+		holder.release()
+		t.Fatal(err)
+	}
+	tryFirst, leaveFirst := first.inTurn()
+	time.Sleep(20 * time.Millisecond)
+	tryLast, leaveLast := last.inTurn()
+	defer leaveLast()
+	if tryFirst() || tryLast() {
+		holder.release()
+		leaveFirst()
+		t.Fatal("H175a: waiter acquired held compile lane")
+	}
+	holder.release()
+	if !tryFirst() || exists(dead) {
+		leaveFirst()
+		t.Fatal("H175a: dead queue ticket blocked first live waiter")
+	}
+	leaveFirst()
+	first.release()
+	if !tryLast() {
+		t.Fatal("H175a: next live waiter did not acquire after first")
+	}
+	last.release()
+}

@@ -1,0 +1,20 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestH183a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	cargoHome := t.TempDir()
+	t.Setenv("CARGO_HOME", cargoHome)
+	ensureHome()
+	link := filepath.Join(t.TempDir(), "cargo-link")
+	if err := os.Symlink(cargoHome, link); err != nil { t.Skipf("symlink unavailable: %v", err) }
+	t.Setenv("CARGO_HOME", link)
+	got := stepEnv(nil)["CARGO_HOME"]
+	want := realPath(cargoHome)
+	if got != want { t.Fatalf("H183a: step Cargo home was not canonicalized: got %q want %q", got, want) }
+}

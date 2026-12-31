@@ -1,0 +1,19 @@
+package main
+
+import "testing"
+
+func TestH090b(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write(".gate.toml", "[workspace.alpha]\ndir = \".\"\nkind = \"node\"\nbuild = [\"echo alpha\"]\n[workspace.beta]\ndir = \".\"\nkind = \"node\"\nbuild = [\"echo beta\"]\n")
+	sha := r.commit()
+	cfg := &Config{Workspaces: []Workspace{{ID: "alpha", Dir: ".", Kind: "node"}, {ID: "beta", Dir: ".", Kind: "node"}}, Checks: []Check{{ID: "check", Cmd: "true", Dir: ".", Reads: []string{"."}}}, repo: r.dir, sha: sha}
+	tree, err := treeOf(r.dir, sha)
+	if err != nil { t.Fatal(err) }
+	rkey, err := repoKey(r.dir)
+	if err != nil { t.Fatal(err) }
+	run := &stageRun{repo: r.dir, sha: sha, tree: tree, rkey: rkey, cfg: cfg, named: []string{"beta"}}
+	if err := writeJSON(resultFile(rkey, tree, "preflight"), M{"schema": "rustright.preflight/1", "commit": sha, "tree": tree, "status": "fail", "named": []string{"alpha"}}); err != nil { t.Fatal(err) }
+	if err := run.runPreflight(); err != nil { t.Fatal(err) }
+	for _, id := range run.named { if id == "alpha" { t.Fatal("H090b: failed preflight carried alpha into later request") } }
+}

@@ -1,0 +1,83 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func h170aShellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+
+func TestH170a(t *testing.T) {
+	if os.Getenv("H170_CHILD") == "1" {
+		code := cliMain([]string{"preflight", os.Getenv("H170_REPO"), "--commit", os.Getenv("H170_SHA"), "--json"})
+		os.Exit(code)
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	arrivals := filepath.Join(t.TempDir(), "arrivals")
+	release := filepath.Join(filepath.Dir(arrivals), "release")
+	cmd := fmt.Sprintf("printf 'x\\n' >> %s; while [ ! -e %s ]; do sleep 0.02; done", h170aShellQuote(arrivals), h170aShellQuote(release))
+	if runtime.GOOS == "windows" {
+		script := filepath.Join(t.TempDir(), "hold.cmd")
+		body := fmt.Sprintf("@echo off\r\n>>\"%s\" echo x\r\n:wait\r\nif exist \"%s\" exit /b 0\r\n>nul ping -n 2 127.0.0.1\r\ngoto wait\r\n", arrivals, release)
+		if err := os.WriteFile(script, []byte(body), 0o644); err != nil { t.Fatal(err) }
+		cmd = strconv.Quote(script)
+	}
+	r.write(".gate.toml", fmt.Sprintf("[[check]]\nid = \"check\"\ncmd = %s\n", strconv.Quote(cmd)))
+	const count = 6
+	r.write("src.txt", "probe\n")
+	r.commit()
+	results := make(chan error, count)
+	var wg sync.WaitGroup
+	children := make([]*exec.Cmd, 0, count)
+	start := func(sha string) {
+		wg.Add(1)
+		cmd := exec.Command(os.Args[0], "-test.run=^TestH170a$", "-test.v")
+		cmd.Env = append(os.Environ(), "H170_CHILD=1", "H170_REPO="+r.dir, "H170_SHA="+sha)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Start(); err != nil { t.Fatal(err) }
+		children = append(children, cmd)
+		go func() {
+			defer wg.Done()
+			results <- cmd.Wait()
+		}()
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	if runtime.GOOS == "windows" { deadline = time.Now().Add(30 * time.Second) }
+	got := 0
+	for i := 0; i < count; i++ {
+		r.git("commit", "--allow-empty", "-q", "-m", fmt.Sprintf("probe %d", i))
+		sha := r.git("rev-parse", "HEAD")
+		start(sha)
+		for time.Now().Before(deadline) {
+			body, _ := os.ReadFile(arrivals)
+			trimmed := strings.TrimSpace(string(body))
+			got = 0
+			if trimmed != "" { got = len(strings.Split(trimmed, "\n")) }
+			if got >= i+1 { break }
+			time.Sleep(50 * time.Millisecond)
+		}
+		if got < i+1 { break }
+	}
+	if got < count {
+		_ = os.WriteFile(release, nil, 0o644)
+		for _, cmd := range children { _ = cmd.Process.Kill() }
+		wg.Wait()
+		t.Fatalf("H170a: only %d/%d preflights entered checks concurrently", got, count)
+	}
+	if err := os.WriteFile(release, nil, 0o644); err != nil { t.Fatal(err) }
+	wg.Wait()
+	close(results)
+	for err := range results {
+		if err != nil { t.Fatalf("H170a: concurrent preflight failed: %v", err) }
+	}
+}

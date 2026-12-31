@@ -1,0 +1,19 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestH177a(t *testing.T) {
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	cache := t.TempDir()
+	if cmdDoctor([]string{"--set-home", os.Getenv("GATE_HOME")}) != exitOK || cmdDoctor([]string{"--set-cache", cache}) != exitOK {
+		t.Fatal("H177a: could not record machine cache through Gate doctor")
+	}
+	if got := sharedPath("compile-lane.lock"); got != filepath.Join(cache, "compile-lane.lock") {
+		t.Fatalf("H177a: compile lane did not use recorded machine cache: %q", got)
+	}
+}

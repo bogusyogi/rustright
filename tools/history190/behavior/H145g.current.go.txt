@@ -1,0 +1,17 @@
+package main
+
+import (
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestH145g(t *testing.T) {
+	var worked atomic.Int64
+	told := make(chan string, 1)
+	stop := tellFlags(time.Millisecond, func() M { return M{"repo":"/x/app", "commit":"aaaaaaaaaaaa", "worked_seconds":float64(worked.Load())} }, func(flag string) { told <- flag })
+	worked.Store(601)
+	select { case flag := <-told: if !strings.Contains(flag, "worked over 10 minutes") { t.Fatal(flag) }; case <-time.After(time.Second): t.Fatal("H145g: limit was not announced while running") }
+	stop()
+}

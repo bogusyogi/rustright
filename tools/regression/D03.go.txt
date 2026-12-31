@@ -1,0 +1,146 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Reduced lane witness. It checks only child-build, child-test-compile,
+// later-app ordering, so unrelated setup failures cannot earn D03 credit.
+func TestReplayD03(t *testing.T) {
+	replayStart(t)
+	isolateAccountCache(t)
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	oldRepos, oldArrived, oldLimit, oldWait := reposRoot, arrived, testsWaitAtMost, inLine.Load()
+	reposRoot = "any"
+	testsWaitAtMost = 10 * time.Second
+	t.Cleanup(func() {
+		reposRoot, arrived, testsWaitAtMost = oldRepos, oldArrived, oldLimit
+		inLine.Store(oldWait)
+		leaveLane()
+		if held != nil {
+			held.leave()
+			held = nil
+		}
+	})
+	base := time.Now()
+	parentNs, laterNs := base.Add(-20*time.Second).UnixNano(), base.Add(-5*time.Second).UnixNano()
+	parent := strconv.FormatInt(parentNs, 10)
+	t.Setenv("GATE_ARRIVED", parent)
+	arrived = arrival(base, parent)
+	eventsFile := filepath.Join(t.TempDir(), "lane-order.log")
+	appendEvent := func(event string) {
+		f, err := os.OpenFile(eventsFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return
+		}
+		_, _ = f.WriteString(event + "\n")
+		_ = f.Close()
+	}
+	unixBuild, _ := json.Marshal(fmt.Sprintf("sh -c 'echo child-build >> %q; true cargo build --release'", filepath.ToSlash(eventsFile)))
+	winBuild, _ := json.Marshal(fmt.Sprintf("cmd /c \"echo child-build>> \"%s\" & rem cargo build --release\"", eventsFile))
+	unixTest, _ := json.Marshal(fmt.Sprintf("sh -c 'echo child-test-compile >> %q; true cargo test --release --no-run'", filepath.ToSlash(eventsFile)))
+	winTest, _ := json.Marshal(fmt.Sprintf("cmd /c \"echo child-test-compile>> \"%s\" & rem cargo test --release --no-run\"", eventsFile))
+	r := newRepo(t)
+	r.write(".gate.toml", fmt.Sprintf(`[[check]]
+id = "ok"
+cmd = "git status --porcelain"
+reads = [".gate.toml"]
+
+[workspace.child]
+dir = "."
+kind = "node"
+extra_reads = [".gate.toml"]
+b = [
+  { systems = ["macos", "linux"], cmd = %s },
+  { systems = ["windows"], cmd = %s },
+  { systems = ["macos", "linux"], cmd = %s },
+  { systems = ["windows"], cmd = %s },
+]
+tests = ["git status --porcelain"]
+`, unixBuild, winBuild, unixTest, winTest))
+	sha := r.commit()
+	if code := cliMain([]string{"preflight", r.dir, "--commit", sha, "--workspace", "child"}); code != exitOK {
+		t.Fatalf("preflight setup failed: exit %d", code)
+	}
+	holder := laneLock()
+	if !holder.acquire() {
+		t.Fatal("could not acquire initial lane holder")
+	}
+	holderHeld := true
+	defer func() {
+		if holderHeld {
+			holder.release()
+		}
+	}()
+	queueDir := holder.path + ".queue"
+	_ = os.MkdirAll(queueDir, 0o755)
+	later := &OsLock{path: filepath.Join(queueDir, fmt.Sprintf("%020d-999999", laterNs))}
+	if !later.acquire() {
+		t.Fatal("could not reserve later ticket")
+	}
+	laterHeld := true
+	defer func() {
+		if laterHeld {
+			later.discardTicket()
+		}
+	}()
+	laterDone := make(chan struct{})
+	go func() {
+		defer close(laterDone)
+		appLane := laneLock()
+		for {
+			entries, _ := os.ReadDir(queueDir)
+			older := false
+			for _, entry := range entries {
+				if entry.Name() < filepath.Base(later.path) {
+					older = true
+					break
+				}
+			}
+			if !older && appLane.acquire() {
+				appendEvent("later-app")
+				later.discardTicket()
+				laterHeld = false
+				time.Sleep(80 * time.Millisecond)
+				appLane.release()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	buildDone := make(chan int, 1)
+	go func() { buildDone <- cliMain([]string{"build", r.dir, "--commit", sha, "--workspace", "child"}) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		entries, _ := os.ReadDir(queueDir)
+		if len(entries) >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("child build did not join queue")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	holder.release()
+	holderHeld = false
+	code := <-buildDone
+	<-laterDone
+	if code != exitOK {
+		t.Fatalf("child build setup failed: exit %d", code)
+	}
+	if got := strings.Fields(readText(eventsFile)); !slices.Equal(got, []string{"child-build", "child-test-compile", "later-app"}) {
+		if !slices.Equal(got, []string{"child-build", "later-app", "child-test-compile"}) {
+			t.Fatalf("unexpected event sequence: %v", got)
+		}
+		replayMiss(t, "Later application overtook nested test compilation")
+	}
+}

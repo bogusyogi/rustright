@@ -1,0 +1,9 @@
+package main
+
+import "testing"
+
+func TestH108(t *testing.T) {
+	if _, ok := parseCargoTest(`set TAURI_CONFIG={"bundle":null}&& cargo test -p app --release --lib`); !ok {
+		t.Fatal("H108: Windows set NAME=value&& cargo test prefix was not parsed")
+	}
+}

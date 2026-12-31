@@ -1,0 +1,39 @@
+package discover
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestH145f(t *testing.T) {
+	files := map[string]bool{
+		"Cargo.toml": true, "Cargo.lock": true, "rust-toolchain.toml": true,
+		"src/lib.rs": true, "tauri.conf.json": true, "package.json": true,
+		"pnpm-lock.yaml": true, "right-release.config.json": true,
+	}
+	body := map[string]string{
+		"Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+		"Cargo.lock": "version = 4\n",
+		"rust-toolchain.toml": "[toolchain]\nchannel = \"1.100.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n",
+		"src/lib.rs": "pub fn app() {}\n",
+		"tauri.conf.json": `{"build":{"frontendDist":"dist"}}`,
+		"package.json": `{"devDependencies":{"@rightkit/release":"0.6.120"}}`,
+		"pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+		"right-release.config.json": "{}\n",
+	}
+	plan, _, found, err := Discover(files, func(name string) string { return body[name] })
+	if err != nil || !found {
+		t.Fatalf("H145f: discovery failed: %v", err)
+	}
+	var doc struct{ Checks []struct{ ID, Cmd string } }
+	if err := json.Unmarshal([]byte(plan), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range doc.Checks {
+		if strings.HasPrefix(check.ID, "release-") && strings.Contains(check.Cmd, "before-compile") {
+			return
+		}
+	}
+	t.Fatal("H145f: app release requirements were absent from discovery")
+}

@@ -1,0 +1,10 @@
+package main
+
+import "testing"
+
+func TestH051b(t *testing.T) {
+	got, err := parseArgs([]string{"build", "--commit", "", "--commit", "HEAD", "--workspace", "ws"}, []string{"commit", "workspace"}, nil)
+	if err != nil || len(got.val["commit"]) != 2 || got.val["commit"][0] != "" || got.val["commit"][1] != "HEAD" {
+		t.Fatal("H051b: detached empty commit could not be followed by resolved commit")
+	}
+}

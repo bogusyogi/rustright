@@ -1,0 +1,11 @@
+package main
+
+import "testing"
+
+// H123a is a runtime control for the guard implementation across the pure
+// guard.go -> writes.go rename: safe hook requests must remain accepted.
+func TestH123a(t *testing.T) {
+	if code := cliMain([]string{"_hook"}); code != 0 {
+		t.Fatalf("H123a: safe hook request failed after file rename: %d", code)
+	}
+}

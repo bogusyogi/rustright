@@ -1,0 +1,23 @@
+package e2e_test
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestH173a(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "TestStage4VersionIsSixZeroZero"
+	out, err := exec.Command(exe, "-test.v", "-test.run=^"+name+"$").CombinedOutput()
+	if err != nil && strings.Contains(string(out), "gate version: 0 \"simple-gate 0.6.12 ") {
+		t.Fatalf("H173a: binary rejected by version test %s", out)
+	}
+	if err != nil || !strings.Contains(string(out), "--- PASS: "+name+" (") {
+		t.Fatalf("version check %v %s", err, out)
+	}
+}

@@ -1,0 +1,15 @@
+package main
+
+import "testing"
+
+func TestH145b(t *testing.T) {
+	result := M{"status": "fail", "steps": []M{{
+		"name": "build:1",
+		"status": "fail",
+		"exit": 101,
+		"tail": "error: could not write output to target/app.o: Operation not permitted",
+	}}}
+	if got := outcomeOf(result); got != "infrastructure" {
+		t.Fatalf("H145b: compiler write denial was classified as %q, want infrastructure", got)
+	}
+}

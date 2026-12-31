@@ -1,0 +1,26 @@
+package main
+
+import "testing"
+
+// H143 exercises the production stage selector used by one build. Every
+// explicitly requested workspace must survive admission; the historical
+// change repaired only its e2e stimulus, so this remains an executable
+// no-red/green witness when the selector is unchanged.
+func TestH143(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	r := newRepo(t)
+	r.write("ws/package.json", "{}\n")
+	r.write("more/package.json", "{}\n")
+	r.write(".gate.toml", "[workspace.ws]\ndir=\"ws\"\nkind=\"node\"\nb=[\"echo ws\"]\n[workspace.more]\ndir=\"more\"\nkind=\"node\"\nb=[\"echo more\"]\n")
+	sha := r.commit()
+	cfg, _, err := resolveConfig(r.dir, sha)
+	if err != nil { t.Fatal(err) }
+	run := &stageRun{repo: r.dir, sha: sha, rkey: "h143", cfg: cfg}
+	selected, err := run.selected([]string{"ws", "more"}, false)
+	if err != nil { t.Fatal(err) }
+	got := map[string]bool{}
+	for _, ws := range selected { got[ws.ID] = true }
+	if len(got) != 2 || !got["ws"] || !got["more"] {
+		t.Fatalf("H143: one build did not retain both requested parts: ids=%v", got)
+	}
+}

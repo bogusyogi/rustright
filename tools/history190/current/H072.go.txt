@@ -1,0 +1,43 @@
+package e2e_test
+
+import (
+	"strings"
+	"testing"
+)
+
+// Exercise the actual lint stage. Arbitrary B commands run in the build
+// stage and a missing plan can fail before a single command has run.
+func TestH072(t *testing.T) {
+	requireCargo(t)
+	for _, mode := range []string{"false", "true"} {
+		t.Run(mode, func(t *testing.T) {
+			j := newJourney(t)
+			j.env["GITHUB_ACTIONS"] = mode
+			a, b := j.ownCrate("lint_a"), j.ownCrate("lint_b")
+			for dir, id := range map[string]string{"a": a, "b": b} {
+				j.write(dir+"/Cargo.toml", crate(id))
+				j.write(dir+"/src/lib.rs", "pub fn one() -> u32 {\n    return 1;\n}\n")
+			}
+			j.write("Cargo.toml", "[workspace]\nresolver = \"3\"\nmembers = [\"a\", \"b\"]\n"+release)
+			j.write("rust-toolchain.toml", pin)
+			j.write(".gate.toml", "parallel_tests = true\n")
+			j.write(".gitignore", "target/\n")
+			cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
+			calls := cargoCalls(t, j.envBox)
+			said := j.say(1, "build", "--workspace", a, "--workspace", b)
+			want, other := "nothing was compiled", "the failing workspaces were not built"
+			if mode == "true" {
+				want, other = other, want
+			}
+			if !strings.Contains(said, "lint errors in "+a+", "+b+": "+want) || strings.Contains(said, other) ||
+				strings.Contains(said, "went on after") {
+				t.Fatalf("H072: wrong lint report %q", said)
+			}
+			raw := readText(t, calls)
+			if strings.Count(raw, "|clippy ") != 1 || !strings.Contains(raw, "-p "+a+" ") ||
+				!strings.Contains(raw, "-p "+b+" ") || strings.Contains(raw, "|build ") || strings.Contains(raw, "|test ") {
+				t.Fatalf("H072: expected both lints & no subsequent build or test, got %s", raw)
+			}
+		})
+	}
+}

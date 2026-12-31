@@ -1,0 +1,17 @@
+package e2e_test
+
+import "testing"
+
+func TestH050b(t *testing.T) {
+	defer func() {
+		if v := recover(); v != nil {
+			t.Fatalf("H050b: missing checks in a failed response caused panic: %v", v)
+		}
+	}()
+	if got := checkRows(map[string]any{"status": "fail"}); len(got) != 0 {
+		t.Fatalf("H050b: unexpected checks for failed response: %v", got)
+	}
+	if checkRows(map[string]any{"checks": []any{map[string]any{"id": "ok"}}})["ok"] == nil {
+		t.Fatal("lost a valid check")
+	}
+}

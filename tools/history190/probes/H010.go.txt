@@ -1,0 +1,24 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestH010(t *testing.T) {
+
+	for cmd, anew := range map[string]bool{
+		"cargo test -p a --locked --release --no-run --lib --bins --tests": true,
+		"cargo test -p a --locked --release --no-run":                      true,
+		"cargo test -p a --locked --release --no-run --tests":              true, // Cargo builds the library's own tests with these
+		"cargo test -p a --locked --release --test it --no-run":            false,
+		"cargo test -p a --locked --release --doc":                         false,
+		"cargo test -p a --locked --release --no-fail-fast --lib":          false,
+		"cargo build -p a --locked --release":                              false,
+		"cargo clippy -p a --all-targets --no-deps --locked --release":     false,
+	} {
+		if got := strings.Contains(keyedCmd(cmd, false), "\x00doctests --locked"); got != anew {
+			t.Errorf("H010: %q is keyed anew: %v, want %v", cmd, got, anew)
+		}
+	}
+}

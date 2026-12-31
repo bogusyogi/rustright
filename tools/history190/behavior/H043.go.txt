@@ -1,0 +1,47 @@
+//go:build windows
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+func TestH043(t *testing.T) {
+	if os.Getenv("RR_PRIORITY_WITNESS") == "1" {
+		handle, err := syscall.GetCurrentProcess()
+		if err != nil {
+			t.Fatal(err)
+		}
+		class, _, err := syscall.NewLazyDLL("kernel32.dll").NewProc("GetPriorityClass").Call(uintptr(handle))
+		if class == 0 {
+			t.Fatal(err)
+		}
+		fmt.Printf("priority=%x!\n", class)
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "priority.log")
+	env := stepEnv(nil)
+	env["GATE_LANE"] = "test"
+	env["GATE_KIND"] = "cargo"
+	env["RR_PRIORITY_WITNESS"] = "1"
+	code, _, _ := runLogged("priority", true, t.TempDir(), env, log, 60, exe, "-test.v", "-test.run=^TestH043$")
+	data, err := os.ReadFile(log)
+	if err != nil || code != 0 {
+		t.Fatalf("priority fixture %v, exit %d: %s", err, code, data)
+	}
+	if strings.Contains(string(data), "priority=4000!") {
+		t.Fatal("H043: tests started at below-normal priority")
+	}
+	if !strings.Contains(string(data), "priority=20!") {
+		t.Fatalf("unexpected priority: %s", data)
+	}
+}

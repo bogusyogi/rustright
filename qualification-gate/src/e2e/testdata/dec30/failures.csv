@@ -1,0 +1,19 @@
+id,owner,failure,reported,what must hold,tests
+D01,gate,Machine journey rejected the CLI,25–30 December 2026,Journey accepts the shipped version,TestLoop07_CLIVersionMatchesJourneyMachineVersionAssertion
+D02,gate,Web build reported changed files,25–30 December 2026,Generated state leaves checkout clean,TestLoop08_WebWorkspaceGitignoreIsolatesPnpm11WorkspaceStateFiles
+D03,gate,Later app overtook test compilation,25–30 December 2026,Child retains arrival,TestLoop01_NestedTestCompileKeepsInheritedArrivalAheadOfLaterApps
+D04,gate,Valid package unavailable after upgrade,25–30 December 2026,Revalidate current rules read-only,TestLoop02_StoredPackageSurvivesGateBinaryUpgradeWhileRejectingRuleBreak
+D05,gate,Repeated Class A planning,25–30 December 2026,Plan checks once per batch,TestLoop04_MultiWorkspaceExecuteAdmitsClassAOncePerBatch
+D06,gate,Repeated source scan,25–30 December 2026,Reuse unchanged blob verdicts,TestLoop05_StandardCommitPersistsSourceBlobVerdictsAcrossProcesses
+D07,gate,Repeated preflight on rebase,25–30 December 2026,Rebind receipt chain without compile,TestLoop06_IdenticalTreeRebaseRebindsFullReceiptChainWithoutRecompiling
+D08,gate,Repeated Q1 evaluation,25–30 December 2026,Evaluate each distinct policy tree once,TestDistinctPolicyEvaluations
+D09,gate,Existing legacy QA refused,25–30 December 2026,Preserve continuously present finding,TestQ1EarlierBytesAreNoRemoval
+D10,gate,Wrong nested QA resolution,25–30 December 2026,Use owning plan,TestSuiteNestedManifestPlans
+D11,gate,Live test executable evicted,25–30 December 2026,Protect running executable,TestAnotherCheckoutCannotEvictAnActiveTest
+D12,gate,Catalogue checks reran on source edits,25–30 December 2026,Keep unrelated manifest checks warm,TestOneDirectoryExclusionTracksTheSelectedTree
+D13,gate,Offline fetch lacked targets,25–30 December 2026,Discover all implicit targets,TestPinFetchIncludesImplicitCargoTargets
+D14,gate,Cleanup missed child exit,25–30 December 2026,All observers receive the same result,TestExitBroadcastToLateObservers
+D15,gate,Widened shared features,25–30 December 2026,Separate incompatible graphs,TestNamedCohortIsolationAtScale
+D16,gate,Stale feature graph,25–30 December 2026,Recompute graph,TestGraphInputBoundaries
+D17,gate,Child ran before adjustment,25–30 December 2026,Set priority before exec,TestPriorityAtProcessStart
+D18,gate,Stale qualification inputs,25–30 December 2026,Reject without edits,TestPinPreparationNeverChangesFrozenInputs

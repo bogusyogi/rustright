@@ -1,0 +1,18 @@
+package main
+
+import (
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestH149(t *testing.T) {
+	caller := t.TempDir()
+	accountFrom = "GATE_TEST_ACCOUNT"
+	t.Setenv(accountFrom, caller)
+	got, err := sharedRoot()
+	if err != nil { t.Fatal(err) }
+	if (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && filepath.Clean(got) == filepath.Join(filepath.Clean(caller), ".cache", "RustRight") {
+		t.Fatal("H149: machine build root followed caller-selected account instead of fixed machine folder")
+	}
+}

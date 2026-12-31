@@ -1,0 +1,39 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestH110a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	r := newRepo(t)
+	r.write("input.txt", "one\n")
+	r.write(".gitignore", "dist/\n")
+	first := r.commit()
+	out := filepath.Join(r.dir, "dist", "bundle.js")
+	if err := os.MkdirAll(filepath.Join(r.dir, "dist"), 0o755); err != nil { t.Fatal(err) }
+	step := Step{Cmd: "echo bundle > dist/bundle.js", Reads: []string{"input.txt"}, Outputs: []string{"dist/bundle.js"}}
+	marks, logs := filepath.Join(t.TempDir(), "marks"), filepath.Join(t.TempDir(), "logs")
+	if err := os.MkdirAll(marks, 0o755); err != nil { t.Fatal(err) }
+	if err := os.MkdirAll(logs, 0o755); err != nil { t.Fatal(err) }
+	run := func(sha string) {
+		t.Helper()
+		rows, ok := setupRun(r.dir, sha, []Step{step}, r.dir, marks, stepEnv(nil), logs, func() float64 { return 30 }, "setup", Context{})
+		if !ok { t.Fatalf("H110a: setup failed at %s: %v", sha, rows) }
+	}
+	run(first)
+	want := time.Unix(1_700_000_000, 123_000_000)
+	if err := os.Chtimes(out, want, want); err != nil { t.Fatal(err) }
+	r.write("input.txt", "two\n")
+	second := r.commit()
+	run(second)
+	info, err := os.Stat(out)
+	if err != nil { t.Fatal(err) }
+	if !info.ModTime().Equal(want) {
+		t.Fatalf("H110a: unchanged setup output timestamp was rebuilt: got %v want %v", info.ModTime(), want)
+	}
+}

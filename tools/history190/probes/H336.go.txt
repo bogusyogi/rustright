@@ -1,0 +1,6 @@
+package main
+import "testing"
+func TestH336(t *testing.T) {
+ t.Cleanup(func() { if t.Failed() {t.Log("H336: TestWhatAReleaseAsksOfTheMachineIsAskedAgain failed")} })
+ TestWhatAReleaseAsksOfTheMachineIsAskedAgain(t)
+}

@@ -1,0 +1,22 @@
+//go:build windows
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+)
+
+func TestH104(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	pid := os.Getpid() + 100000
+	stopRun(pid)
+	marker := p("stops", strconv.Itoa(pid))
+	defer remove(marker)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("H104: Windows stop request did not create graceful-stop marker %s: %v", filepath.Base(marker), err)
+	}
+}

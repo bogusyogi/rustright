@@ -1,0 +1,14 @@
+package main
+
+import (
+    "strings"
+    "testing"
+)
+
+func TestH031(t *testing.T) {
+    selected:=[]*Workspace{{ID:"a"},{ID:"b"},{ID:"c"}}
+    trees:=[]map[string]string{{"shared v1":"std"},{"shared v1":"extra"},{"shared v1":"std"}}
+    groups:=packCohorts([]int{0,1,2},selected,trees)
+    if len(groups)!=2 { t.Fatalf("H031: incompatible graphs were packed together: %v",groups) }
+    for _,g:=range groups { if strings.Contains(strings.Join(g.names," "),"a")&&strings.Contains(strings.Join(g.names," "),"b"){t.Fatal("H031: widened graph mixed with compatible crate")} }
+}

@@ -1,0 +1,14 @@
+package main
+
+import "testing"
+
+func TestH145l(t *testing.T) {
+	r := stdApp(t)
+	r.write(".gate.toml", `[workspace.app]
+dir = "app"
+b = ["echo before && cargo build --locked --offline --release --target-dir elsewhere"]
+`)
+	if got, _ := stdBroken(t, r); got == "[]" {
+		t.Fatal("H145l: chained Cargo command evaded build-mode validation")
+	}
+}

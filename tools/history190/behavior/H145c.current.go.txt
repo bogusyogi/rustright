@@ -1,0 +1,34 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func TestH145c(t *testing.T) {
+	repo := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("H145c: git %v: %v: %s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	run("config", "user.name", "Gate probe")
+	run("config", "user.email", "gate@example.invalid")
+	if err := os.WriteFile(filepath.Join(repo, "input.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal("H145c: input: ", err)
+	}
+	run("add", "input.txt")
+	run("commit", "-qm", "input")
+	cfg := &Config{Setup: []Step{{Cmd: "echo setup"}}, Checks: []Check{{ID: "fmt-app", Cmd: "echo check"}}}
+	items, err := planChecks(repo, "HEAD", cfg, nil, false)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("H145c: plan checks: %v len=%d", err, len(items))
+	}
+	if len(items[0].extra.Setup) != 0 {
+		t.Fatalf("H145c: formatting check retained unrelated setup: %v", items[0].extra.Setup)
+	}
+}

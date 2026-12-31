@@ -1,0 +1,4 @@
+package main
+
+import("encoding/json";"strings";"testing")
+func TestH088(t *testing.T){ t.Setenv("GATE_HOME",t.TempDir()); old:=reposRoot; reposRoot="any"; t.Cleanup(func(){reposRoot=old}); r:=newRepo(t); r.write("ws/package.json","{}\n"); r.write(".gate.toml","[workspace.ws]\ndir=\"ws\"\nkind=\"node\"\nextra_reads=[\".gate.toml\"]\nb=[\"echo built\"]\n"); sha:=r.commit(); a:=&parsed{pos:[]string{r.dir},val:map[string][]string{"commit":{sha},"workspace":{"ws"}},flag:map[string]bool{"json":true}}; if c:=cmdBuild(a);c!=exitOK{t.Fatalf("H088: build failed: %d",c)}; lines:=strings.Split(strings.TrimSpace(readText(p("logs","builds.jsonl"))),"\n"); var row M; if e:=json.Unmarshal([]byte(lines[len(lines)-1]),&row);e!=nil{t.Fatal(e)}; for _,k:=range []string{"in_line_seconds","crates_built","crates_reused"}{if _,ok:=row[k];!ok{t.Fatalf("H088: missing %s",k)}} }

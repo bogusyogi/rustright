@@ -1,0 +1,35 @@
+package main
+
+import (
+    "os"
+    "os/exec"
+    "path/filepath"
+    "strings"
+    "testing"
+)
+
+func TestH002(t *testing.T) {
+    failedLint := M{"status": "fail", "steps": []M{{"name": "lint-root", "status": "fail", "exit": 1}}}
+    if got := outcomeOf(failedLint); got != "code-failure" { t.Fatalf("H002: failed lint outcome = %q, want code-failure", got) }
+    if got := storedBuildStatus(M{"schema": "rustright.build/1", "tree": "tree", "status": "fail"}, "tree", ""); got != "fail" { t.Fatalf("H002: stored failed build = %q, want fail", got) }
+
+    // Exercise public `gate stored --to build`: a workspace receipt whose lint failed
+    // must refuse storage even when its nominal workspace status says pass.
+    t.Setenv("GATE_HOME", t.TempDir()); ensureHome()
+    dir := t.TempDir(); run := func(args ...string) { c:=exec.Command("git",args...); c.Dir=dir; if out,err:=c.CombinedOutput(); err!=nil {t.Fatalf("H002: git %v: %v %s",args,err,out)} }
+    write := func(name, body string) { p:=filepath.Join(dir,name); if err:=os.MkdirAll(filepath.Dir(p),0755);err!=nil{t.Fatal(err)}; if err:=os.WriteFile(p,[]byte(body),0644);err!=nil{t.Fatal(err)} }
+    run("init","-q"); run("config","user.email","gate@example.invalid"); run("config","user.name","Gate")
+    write(".gate.toml", "[workspace.web]\ndir=\"web\"\nkind=\"node\"\nb=[]\nbuild=[\"true\"]\ntests=[]\n")
+    write("web/package.json", "{}\n"); run("add","."); run("commit","-qm","fixture")
+    sha := strings.TrimSpace(string(mustOutputH002(t,dir,"rev-parse","HEAD"))); cfg,_,err:=resolveConfig(dir,sha); if err!=nil{t.Fatal(err)}; if cfg.workspace("web")==nil{t.Fatal("H002: web workspace absent")}
+    checks,err:=planChecks(dir,sha,cfg,[]string{"web"},false); if err!=nil{t.Fatal(err)}; for _,item:=range checks { putCacheH002(item.key,"check",stepIdent("fixture","web",item.check.ID),sha) }
+    tree,err:=treeOf(dir,sha); if err!=nil{t.Fatal(err)}; key,err:=repoKey(dir); if err!=nil{t.Fatal(err)}
+    pre := M{"schema":"rustright.preflight/1","commit":sha,"tree":tree,"status":"pass","named":[]string{"web"},"scopes":[]M{{"named":[]string{"web"}}}}
+    preRaw:=encodeJSON(pre); build:=M{"schema":"rustright.build/1","commit":sha,"tree":tree,"status":"pass","preflight_digest":sha256Hex(preRaw),"preflight_receipt":string(preRaw),"workspaces":M{"web":M{"status":"pass","steps":[]M{{"name":"lint-root","status":"fail","exit":1}}}}}
+    if err:=writeJSON(resultFile(key,tree,"preflight"),pre);err!=nil{t.Fatal(err)}; if err:=writeJSON(resultFile(key,tree,"build"),build);err!=nil{t.Fatal(err)}
+    steps,err:=workspacePlan(dir,sha,cfg,cfg.workspace("web"),"build",false); if err!=nil{t.Fatal(err)}; for _,step:=range steps { putCacheH002(step.Key,step.Class,stepIdent(key,"web",step.Name),sha) }
+    if code:=cmdStored([]string{dir,"--to","build"}); code==0 { t.Fatal("H002: gate stored accepted failed lint receipt") }
+}
+
+func mustOutputH002(t *testing.T, dir string, args ...string) []byte { t.Helper(); c:=exec.Command("git",args...); c.Dir=dir; out,err:=c.Output(); if err!=nil{t.Fatal(err)}; return out }
+func putCacheH002(k,kind,ident,sha string) { _=writeJSON(cachePath(k),M{"key":k,"status":"pass","kind":kind,"id":ident,"job":"fixture","first_commit":sha,"seconds":0.0,"stored_at":now()}) }

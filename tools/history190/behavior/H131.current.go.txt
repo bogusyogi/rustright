@@ -1,0 +1,27 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestH131(t *testing.T) {
+	repo := t.TempDir()
+	git := func(args ...string) string { t.Helper(); c := exec.Command("git", append([]string{"-C", repo}, args...)...); out, err := c.Output(); if err != nil { t.Fatal(err) }; return strings.TrimSpace(string(out)) }
+	git("init", "-q"); git("config", "user.name", "Gate probe"); git("config", "user.email", "gate@example.invalid"); git("config", "core.trustctime", "false"); git("config", "core.checkStat", "minimal")
+	file := filepath.Join(repo, "same.txt")
+	if err := os.WriteFile(file, []byte("one\n"), 0o644); err != nil { t.Fatal(err) }
+	past := time.Now().Add(-10 * time.Minute).Truncate(time.Second); if err := os.Chtimes(file, past, past); err != nil { t.Fatal(err) }
+	info, err := os.Stat(file); if err != nil { t.Fatal(err) }; stamp := info.ModTime()
+	git("add", "same.txt"); git("commit", "-qm", "initial")
+	index := filepath.Join(repo, ".git", "index"); _ = os.Chtimes(file, stamp, stamp); _ = os.Chtimes(index, stamp, stamp)
+	if err := os.WriteFile(file, []byte("two\n"), 0o644); err != nil { t.Fatal(err) }; _ = os.Chtimes(file, stamp, stamp)
+	got, err := diskID(repo, 0); if err != nil { t.Fatal(err) }
+	blob := git("hash-object", "-w", "same.txt"); fields := strings.Fields(git("ls-tree", "HEAD", "--", "same.txt")); if len(fields) != 4 { t.Fatal("bad tree") }
+	cmd := exec.Command("git", "-C", repo, "mktree"); cmd.Stdin = strings.NewReader(fields[0]+" "+fields[1]+" "+blob+"\t"+fields[3]+"\n"); out, err := cmd.Output(); if err != nil { t.Fatal(err) }
+	if got != strings.TrimSpace(string(out)) { t.Fatalf("H131: same-second edit was missed: got %s", got) }
+}

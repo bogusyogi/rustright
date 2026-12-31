@@ -1,0 +1,54 @@
+package e2e_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestH315(t *testing.T) {
+	j := newJourney(t)
+	hold := filepath.Join(j.tmp, "hold")
+	j.write("src/a.txt", "committed\n")
+	j.write(".gitignore", "local.env\n")
+	j.write("local.env", "kept out of git\n")
+	standardStub(j.write)
+	j.plan(planOf([]map[string]any{check("reads", stepCmd("pass"), "reads", []string{"src"})}, map[string]any{"id": "ws", "dir": ".", "kind": "node", "reads": []string{"src"}, "build": []string{stepCmd("needs", "local.env") + " && " + j.note("built") + " && " + stepCmd("hold", hold)}, "tests": []string{stepCmd("needs", "local.env")}}))
+	_, beforeDoc := gateJSON(t, j.envBox, "stored", "--to", "build")
+	before := fmt.Sprint(beforeDoc["build_status"], " ", beforeDoc["tests_status"])
+	_ = j.held(hold)
+	building := j.start(j.repo, "build", "--workspace", "ws")
+	until(t, "build marker", func() bool {
+		if strings.Contains(j.noted(), "built") {
+			return true
+		}
+		select {
+		case <-building.ended:
+			t.Fatalf("build exited before cancellation: %s%s", building.out(), building.err())
+		default:
+		}
+		return false
+	})
+	id := fmt.Sprint(at(j.runningIn(j.repo), 0, "run_id"))
+	j.say(0, "cancel", id)
+	if building.ends() == 0 || len(j.runningIn(j.repo)) != 0 {
+		t.Fatal("H315: cancelled build passed or still holds folder")
+	}
+	if code, _, _ := j.gate("wait", id); code == 0 || runStatusOf(t, j.envBox, id)["state"] != "cancelled" {
+		t.Fatal("H315: cancelled run did not retain cancelled terminal state")
+	}
+	_, afterDoc := gateJSON(t, j.envBox, "stored", "--to", "build")
+	if after := fmt.Sprint(afterDoc["build_status"], " ", afterDoc["tests_status"]); after != before {
+		t.Fatalf("H315: cancelled build replaced stored result: before %s after %s", before, after)
+	}
+	until(t, "cancellation receipt", func() bool {
+		_, err := os.Stat(filepath.Join(j.home, "logs", "builds.jsonl"))
+		return err == nil
+	})
+	rows := strings.Split(strings.TrimSpace(readText(t, filepath.Join(j.home, "logs", "builds.jsonl"))), "\n")
+	if len(rows) == 0 || !strings.Contains(rows[len(rows)-1], `"status":"cancelled"`) || !strings.Contains(rows[len(rows)-1], `"machine_fault":""`) {
+		t.Fatalf("H315: cancellation log was not clean: %s", rows[len(rows)-1])
+	}
+}

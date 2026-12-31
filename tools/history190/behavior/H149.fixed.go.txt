@@ -1,0 +1,22 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestH149(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		if _, err := os.Stat("/Volumes/D"); err != nil { t.Skip("machine build disk absent") }
+		got, err := fixedRoot(); if err != nil { t.Fatal(err) }
+		want := filepath.Join("/Volumes/D", "RustRight", "cache")
+		if filepath.Clean(got) != filepath.Clean(want) { t.Fatalf("H149: fixed root=%q want=%q", got, want) }
+	} else if runtime.GOOS == "windows" {
+		if _, err := os.Stat(`D:\`); err != nil { t.Skip("machine build disk absent") }
+		got, err := fixedRoot(); if err != nil { t.Fatal(err) }
+		want := filepath.Join(`D:\`, "RustRightGate", "cache")
+		if filepath.Clean(got) != filepath.Clean(want) { t.Fatalf("H149: fixed root=%q want=%q", got, want) }
+	}
+}

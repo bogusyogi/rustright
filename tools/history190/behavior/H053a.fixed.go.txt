@@ -1,0 +1,38 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestH053a(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	step := exec.Command("sleep", "60")
+	step.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := step.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = step.Wait(); close(ended) }()
+	defer step.Process.Kill()
+	const id = "01-run"
+	if err := os.MkdirAll(filepath.Dir(stepsOf(id)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appendLine(stepsOf(id), fmt.Sprintf("%d %s", step.Process.Pid, leaderStart(step.Process.Pid)))
+	if err := writeJSON(p("running", id+".json"), M{"run_id": id, "folder": "x", "pid": os.Getpid()}); err != nil {
+		t.Fatal(err)
+	}
+	liveRuns("running")
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("H053a: dead owner left child running")
+	}
+}
