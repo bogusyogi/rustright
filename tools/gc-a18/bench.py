@@ -7,6 +7,27 @@ def load(f):
     return json.loads(f.read_text(encoding='utf8'))
 def save(f, data):
     f.write_text(json.dumps(data,indent=2)+'\n',encoding='utf8')
+def standard_failures(check, home):
+    if check.get('id')!='standard' or check.get('status')!='fail':
+        return []
+    path=Path(check.get('log') or '').resolve()
+    if not path.is_relative_to((home/'logs'/'checks').resolve()) or path.name!='standard.log' or not path.is_file():
+        return [{'rule':'no_log'}]
+    results=[]
+    for line in path.read_text(encoding='utf8',errors='replace').splitlines():
+        rule=re.match(r'^([A-Z][0-9]{1,3}) ',line)
+        if not rule:
+            continue
+        # Only typed identifiers & source paths, never source text or commands.
+        entry={'rule':rule[1]}
+        item=re.match(r'^[A-Z][0-9]{1,3} ((?:crates|packages|tools|apps)/[a-zA-Z0-9_./-]{1,220}\.(?:rs|go|mjs|toml|json|ts)) ',line)
+        if item and '..' not in item[1]:
+            entry['source']=item[1]
+        key=re.search(r'\[q1 ([a-f0-9]{16})\]$',line)
+        if key:
+            entry['key']=key[1]
+        results.append(entry)
+    return results or [{'rule':'no_rule'}]
 def diagnostic(raw):
     # Keep only structured identifiers. Cargo stderr, paths & excerpts can contain secrets.
     if raw.startswith(b'{'):
@@ -217,6 +238,7 @@ def main():
                 print('diagnostic markers',sorted(set(re.findall(r'(?i)refused|failed|could not|cannot|unknown|missing|error(?:\[E\d+\])?|timeout|not found|stale|offline|invalid|dirty|toolchain|pinned|locked|expired|unavailable|unsupported|pnpm|preflight|architecture|mismatch|permission|denied|untracked|not a repository',txt))),flush=True)
         if op=='preflight':
             x['complete']=preflight_receipt(doc,sha,origin,selectors)
+            x['standard_failures']=[finding for c in doc.get('checks',[]) for finding in standard_failures(c,home)]
             x['preflight_checks']=[dict(id=safe(c.get('id')),status=safe(c.get('status')),seconds=c.get('seconds'))
                                    for c in doc.get('checks',[])]
         for check in (doc.get('checks') or (doc.get('preflight') or {}).get('checks') or []):

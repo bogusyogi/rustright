@@ -1,5 +1,7 @@
 import unittest
-from bench import diagnostic, verified, preflight_receipt
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from bench import standard_failures, diagnostic, verified, preflight_receipt
 import json
 
 class Receipts(unittest.TestCase):
@@ -11,6 +13,22 @@ class Receipts(unittest.TestCase):
 
     def verify(self,*counts):
         return verified(self.doc,'sha','tree',['one','two'],*(counts or (1,1,'pass')))
+
+    def test_standard_categories_hide_excerpts_and_reject_unrelated_logs(self):
+        with TemporaryDirectory() as root:
+            home=Path(root)
+            path=home/'logs'/'checks'/'repo'/'commit'/'standard.log'
+            path.parent.mkdir(parents=True)
+            text='Q1 crates/rightkit-qa/src/guard.rs PRIVATE [q1 ac1d50afa843337d]\nP9 ../PRIVATE PRIVATE\n'
+            path.write_text(text,encoding='utf8')
+            check={'id':'standard','status':'fail','log':str(path)}
+            self.assertEqual(standard_failures(check,home),[
+                {'rule':'Q1','source':'crates/rightkit-qa/src/guard.rs','key':'ac1d50afa843337d'},
+                {'rule':'P9'}])
+            self.assertEqual(standard_failures({**check,'status':'pass'},home),[])
+            other=home/'standard.log'
+            other.write_text(text,encoding='utf8')
+            self.assertEqual(standard_failures({**check,'log':str(other)},home),[{'rule':'no_log'}])
 
     def test_diagnostics(self):
         def err(level):
