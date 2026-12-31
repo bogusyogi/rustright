@@ -258,6 +258,23 @@ func restoreCISlot(ci M) error {
 	return writeJSON(slot, ci)
 }
 
+type notificationError struct{ error }
+
+// Only an explicit client rejection from gh proves this dispatch was refused.
+// An interrupted command, server error or malformed reply remains unresolved.
+func dispatchRejected(answer string) bool {
+	return regexp.MustCompile(`(?m)^gh: (?:[^\r\n]*\(HTTP (?:400|401|403|404|405|422|429)\)|HTTP (?:400|401|403|404|405|422|429))\s*$`).MatchString(answer)
+}
+
+func refusedDispatch(sent, pending M, why string) (int, M) {
+	pending["schema"], pending["request_id"], pending["run_id"], pending["status"], pending["conclusion"] = "rustright.ci/1", sent["request_id"], sent["request_id"], "refused", "refused"
+	if err := retainHosted(pending); err != nil {
+		eprint("gate: " + err.Error())
+	}
+	sent["status"], sent["error"] = "refused", why
+	return exitUsage, sent
+}
+
 func finishHostedCompletion(id string) error {
 	path := p("events", "receipts", id+".json")
 	ci := readJSON(path)
@@ -267,14 +284,16 @@ func finishHostedCompletion(id string) error {
 	if str(ci, "schema") != "rustright.ci/1" || str(ci, "request_id") != id || (str(ci, "status") != "completed" && str(ci, "status") != "refused") {
 		return fmt.Errorf("invalid hosted receipt")
 	}
-	slotErr := restoreCISlot(ci)
-	if err := publishCompletionEvent(path, ci); err != nil {
+	if err := restoreCISlot(ci); err != nil {
 		return err
+	}
+	if err := publishCompletionEvent(path, ci); err != nil {
+		return notificationError{err}
 	}
 	if err := writeCompletionPending(id, M{"status": ci["status"], "terminal": true, "conclusion": ci["conclusion"], "receipt_ref": path}); err != nil {
-		return err
+		return notificationError{err}
 	}
-	return slotErr
+	return nil
 }
 
 // recoverHosted performs read-back only. An empty or ambiguous match cannot

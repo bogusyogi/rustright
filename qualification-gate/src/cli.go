@@ -303,7 +303,7 @@ func cmdStatus(args []string) int {
 			if watchErr != nil {
 				eprint("gate status: " + watchErr.Error())
 				if result == nil {
-					return exitUsage
+					result = M{"request_id": id, "status": "unresolved", "terminal": false, "local_run_id": a.pos[0]}
 				}
 			}
 			a.show(result, func(m M) {

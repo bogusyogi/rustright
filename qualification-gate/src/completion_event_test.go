@@ -134,3 +134,23 @@ func TestLatestSlotDistinguishesRequestsWithEqualProviderID(t *testing.T) {
 		t.Fatal(result)
 	}
 }
+
+func TestDispatchRejectionIsDistinctFromLostAnswer(t *testing.T) {
+	for _, ambiguous := range []string{"gh: HTTP 502 (the run may or may not have started)", "transport failed", "HTTP 404", "{}"} {
+		if dispatchRejected(ambiguous) {
+			t.Fatal("ambiguous response treated as terminal", ambiguous)
+		}
+	}
+	if !dispatchRejected("gh: Validation Failed (HTTP 422)") {
+		t.Fatal("explicit refusal lost")
+	}
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	id := newID()
+	if code, _ := refusedDispatch(M{"request_id": id}, M{"route": "remote"}, "rejected"); code != exitUsage || readJSON(completionEventFile(id))["status"] != "refused" {
+		t.Fatal("missing refusal")
+	}
+	if err := writeCompletionPending(id, M{"status": "watching"}); err == nil {
+		t.Fatal("rejection was reopened")
+	}
+}

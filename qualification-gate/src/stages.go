@@ -1453,12 +1453,7 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 	}
 	if localID != "" {
 		if err := writeJSON(p("events", "links", localID+".json"), M{"request_id": sent["request_id"]}); err != nil {
-			pending["schema"], pending["request_id"], pending["status"], pending["conclusion"] = "rustright.ci/1", sent["request_id"], "refused", "refused"
-			if e := retainHosted(pending); e != nil {
-				eprint("gate: " + e.Error())
-			}
-			sent["status"], sent["error"] = "refused", fmt.Sprintf("cannot bind watch to request: %v", err)
-			return exitUsage, sent
+			return refusedDispatch(sent, pending, fmt.Sprintf("cannot bind watch to request: %v", err))
 		}
 	}
 	answer, code, answered := ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
@@ -1470,6 +1465,8 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 	switch {
 	case !answered:
 		return stop("the CI dispatch %s, and whether GitHub started a run is unknown: verify request %s before retrying", either(stopping.Load(), "was interrupted", "timed out"), sent["request_id"])
+	case code != 0 && dispatchRejected(answer):
+		return refusedDispatch(sent, pending, "GitHub refused the workflow dispatch")
 	case code != 0:
 		return stop("gh ended with an error, and whether GitHub started a run is unknown: verify request %s before retrying\n%s", sent["request_id"], answer)
 	case json.Unmarshal([]byte(answer), &started) != nil || started.ID <= 0:
@@ -1508,6 +1505,10 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 				// A second request for the same commit can replace the latest slot,
 				// never the receipt referenced by an earlier completion event.
 				if err := retainHosted(ci); err != nil {
+					if _, notificationOnly := err.(notificationError); !notificationOnly {
+						eprint("gate: cannot retain CI verdict: " + err.Error())
+						return exitUsage, ci
+					}
 					eprint("gate: completion notification pending: " + err.Error())
 				}
 				return either(f[2] == "success", exitOK, either(f[2] == "failure", exitFailed, exitUsage)), ci
