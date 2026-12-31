@@ -23,6 +23,8 @@ class Receipts(unittest.TestCase):
         self.assertIsNone(diagnostic(b'{oops'))
         self.assertEqual(diagnostic(b'error: could not compile `right-test` because of PRIVATE'),{'kind':'compile','package':'right-test'})
         self.assertEqual(diagnostic(b'error: failed to run custom build command for PRIVATE'),{'kind':'build-script'})
+        self.assertEqual(diagnostic(b'error: failed to run custom build command for `glib-sys v0.1.2`'),{'kind':'build-script','package':'glib-sys'})
+        self.assertEqual(diagnostic(b'  The system library `glib-2.0` required by crate `glib-sys` was not found.'),{'kind':'system-library','library':'glib-2.0','package':'glib-sys'})
         self.assertEqual(diagnostic(b'error: PRIVATE'),{'kind':'unclassified'})
 
     def test_complete(self):

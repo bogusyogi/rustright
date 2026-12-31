@@ -28,12 +28,40 @@ def diagnostic(raw):
                 break
         return item
     if raw.startswith(b'blocked: no verified Clippy result for '):return {'kind':'blocked-clippy'}
+    m=re.search(rb"The system library `([a-zA-Z0-9_+.-]+)` required by crate `([a-zA-Z0-9_-]+)` was not found", raw)
+    if m:return {'kind':'system-library','library':m[1].decode(),'package':m[2].decode()}
+    m=re.search(rb'failed to run custom build command for `([a-zA-Z0-9_-]+) v[^ `]+',raw)
+    if m:return {'kind':'build-script','package':m[1].decode()}
     if not raw.lstrip().startswith((b'error',b'Caused by:',b'fatal:')):return
     for label,words in [('build-script',b'failed to run custom build command'),('disk',b'No space left'),('dependency',b'failed to select a version'),('linker',b'linking with'),('network',b'failed to download'),('killed',b'SIGKILL'),('feature',b'does not contain this feature'),('missing',b'no matching package'),('deadline',b'timed out'),('manifest',b'failed to load manifest')]:
         if words in raw:return {'kind':label}
     m=re.search(rb'could not compile `([a-zA-Z0-9_-]+)`',raw)
     if m:return {'kind':'compile','package':m[1].decode('ascii')}
     return {'kind':'unclassified'}
+
+def node_errors(home,run):
+    # Never upload command arguments, test bodies, stack paths or messages.
+    rows=[]
+    for d in (home/'jobs').glob('*'):
+        if not (d/'run').is_file() or (d/'run').read_text().strip()!=run:continue
+        for f in d.glob('*.log'):
+            with f.open('rb') as stream:
+                cmd=stream.readline(1024)
+                if not cmd.startswith((b'$ pnpm run test',b'$ pnpm run typecheck')):continue
+                row={'step':cmd.split()[3].decode('ascii','replace'),'log':f.name,'files':[],'markers':[],'counts':{}}
+                failed=False
+                for line in stream:
+                    marker=re.search(rb'\b(ERR_[A-Z_]+|EACCES|ENOENT|EPERM|ECONNREFUSED|SyntaxError|TypeError|AssertionError|ReferenceError|RangeError|TS[0-9]{4})\b',line)
+                    if marker and marker[1].decode() not in row['markers']:row['markers'].append(marker[1].decode())
+                    if b'not ok ' in line or '✖'.encode() in line or marker:failed=True
+                    count=re.search(rb' (tests|pass|fail|cancelled|skipped) (\d+)\s*$',line)
+                    if count:row['counts'][count[1].decode()]=int(count[2])
+                    if not failed:continue
+                    for file,num in re.findall(rb'([a-zA-Z0-9_.-]+\.(?:test|spec)\.[mc]?[jt]sx?)(?::(\d+))?',line):
+                        obj=[file.decode(),int(num) if num else None]
+                        if obj not in row['files'] and len(row['files'])<48:row['files'].append(obj)
+                rows.append(row)
+    return rows
 
 def phase_logs(home, run):
     records=[]
@@ -115,7 +143,7 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--gate',type=Path,required=True)
     ap.add_argument('--repo',type=Path,required=True)
-    ap.add_argument('--case',choices=['A','B','C'],required=True)
+    ap.add_argument('--case',choices=['A','B','C','D'],required=True)
     ap.add_argument('--output',type=Path,required=True)
     ap.add_argument('--repeat',type=int,default=1)
     ap.add_argument('--observations',type=int,default=1,choices=range(1,6))
@@ -124,7 +152,12 @@ def main():
     case=load(HERE/(a.case+'.json'));sha=case['commit'];ws=case['workspaces']
     if 'rightkit-ownership' not in ws or not set(case.get('tests_per_member',{})) <= set(ws):
         raise SystemExit('Wrong probe roster')
-    assert len(ws)==len(set(ws))=={'A':19,'B':18,'C':94}[a.case]
+    assert len(ws)==len(set(ws))=={'A':19,'B':18,'C':94,'D':94}[a.case]
+    if a.case=='D':
+        baseline=load(HERE/'C.json')
+        if case!={**baseline,'commit':sha}:raise SystemExit('D must use exactly the C roster and expected tests')
+        diff=subprocess.check_output(['git','diff','--name-only',baseline['commit'],sha],cwd=repo,text=True).splitlines()
+        if set(diff)!=set(case_file for case_file in ['crates/rightkit-media-gen-core/src/descriptor.rs','crates/rightkit-media-gen/src/jobs.rs']):raise SystemExit('Unrelated source delta')
     def rev(key):return subprocess.check_output(['git','rev-parse',key],cwd=repo,text=True).strip()
     if rev('HEAD')!=sha:raise SystemExit('RightKit revision differs')
     started=time.monotonic()
@@ -205,6 +238,7 @@ def main():
                 x['run_id']=rid
                 logs=phase_logs(home,rid);save(out/(name+'-logs.json'),logs)
                 x['phases']=phase_summary(logs)
+                x['node_diagnostics']=node_errors(home,rid)
             if ledger.exists():
                 with ledger.open('rb') as f:
                     f.seek(position)
@@ -242,7 +276,7 @@ def main():
         return proc.returncode or int(x['status'] not in ('pass','complete') or not x.get('complete',True) or not x.get('under_600',True))
     print('Inputs',summary['platform'],summary['arch'],summary['cores'],summary['restored'] or 'no compiler cache restored',flush=True)
     for name,op in [('locked-fetch','fetch'),('preflight','preflight')]:
-        result=call(name,op,[next(w for w in ws if w.startswith('rightkit-'))] if op=='fetch' and a.case!='C' else ws)
+        result=call(name,op,[next(w for w in ws if w.startswith('rightkit-'))] if op=='fetch' and a.case in ('A','B') else ws)
         if result:return result
     failure=0
     for i in range(a.observations):
