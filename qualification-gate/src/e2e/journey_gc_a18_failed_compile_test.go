@@ -48,7 +48,7 @@ func TestJourneyGCA18FailedProductionCompileStaysOneRequest(t *testing.T) {
 	badDiagnostic, topBlocked := false, false
 	for _, step := range badSteps {
 		tail, _ := at(step, "tail").(string)
-		if at(step, "status") == "fail" && strings.Contains(tail, "GC-A18 production compile sentinel") {
+		if at(step, "status") == "fail" && !strings.Contains(tail, "blocked:") && strings.Contains(tail, "GC-A18 production compile sentinel") {
 			badDiagnostic = true
 		}
 	}
@@ -92,7 +92,14 @@ func TestJourneyGCA18FailedTestCompileStaysOneRequest(t *testing.T) {
 		t.Fatalf("GC-A18: failed test compile was retried or split: %v", tests)
 	}
 	steps := fmt.Sprint(at(doc, "build", "workspaces", bad, "steps"))
-	diagnostic := strings.Contains(steps, "GC-A18 test compile sentinel")
+	diagnostic := false
+	ownSteps, _ := at(doc, "build", "workspaces", bad, "steps").([]any)
+	for _, step := range ownSteps {
+		tail, _ := at(step, "tail").(string)
+		if at(step, "status") == "fail" && !strings.Contains(tail, "blocked:") && strings.Contains(tail, "GC-A18 test compile sentinel") {
+			diagnostic = true
+		}
+	}
 	status := at(doc, "build", "workspaces", bad, "status")
 	if !diagnostic || status != "fail" || at(doc, "build", "status") == "pass" || at(doc, "status") == "pass" {
 		logs, _ := filepath.Glob(filepath.Join(j.home, "jobs", "*", "cohort-*.log"))

@@ -791,7 +791,7 @@ func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit f
 		parent, staging := filepath.Dir(env["CARGO_TARGET_DIR"]), ""
 		if testing {
 			// A shared failure needs plain JSON diagnostics mapped to its package.
-			joint = strings.Replace(joint, messageFormat, "--message-format=json", 1) + " --keep-going"
+			joint = strings.Replace(joint, messageFormat, "--message-format=json", 1)
 		} else if strings.HasPrefix(joint, "cargo build ") {
 			joint += " --message-format=json --keep-going"
 			var err error
@@ -812,11 +812,14 @@ func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit f
 			b.failures = map[string]string{}
 			raw := readText(log)
 			unaffected := cleanCohort(raw, names, b.graphs, b.failures)
-			cause := cmp.Or(strings.Join(slices.Sorted(maps.Keys(b.failures)), ", "), logTail(log))
+			cause := strings.Join(slices.Sorted(maps.Keys(b.failures)), ", ")
+			if cause == "" {
+				cause = logTail(log)
+			}
 			b.counts = crateCount(raw)
 			for _, pkg := range names {
 				if slices.Contains(unaffected, pkg) {
-					b.failures[pkg] = "blocked: no verified artifact from failed joint command for " + pkg + " (" + log + ")"
+					b.failures[pkg] = "blocked: no verified artifact from failed joint command for " + pkg + " (" + log + "): " + cause
 				} else if b.failures[pkg] == "" {
 					b.failures[pkg] = "blocked: dependency failed for " + pkg + ": " + cause
 				}
