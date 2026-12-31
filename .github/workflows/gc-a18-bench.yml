@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · 74c0cae0 · find unassigned test compile diagnostic"
+run-name: "GC-A18 · 855214f7 · replay five failures & eleven controls on all hosts"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         suite: [paired]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -18,7 +18,7 @@ jobs:
       run:
         shell: bash
     env:
-      GATE_SOURCE: 74c0cae096cab0832085b33de14bfe7a58b15dff
+      GATE_SOURCE: 855214f73b10b50abb31538f9d86e3e11edfe85f
       GATE_BEFORE: 7423bcac5e5bb35a787f53ade3825066ac92e1d5
       CASE: ${{ matrix.suite }}
       RK_GATE_VERSION: 0.6.44
