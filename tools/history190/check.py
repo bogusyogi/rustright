@@ -55,7 +55,7 @@ def validate(cases):
 def check_source(case, path):
     # These checks describe the older 58-minute suite and second lint pass.
     # Replay the originals on the recorded baseline. Current CI separately
-    # exercises a 305-second wait and requires one attributed lint (GC-A18).
+    # exercises a 305-second wait & both lint planners (H347 and GC-A18).
     historical = {"H153": ".gate.toml", "H347": "qualification-gate/src/lints.go"}
     if case not in historical:
         subprocess.run([sys.executable, str(path)], cwd=ROOT, check=True)

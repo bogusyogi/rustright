@@ -113,20 +113,27 @@ def stage(cases, clean):
         if c['mode'] != 'go' or c['platform'] not in ('any',sys.platform):
             continue
         path = probe_file(FOLDER,c,'current')
-        # Preserve the frozen replay probe. Its demand for a second lint
-        # launch was superseded by GC-A18 on the candidate.
-        if c['id'] == 'H347':
-            path = HERE / 'current' / 'H347.go.txt'
+        # The removed cohort splitter is now tested at the boundary
+        # between a joint request and independent feature verification.
+        if c['id'] in {'H030', 'H031'}:
+            path = HERE / 'current' / (c['id'] + '.go.txt')
+        content = path.read_bytes()
+        if c['id'] == 'H074':
+            # This witness simulates the LOCAL queue. Hosted jobs finish
+            # independent work by design. Both paths run in journey_queue.
+            marker = b'j := newJourney(t)'
+            require(content.count(marker) == 1, 'H074 lost its local fixture')
+            content = content.replace(marker, marker + b'\n\tj.env["GITHUB_ACTIONS"] = "false"')
         package = re.search(r'(?m)^package (\w+)', path.read_text(encoding='utf-8'))[1]
         folder = {'main':'.','discover':'internal/discover','e2e_test':'e2e'}[package]
         dest = ROOT / MODULE / folder / ('behavior_' + c['id'].lower() + '_test.go')
         if clean:
             if dest.exists():
-                require(dest.read_bytes() == path.read_bytes(), 'refusing to remove changed ' + str(dest))
+                require(dest.read_bytes() == content, 'refusing to remove changed ' + str(dest))
                 dest.unlink()
         else:
             with dest.open('xb') as stream:
-                stream.write(path.read_bytes())
+                stream.write(content)
 
 
 if __name__ == '__main__':

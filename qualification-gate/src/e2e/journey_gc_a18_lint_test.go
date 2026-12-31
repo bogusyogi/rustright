@@ -7,7 +7,7 @@ import (
 
 // The historical test expected a retry of all clean members. GC-A18 now
 // requires keeping every unambiguous clean result from the original request.
-func TestH347(t *testing.T) {
+func TestJourneyGCA18FourMemberLint(t *testing.T) {
 	requireCargo(t)
 	j := newJourney(t)
 	names := []string{"many_bad", "many_clean", "many_plain", "many_top"}
@@ -18,8 +18,9 @@ func TestH347(t *testing.T) {
 		j.write(name+"/Cargo.toml", crate(id)+either(name == "many_top", "\n[dependencies]\n"+j.ownCrate("many_bad")+" = { path = \"../many_bad\" }\n", ""))
 		j.write(name+"/src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n")
 	}
-	j.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = ["+list[2:]+"]\n"+release)
+	j.write("Cargo.toml", "[workspace]\nresolver = \"3\"\nmembers = ["+list[2:]+"]\n"+release)
 	j.write("rust-toolchain.toml", pin)
+	j.write(".gate.toml", "parallel_tests = true\n")
 	j.write(".gitignore", "target/\n")
 	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
 	calls := cargoCalls(t, j.envBox)

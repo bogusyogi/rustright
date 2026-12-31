@@ -91,18 +91,28 @@ func TestNamedCohortIsolationAtScale(t *testing.T) {
 			}
 			slices.Reverse(members)
 			slices.Reverse(names)
-			groups := packCohorts(members, selected, graphs)
-			if len(groups) != 1 || !slices.Equal(groups[0].names, names) {
+			groups := jointGroups(members, selected, nil, graphs)
+			if len(groups) != 1 || !slices.Equal(groups[0], names) {
 				t.Fatalf("compatible selection split, reordered or lost at width %d", n)
 			}
 			graphs[0]["normal,build:shared v1.0.0"] = "std,extra"
-			groups = packCohorts(members, selected, graphs)
-			if len(groups) != 2 || !slices.Equal(groups[0].names, names[:n-1]) || !slices.Equal(groups[1].names, names[n-1:]) {
-				t.Fatal("widened shared features or lost sibling")
+			groups = jointGroups(members, selected, nil, graphs)
+			if len(groups) != 1 || !slices.Equal(groups[0], names) {
+				t.Fatal("a resolved feature difference split the declared compile request")
+			}
+			// Feature separation belongs to verification. All healthy
+			// siblings must remain together, including after reordering.
+			verified := packAsked(members, selected, graphs, graphs)
+			if len(verified) != 2 || !slices.Equal(verified[0], names[:n-1]) || !slices.Equal(verified[1], names[n-1:]) {
+				t.Fatal("widened shared features or lost sibling during verification")
 			}
 			graphs[0] = nil
-			groups = packCohorts(members, selected, graphs)
-			if len(groups) != 1 || !slices.Equal(groups[0].names, names[:n-1]) {
+			groups = jointGroups(members, selected, nil, graphs)
+			if n == 2 {
+				if len(groups) != 0 {
+					t.Fatal("a single resolved member became a shared launch")
+				}
+			} else if len(groups) != 1 || !slices.Equal(groups[0], names[:n-1]) {
 				t.Fatal("unresolved member admitted or healthy siblings lost")
 			}
 		})
