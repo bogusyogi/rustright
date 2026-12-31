@@ -65,6 +65,7 @@ def main():
     assert len(ws)==len(set(ws))=={'A':19,'B':18}[a.case]
     def rev(key):return subprocess.check_output(['git','rev-parse',key],cwd=repo,text=True).strip()
     if rev('HEAD')!=sha:raise SystemExit('RightKit revision differs')
+    started=time.monotonic()
     home=Path(os.environ['GATE_HOME']).resolve()
     version=json.loads(subprocess.check_output([str(gate),'version','--json']))
     summary=dict(case=a.case,commit=sha,tree=rev('HEAD^{tree}'),workspaces=ws,gate=version.get('commit'),
@@ -72,6 +73,7 @@ def main():
       platform=platform.system(),arch=platform.machine(),cores=os.cpu_count(),runner=os.environ.get('ImageVersion'),
       run=os.environ.get('GITHUB_RUN_ID'),restored=os.environ.get('INTERMEDIATE_KEY',''),observations=[])
     def record(x):
+        x['elapsed_s']=round(time.monotonic()-started,3)
         summary['observations'].append(x)
         save(out/'measurements.json',summary)
         print(json.dumps(x),flush=True)
@@ -82,21 +84,39 @@ def main():
         ledger=home/'logs'/'builds.jsonl';position=ledger.stat().st_size if ledger.exists() else 0
         args=[str(gate),op,str(repo),'--commit',sha]
         for p in selectors:args+=['--workspace',p]
-        if op!='stored':args+=['--json']
+        if op=='stored':args+=['--to','build']
+        else:args+=['--json']
         print('Starting',name,len(selectors),flush=True)
         t=time.monotonic()
-        proc=subprocess.run(args,cwd=repo,capture_output=True)
+        proc=subprocess.Popen(args,cwd=repo,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        # Gate owns the 600 s work cap. Preserve cleanup & receipt time, plus
+        # independent timing for prerequisite downloads and host provisioning.
+        try:
+            stdout,stderr=proc.communicate(timeout=630)
+        except subprocess.TimeoutExpired:
+            for receipt in set((home/'runs').glob('*.json'))-prior:
+                if re.fullmatch(r'[0-9]+-[0-9a-f]+',receipt.stem):
+                    subprocess.run([str(gate),'cancel',receipt.stem],capture_output=True,timeout=15)
+            try:stdout,stderr=proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill(); stdout,stderr=proc.communicate()
         wall=round(time.monotonic()-t,3)
-        try: doc=json.loads(proc.stdout)
+        try: doc=json.loads(stdout)
         except Exception: doc={}
-        x=dict(name=name,wall_s=wall,exit=proc.returncode,status=safe(doc.get('status','pass' if proc.returncode==0 else 'fail')))
+        x=dict(name=name,wall_s=wall,exit=proc.returncode,status=safe(doc.get('status','absent')))
         if proc.returncode:
-            for txt in [proc.stderr.decode(errors='replace'),str(doc.get('reason','')),str(doc.get('error',''))]:
+            for txt in [stderr.decode(errors='replace'),str(doc.get('reason','')),str(doc.get('error',''))]:
                 # Emit short diagnostic categories only.
                 print('diagnostic markers',sorted(set(re.findall(r'(?i)refused|failed|could not|cannot|unknown|missing|error(?:\[E\d+\])?|timeout|not found|stale|offline|invalid|dirty|toolchain|pinned|locked|expired|unavailable|unsupported|pnpm|preflight|architecture|mismatch|permission|denied|untracked|not a repository',txt))),flush=True)
         for check in (doc.get('checks') or (doc.get('preflight') or {}).get('checks') or []):
             if isinstance(check,dict) and check.get('status') not in ('pass','cached'):
                 x.setdefault('checks',[]).append([safe(check.get('id')),safe(check.get('status'))])
+        if op=='stored':
+            spaces=doc.get('workspaces') or {}
+            x['tests_status']=doc.get('tests_status')
+            x['complete']=(doc.get('commit')==sha and doc.get('tree')==rev('HEAD^{tree}') and doc.get('status')=='pass'
+                and doc.get('tests_status')=='pass' and set(spaces)==set(selectors)
+                and all(v.get('build_status')=='pass' and v.get('tests_status')=='pass' for v in spaces.values()))
         if op=='build':
             runs=[load(p) for p in set((home/'runs').glob('*.json'))-prior]
             rs=[r for r in runs if r.get('route')=='build' and r.get('commit')==sha]
@@ -112,15 +132,19 @@ def main():
                 matched=[r for r in rows if r.get('commit')==sha and sorted(r.get('workspaces','').split())==sorted(selectors)]
                 if len(matched)==1:
                     row=matched[0]
+                    x['timing']={k:v for k,v in row.items() if ('seconds' in k) and isinstance(v,(int,float))}
+                    x['step_seconds']={k:v for k,v in row.items() if 'seconds' in k and isinstance(v,dict)
+                      and all(isinstance(n,(int,float)) for n in v.values())}
                     x.update(work_s=row['worked_seconds'],queue_s=row['in_line_seconds'],built=row['crates_built'],reused=row['crates_reused'],
                              test_step_s=round(sum((row.get('test_seconds') or {}).values()),3),ledger=row['status'])
             spaces=(doc.get('build') or {}).get('workspaces') or {}
             x['verdicts']={safe(k):safe(v.get('status')) for k,v in spaces.items()}
             x['test_counts']=dict(collections.Counter(safe(r.get('status')) for r in (doc.get('test') or {}).get('outcomes',[])))
-            x['complete']=set(spaces)==set(selectors) and all(v.get('status')=='pass' for v in spaces.values()) and x.get('ledger')=='pass'
+            x['failed_steps']={safe(k):[[safe(s.get('name')),safe(s.get('status'))] for s in v.get('steps',[]) if s.get('status') in ('fail','cancelled','timeout')] for k,v in spaces.items() if v.get('status')!='pass'}
+            x['complete']=bool(rid) and doc.get('status') in ('pass','complete') and set(spaces)==set(selectors) and all(v.get('status')=='pass' for v in spaces.values()) and x.get('ledger')=='pass'
             x['under_600']=x['complete'] and x['work_s']<600 and proc.returncode==0
         record(x)
-        return proc.returncode or (1 if op=='build' and not x['complete'] else 0)
+        return proc.returncode or int(x['status'] not in ('pass','complete') or not x.get('complete',True) or not x.get('under_600',True))
     for name,op,selection in [('locked-fetch','fetch',ws[:1]),('preflight','preflight',ws),
                               ('first','build',ws),('stored','stored',ws)]:
         result=call(name,op,selection)
