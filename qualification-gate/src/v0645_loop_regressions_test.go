@@ -437,14 +437,8 @@ shared = { path = "../shared", features = ["target_feat", "extra_feat"] }
 			len(alphaTree), len(betaTree), len(incompatTree))
 	}
 
-	selected := []*Workspace{{ID: "alpha"}, {ID: "beta"}, {ID: "incompat"}}
-	cohorts := packCohorts([]int{0, 1, 2}, selected, []map[string]string{alphaTree, betaTree, incompatTree})
-	if len(cohorts) != 2 || !slices.Equal(cohorts[0].names, []string{"alpha", "beta"}) || !slices.Equal(cohorts[1].names, []string{"incompat"}) {
-		var got [][]string
-		for _, c := range cohorts {
-			got = append(got, c.names)
-		}
-		t.Fatalf("expected [[alpha beta] [incompat]], got %v", got)
+	if differs(alphaTree, betaTree) || !differs(alphaTree, incompatTree) {
+		t.Fatal("alpha and beta agree on every library, incompat widens one")
 	}
 	jointAB := features.featureTree(wsDir, env, []string{"alpha", "beta"}, logDir, deadline)
 	if len(jointAB) == 0 {
@@ -603,9 +597,9 @@ func TestLoop05_StandardCommitPersistsSourceBlobVerdictsAcrossProcesses(t *testi
 // Loop Issue 6:
 // Full end-to-end receipt chain across an identical-tree rebase / PR merge (`commit A` -> `commit B`
 // where `tree(A) == tree(B)`):
-// 1. Before building B, `gate stored --commit B --to package` must NOT accept A's commit-bound receipts.
-// 2. Building B rebinds `preflight.json`, `build.json` (`preflight_digest` + `preflight_receipt`), and `test.json`
-//    to B WITHOUT recompiling revision-independent `build:1` artifacts, and `gate stored --commit B --to package` passes.
+//  1. Before building B, `gate stored --commit B --to package` must NOT accept A's commit-bound receipts.
+//  2. Building B rebinds `preflight.json`, `build.json` (`preflight_digest` + `preflight_receipt`), and `test.json`
+//     to B WITHOUT recompiling revision-independent `build:1` artifacts, and `gate stored --commit B --to package` passes.
 func TestLoop06_IdenticalTreeRebaseRebindsFullReceiptChainWithoutRecompiling(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
@@ -837,11 +831,11 @@ b = ["go vet ./..."]
 }
 
 // Loop Issue 10:
-// 1. `gate standard --commit SHA` must evaluate the git commit tree even when the checkout on disk
-//    contains uncommitted standard violations (P7) and untracked notes (`GATE-SSOT.md`), whereas plain
-//    `gate standard` on disk must fail on that dirty checkout.
-// 2. A 100-commit branch history walk (`standardKept`) must memoize identical Q1 trees without per-commit
-//    Q1 re-evaluation, while `keptQ1File` tracks `.go`, `.json`, and `pnpm-lock.yaml` changes.
+//  1. `gate standard --commit SHA` must evaluate the git commit tree even when the checkout on disk
+//     contains uncommitted standard violations (P7) and untracked notes (`GATE-SSOT.md`), whereas plain
+//     `gate standard` on disk must fail on that dirty checkout.
+//  2. A 100-commit branch history walk (`standardKept`) must memoize identical Q1 trees without per-commit
+//     Q1 re-evaluation, while `keptQ1File` tracks `.go`, `.json`, and `pnpm-lock.yaml` changes.
 func TestLoop10_StandardCommitIgnoresDirtyWorktreeAndScalesHistory(t *testing.T) {
 	for _, q1Path := range []string{"qa/journey_test.go", "src-tauri/tauri.conf.json", "pnpm-lock.yaml"} {
 		if !keptQ1File(q1Path) {

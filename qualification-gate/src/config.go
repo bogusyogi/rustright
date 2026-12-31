@@ -24,7 +24,8 @@ const (
 	retiredConfig  = "gate.json"
 	retiredMessage = "gate.json is retired; move overrides to .gate.toml"
 	checkTimeoutS  = 600
-	stepTimeoutS   = 60 * 60 // G16: no step runs longer than 60 minutes; a list that asks for more is refused
+	stepTimeoutS   = 60 * 60    // G16: no step runs longer than 60 minutes; a list that asks for more is refused
+	buildCapS      = 10*60 - 10 // OD-30, a hard cap since 31 December 2026 (Adrian: "absolutely no build can exceed 10 minutes"): work, without the wait in line; 10 s to stop and report
 )
 
 var (

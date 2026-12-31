@@ -504,7 +504,7 @@ func (r *stageRun) checkOnly(selected []*Workspace, say bool) (int, M) {
 	r.began = either(r.began == 0, now(), r.began)
 	began := r.began
 	r.inLineBefore = inLine.Load()
-	deadline, results, code := began+r.waited+stepTimeoutS, M{}, exitOK
+	deadline, results, code := began+r.waited+buildCapS, M{}, exitOK
 	var changed []string
 	lints, ok := r.lint(deadline, say)
 	if !ok && folderProblem(r.repo, r.sha) != "" {
@@ -564,7 +564,7 @@ func (r *stageRun) checkOnly(selected []*Workspace, say bool) (int, M) {
 	if held != nil {
 		held.leave()
 	}
-	took, waited := now()-began, deadline-began-stepTimeoutS
+	took, waited := now()-began, deadline-began-buildCapS
 	status := either(code == exitOK && changed == nil, "pass", either(code == exitOK && changed != nil, "changed", "fail"))
 	if stopping.Load() && status == "fail" {
 		status = "cancelled"
@@ -779,7 +779,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	r.began = either(r.began == 0, now(), r.began)
 	began := r.began
 	r.inLineBefore = inLine.Load()
-	deadline, results, code, machine := began+r.waited+stepTimeoutS, map[string]M{}, exitOK, ""
+	deadline, results, code, machine := began+r.waited+buildCapS, map[string]M{}, exitOK, ""
 	defer tellFlags(5*time.Second, r.soFar, tellAdrian)()
 	asked, order := make([]string, len(selected)), make([]int, len(selected))
 	for i, ws := range selected {
@@ -898,7 +898,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			part.done, _ = part.next()
 			deadline, _ = num(part.job, "deadline") // with the time it waited in line
 			if str(part.done, "status") == "moved" {
-				r.waited = deadline - began - stepTimeoutS
+				r.waited = deadline - began - buildCapS
 				return exitUsage, nil
 			}
 			if part.job["failed"] == true || str(part.done, "status") == "fail" || str(part.done, "status") == "refused" {
@@ -956,7 +956,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 					w.job["after"], w.job["deadline"], w.job["workers"] = after, deadline, budget/width
 					w.done, _ = w.next()
 					if str(w.done, "status") == "moved" {
-						r.waited = deadline - began - stepTimeoutS
+						r.waited = deadline - began - buildCapS
 						return exitUsage, nil
 					}
 				}
@@ -980,7 +980,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		leaveLane()
 		result := part.done
 		if str(result, "status") == "moved" {
-			r.waited = deadline - began - stepTimeoutS
+			r.waited = deadline - began - buildCapS
 			return exitUsage, nil
 		}
 		results[ws.ID] = result
@@ -1030,7 +1030,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 		eprint("the result of this build could not be written, so it is no pass: " + err.Error())
 		status, code = "fail", exitUsage
 	}
-	took, waited := now()-began, deadline-began-stepTimeoutS
+	took, waited := now()-began, deadline-began-buildCapS
 	if say && status == "fail" && now() >= deadline {
 		var done, left []string
 		for _, ws := range selected {
@@ -1040,8 +1040,8 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 				left = append(left, ws.ID)
 			}
 		}
-		fmt.Printf("the %d s of work one request may take (G16) ran out: %d finished (%s), %d not finished or not reached (%s). Ask for those again: what is built is reused\n",
-			stepTimeoutS, len(done), strings.Join(done, " "), len(left), strings.Join(left, " "))
+		fmt.Printf("the %d s of work one build may take (OD-30) ran out, so it was stopped: %d finished (%s), %d not finished or not reached (%s). Ask for those again: what is built is reused\n",
+			buildCapS, len(done), strings.Join(done, " "), len(left), strings.Join(left, " "))
 	}
 	if say {
 		fmt.Printf("took %.0f s, %.0f s of it in line%s\n", took, waited, either(of > 0, fmt.Sprintf(" (about %.0f s of work was expected)", expect), ""))
