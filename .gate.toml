@@ -1,75 +1,30 @@
-env = ["GATE_RELEASE_TARGET", "GATE_QUALIFICATION_PATTERN", "GITHUB_ACTIONS"]
-# The gate's own step list. Native manifests give the rest.
+# Local Gate only preflights and dispatches. No default Go build or test commands.
+env = ["GATE_RELEASE_TARGET", "GATE_QUALIFICATION_PATTERN", "GITHUB_ACTIONS", "GITHUB_REPOSITORY", "GITHUB_WORKSPACE", "GITHUB_WORKFLOW_REF", "GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "RUNNER_ENVIRONMENT", "RUNNER_TEMP", "EXPECTED_TREE"]
 exclude = ["qualification-gate/fixture-app", "qualification-gate/sample-app"]
-
-[workspace.qualification-gate-src]
-toolchain = "go1.27.5"
-timeout_s = 600
-extra_reads = ["qualification-gate/sample-app", "tools/qualification", ".github/workflows/consolidated-gate-qualification.yml"]
-# The gate's own binary, built and stored by the gate, stamped with the commit; signing stays in RightKit’s Go release tools.
-build = [
-  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/gate\" .", outputs = ["gate"] },
-  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },
-]
-tests = [
-  "go vet ./...",
-  # -count=1: the gate stores results itself. To cache one, Go looks again at every file the tests touched: 10 minutes of a Dell run.
-  # Real Cargo journeys own their hosted machines' one fixed lane (OD-22 & OD-27).
-  # Exercise the machine's actual root, priority & environment locally as well.
-  { systems = ["macos", "linux"], cmd = "go test -v -count=1 -timeout=9m . ./internal/..." },
-  { systems = ["windows"], cmd = "go test -v -count=1 -timeout=9m -exec \"python -B ../../tools/qualification/unit_parallel.py\" ." },
-  { systems = ["windows"], cmd = "go test -v -count=1 -timeout=9m ./internal/..." },
-  'go test -v -count=1 -timeout=1m -run "^(TestJourneyCompilerQueueIsShared|TestJourneyWhatABuildStepIsGiven)$" ./e2e',
-  { systems = ["macos", "linux"], cmd = "python3 -B ../../tools/qualification/hosted.py" },
-  { systems = ["windows"], cmd = "python -B ../../tools/qualification/hosted.py" },
-]
 
 [ci]
 workflow = "consolidated-gate-qualification.yml"
 ref = "main"
 
-# Explicit release workspace. The default builds the host native. The release
-# driver sets GATE_RELEASE_TARGET to build one target per request.
+[workspace.qualification-gate-src]
+toolchain = "go1.27.5"
+timeout_s = 600
+extra_reads = ["qualification-gate/sample-app", "tools/qualification", "tools/release_evidence.py", ".github/workflows/consolidated-gate-qualification.yml"]
+build = [
+  { systems = ["macos", "linux"], cmd = "python3 -B ../../tools/qualification/native.py verify" },
+  { systems = ["windows"], cmd = "python -B ../../tools/qualification/native.py verify" },
+]
+tests = [
+  { systems = ["macos", "linux"], cmd = "python3 -B ../../tools/qualification/native.py run" },
+  { systems = ["windows"], cmd = "python -B ../../tools/qualification/native.py run" },
+]
+
 [workspace.gate-release-natives]
 dir = "qualification-gate/release"
 kind = "go"
 toolchain = "go1.27.5"
-systems = ["macos"]
-extra_reads = ["qualification-gate/src", "qualification-gate/sample-app"]
-build = [{ cmd = 'sh build.sh "$GATE_COMMIT"', outputs = ["gate"] }]
-tests = ['test -s "$GATE_TARGET_DIR/gate"']
-
-# CI scopes stay distinct from the full local release receipt.
-
-[workspace.qualification-gate-unit]
-dir = "qualification-gate/src"
-kind = "go"
-toolchain = "go1.27.5"
+systems = ["linux"]
 timeout_s = 600
-extra_reads = ["qualification-gate/sample-app", "tools/qualification/unit_parallel.py"]
-build = [
-  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/gate\" .", outputs = ["gate"] },
-  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },
-]
-tests = [
-  "go vet ./...",
-  { systems = ["macos", "linux"], cmd = "go test -count=1 -timeout=9m . ./internal/..." },
-  { systems = ["windows"], cmd = "go test -v -count=1 -timeout=9m -exec \"python -B ../../tools/qualification/unit_parallel.py\" ." },
-  { systems = ["windows"], cmd = "go test -count=1 -timeout=9m ./internal/..." },
-]
-
-[workspace.qualification-gate-journeys]
-dir = "qualification-gate/src"
-kind = "go"
-toolchain = "go1.27.5"
-timeout_s = 600
-extra_reads = ["qualification-gate/sample-app"]
-build = [
-  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/gate\" .", outputs = ["gate"] },
-  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },
-]
-tests = [
-  "go test -count=1 -list=. ./e2e",
-  { systems = ["macos", "linux"], cmd = 'go test -v -count=1 -timeout=9m -run "$GATE_QUALIFICATION_PATTERN" ./e2e' },
-  { systems = ["windows"], cmd = 'go test -v -count=1 -timeout=9m -run "%GATE_QUALIFICATION_PATTERN%" ./e2e' },
-]
+extra_reads = ["qualification-gate/src", "qualification-gate/sample-app", "tools/qualification", "tools/release_evidence.py"]
+build = [{ cmd = "python3 -B ../../tools/qualification/bundle.py", outputs = ["bundle.zip"] }]
+tests = ['test -s "$GATE_TARGET_DIR/bundle.zip"']

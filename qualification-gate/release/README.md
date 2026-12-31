@@ -1,6 +1,5 @@
-# Gate release natives
+# Gate release products
 
-The named macOS workspace builds one native per request. Without
-`GATE_RELEASE_TARGET`, it builds the host binary. The release driver sets a
-validated target for each of the five builds and checks the sealed receipt
-before advancing to the next target. The Go source lives in `../src`.
+Only the hosted Linux matrix runs this workspace. The published Gate builds
+one target per job, including the retained 0.6.45 comparison. See
+[RELEASING.md](../../RELEASING.md) for the release handoff.

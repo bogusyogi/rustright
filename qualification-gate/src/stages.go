@@ -446,6 +446,9 @@ func cmdCheck(a *parsed) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	if err := selfWork(run.repo, run.cfg.Workspaces...); err != nil {
+		return refused(a, err)
+	}
 	if _, err := sharedRoot(); err != nil {
 		return refused(a, refusal{err.Error()})
 	}
@@ -584,7 +587,7 @@ func cmdBuild(a *parsed) int {
 	if err != nil {
 		return refused(a, err)
 	}
-	if err := notBuiltHere(run.repo); err != nil {
+	if err := notBuiltHere(run.repo, run.cfg.Workspaces...); err != nil {
 		return refused(a, err)
 	}
 	if a.one("to", "build") == "package" {
@@ -1346,7 +1349,7 @@ func runCI(a *parsed, route string) int {
 		return refused(a, err)
 	}
 	if route == "ci" {
-		if err := notBuiltHere(run.repo); err != nil {
+		if err := notBuiltHere(run.repo, run.cfg.Workspaces...); err != nil {
 			return refused(a, err)
 		}
 	}

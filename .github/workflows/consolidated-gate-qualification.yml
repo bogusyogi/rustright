@@ -1,11 +1,6 @@
 name: Consolidated Gate qualification
-# Started explicitly after preflight, with a local compile for --to ci or without it for --to ci-only, for the
-# commit on the machine that asked (gate.json at the repository's root). A push starts nothing. Each hosted job checks the
-# commit and tree it was given and runs one Gate-managed scope. The matrix covers vet, units & all journeys on each platform.
-# No other repository is checked out.
-#
-# Versions, as of 11 December 2026: Go 1.27.5, actions/checkout v7.0.1 and actions/setup-go v7.1.0, and Rust 1.100.1.
-# The gate has no dependencies of its own (Go's standard library only).
+# Dispatch only. Linux builds against the exact tree and reproduces the retained
+# release. Hosted runners execute native fixtures with no private app checkout.
 on:
   workflow_dispatch:
     inputs:
@@ -25,7 +20,51 @@ env:
   EXPECTED_SHA: ${{ inputs.expected_sha }}
   EXPECTED_TREE: ${{ inputs.expected_tree }}
 jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux-x86_64, linux-arm64, macos-arm64, macos-x86_64, windows-x86_64]
+    env:
+      GATE_RELEASE_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.expected_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Reproduce retained binary and cross-build Gate and tests
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
+          bash tools/qualification/install-gate-release.sh
+          python3 -B tools/qualification/run.py "$RUNNER_TEMP/gate-bin/gate" build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-${{ matrix.target }}
+          path: ${{ runner.temp }}/bundle.zip
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ runner.temp }}/${{ matrix.target }}.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
   qualify:
+    needs: build
     name: Qualify (${{ matrix.os }}, ${{ matrix.lane }})
     strategy:
       fail-fast: false
@@ -75,8 +114,25 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
           git rev-parse HEAD; go version; rustc -vV; node --version; pnpm --version
+      - name: Select native target
+        run: |
+          case "$RUNNER_OS/$RUNNER_ARCH" in
+            Linux/X64) target=linux-x86_64 ;;
+            macOS/ARM64) target=macos-arm64 ;;
+            macOS/X64) target=macos-x86_64 ;;
+            Windows/X64) target=windows-x86_64 ;;
+            *) exit 2 ;;
+          esac
+          echo "GATE_RELEASE_TARGET=$target" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: native-${{ env.GATE_RELEASE_TARGET }}
+          path: ${{ runner.temp }}/inputs
       - name: Verify qualification partition
         run: python -B tools/qualification/test_shard.py && python -B tools/qualification/test_hosted.py
+      - name: Verify the unit runner
+        if: matrix.os == 'ubuntu-latest' && matrix.lane == 'unit'
+        run: python -B tools/qualification/test_unit_parallel.py
       - name: Verify published Gate & run the selected scope
         env:
           LANE: ${{ matrix.lane }}
@@ -92,3 +148,24 @@ jobs:
           path: ${{ runner.temp }}/qualification.json
           if-no-files-found: error
           retention-days: 14
+
+  attest:
+    needs: [build, qualify]
+    name: Attest qualified Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: products
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: 'products/*.zip'
+          create-storage-record: false

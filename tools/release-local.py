@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare or publish Gate from verified, machine-specific Gate receipts."""
+"""Prepare or publish Gate from attested hosted products and local RightKit receipts."""
 import argparse
 import json
 import os
@@ -13,13 +13,14 @@ import tempfile
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_evidence import (HEX40, TARGETS, binary_target, checkout, digest, gate_env, git,
-                              release_settings, require, stored, verify_gate)
+from release_evidence import (HEX40, TARGETS, checkout, digest, git,
+                              release_settings, require, stored, verify_archive, verify_gate)
 
 ROOT = Path("/Volumes/D/claude/rustright")
 RIGHTKIT = ROOT.parent / "rightkit"
 SCRATCH = Path("/Volumes/D/scratch")
-WORKSPACE = "gate-release-natives"
+sys.path.insert(0, str(Path(__file__).resolve().parent / "qualification"))
+from hosted import latest, verify
 
 
 def call(args, **kw):
@@ -50,7 +51,6 @@ def dell_action(action, folder, a):
     command = (f"py -3.11 -I -B {folder}/release-dell.py --action {action} --folder {folder} "
                f"--sha {a.sha} --rightkit {a.rightkit} --version {a.version} "
                f"--gate {safe_remote(a.dell_gate)} --gate-sha256 {a.dell_gate_sha256} "
-               f"--rustright-home {safe_remote(a.dell_rustright_home)} "
                f"--rightkit-home {safe_remote(a.dell_rightkit_home)}")
     # RightKit's Windows signing needs the signed-in desktop, including catalog signing.
     return call(["win", "--desktop", command]) if action == "make" else remote(command)
@@ -81,7 +81,7 @@ def verify_remote_release(sha, version):
             "release tag already exists")
 
 
-def verify_assets(out, commit, version):
+def verify_assets(out, commit, version, inputs):
     names = {"checksums.json", "release-manifest.json", "release-manifest.cat", "release-manifest.sig",
              "install.sh", "install.ps1"}
     for target in TARGETS:
@@ -101,6 +101,10 @@ def verify_assets(out, commit, version):
     require(len(m["assets"]) == len(TARGETS) and {x["target"] for x in m["assets"]} == set(TARGETS),
             "incomplete target list")
     for asset in m["assets"]:
+        target = asset["target"]
+        ext = "zip" if target.startswith("windows") else "tar.gz"
+        require(asset["name"] == f"rustright-{version}-{target}.{ext}", "archive target mismatch")
+        verify_archive(out / asset["name"], target, inputs[target])
         require(checks[asset["name"]] == asset["sha256"]
                 and checks[asset["sbomName"]] == asset["sbomSha256"]
                 and checks[asset["provenanceName"]] == asset["provenanceSha256"],
@@ -110,8 +114,8 @@ def verify_assets(out, commit, version):
 
 def main():
     ap = argparse.ArgumentParser()
-    for name in ("sha", "rightkit", "version", "mac-gate", "mac-gate-sha256", "mac-rustright-home",
-                 "mac-rightkit-home", "dell-gate", "dell-gate-sha256", "dell-rustright-home",
+    for name in ("sha", "rightkit", "version", "mac-gate", "mac-gate-sha256",
+                 "mac-rightkit-home", "dell-gate", "dell-gate-sha256",
                  "dell-rightkit-home"):
         ap.add_argument("--" + name, required=True)
     mode = ap.add_mutually_exclusive_group()
@@ -124,53 +128,39 @@ def main():
             "invalid release identity")
     require(re.fullmatch(r"[0-9a-f]{64}", a.dell_gate_sha256), "invalid Dell Gate digest")
     safe_remote(a.dell_gate)
-    safe_remote(a.dell_rustright_home)
     safe_remote(a.dell_rightkit_home)
     gate = verify_gate(a.mac_gate, a.mac_gate_sha256)
-    rr_home, rk_home = Path(a.mac_rustright_home), Path(a.mac_rightkit_home)
+    rk_home = Path(a.mac_rightkit_home)
     checkout(ROOT, a.sha)
-    # A linked local receipt cannot substitute for the hosted Rust journeys.
-    subprocess.run([sys.executable, "-B", str(ROOT / "tools/qualification/hosted.py"), a.sha], check=True)
     settings_sha = release_settings(ROOT / "right-direct.json")
     checkout(RIGHTKIT, a.rightkit)
     require(git(ROOT, "branch", "--show-current") == "main"
             and git(ROOT, "rev-parse", "origin/main") == a.sha, "Gate must be at origin/main")
-    rr = stored(gate, rr_home, ROOT, a.sha, "qualification-gate-src")
-    native_host = "macos-arm64" if platform.machine() == "arm64" else "macos-x86_64"
-    binary_target(rr["gate"], native_host, a.sha)
     rk = stored(gate, rk_home, RIGHTKIT, a.rightkit, "r2-upload-go")
     package, direct = rk["bin/right-package"], rk["bin/right-direct"]
     if not (a.prepare or a.publish):
-        print("Mac receipts verified. Dell is checked during preparation. Use --prepare or --publish.")
+        verify(a.sha, version=a.version)
+        print("Hosted products & Mac RightKit receipts verified. Dell is checked during preparation. Use --prepare or --publish.")
         return
     if a.publish:
         verify_remote_release(a.sha, a.version)
     with tempfile.TemporaryDirectory(prefix="rr-release-", dir=SCRATCH) as tmp:
         tmp = Path(tmp)
         native = tmp / "native"
-        # Release target selection changes the environment in the recorded
-        # context. Keep these receipts separate from full qualification.
         evidence = Path(tempfile.mkdtemp(prefix="gate-native-receipts-", dir=SCRATCH))
         print(f"Retained Gate evidence in {evidence}")
-        products_by_target = {}
+        proof = verify(a.sha, evidence, a.version)
+        (evidence / "qualification.json").write_text(json.dumps(proof, indent=2) + "\n")
+        def recheck(folder):
+            require(checkout(ROOT, a.sha) == proof["tree"] and latest(a.sha, True) == proof["run"],
+                    "Gate qualification changed during preparation")
+            for target, expected in proof["products"].items():
+                path = folder / target / "bin" / ("gate.exe" if target.startswith("windows") else "gate")
+                require(path.is_file() and not path.is_symlink() and digest(path) == expected,
+                        f"CI product changed for {target}")
         inputs = {}
         for target in TARGETS:
-            verify_gate(gate, a.mac_gate_sha256)
-            native_home = evidence / target
-            native_home.mkdir()
-            env = gate_env(native_home, target)
-            call([gate, "build", ROOT, "--commit", a.sha, "--workspace", WORKSPACE, "--json"],
-                 env=env, stdout=subprocess.DEVNULL)
-            products = stored(gate, native_home, ROOT, a.sha, WORKSPACE, target)
-            src = products["gate"]
-            products_by_target[target] = digest(src)
-            binary_target(src, target, a.sha)
-            dest = native / target / "bin" / ("gate.exe" if target.startswith("windows") else "gate")
-            dest.parent.mkdir(parents=True)
-            shutil.copy2(src, dest)
-            inputs[target] = digest(dest)
-        identity = json.loads(capture([native / native_host / "bin/gate", "version", "--json"]))
-        require(identity["commit"] == a.sha and identity["version"] == a.version, "binary version mismatch")
+            shutil.copytree(evidence / target, native / target)
         folder = "D:/scratch/rr-release-" + uuid.uuid4().hex
         remote(f'powershell -NoProfile -NonInteractive -Command "New-Item -ItemType Directory -Path {folder} -ErrorAction Stop | Out-Null"')
         try:
@@ -182,6 +172,7 @@ def main():
             verify_gate(gate, a.mac_gate_sha256)
             rk = stored(gate, rk_home, RIGHTKIT, a.rightkit, "r2-upload-go")
             package, direct = rk["bin/right-package"], rk["bin/right-direct"]
+            recheck(native)
             call([package, "sign", *mac])
             call([package, "notarize", *mac])
             for p in mac:
@@ -190,32 +181,34 @@ def main():
             for t in TARGETS:
                 src = native / t / "bin" / ("gate.exe" if t.startswith("windows") else "gate")
                 inputs[t] = digest(src)
+                if not t.startswith("macos"):
+                    require(inputs[t] == proof["products"][t], "unsigned CI product changed")
                 transfer(src, f"win:{folder}/native/{t}/bin/{src.name}")
             (tmp / "native-inputs.json").write_text(json.dumps(inputs, sort_keys=True))
             transfer(tmp / "native-inputs.json", f"win:{folder}/native-inputs.json")
             dell_action("make", folder, a)
+            signed = tmp / "gate.exe"
+            transfer(f"win:{folder}/native/windows-x86_64/bin/gate.exe", signed)
+            inputs["windows-x86_64"] = digest(signed)
             out = tmp / "out"
             out.mkdir()
             call(["scp", "-q", "-r", f"win:{folder}/out/.", out])
             verify_gate(gate, a.mac_gate_sha256)
             rk = stored(gate, rk_home, RIGHTKIT, a.rightkit, "r2-upload-go")
-            for target in TARGETS:
-                original = stored(gate, evidence / target, ROOT, a.sha, WORKSPACE, target)
-                require(digest(original["gate"]) == products_by_target[target],
-                        "release product changed during signing")
-            require(stored(gate, rr_home, ROOT, a.sha, "qualification-gate-src") == rr,
-                    "full Gate qualification changed during preparation")
+            recheck(evidence)
             require(release_settings(ROOT / "right-direct.json") == settings_sha,
                     "release settings changed during preparation")
+            for target in TARGETS:
+                ext = "zip" if target.startswith("windows") else "tar.gz"
+                verify_archive(out / f"rustright-{a.version}-{target}.{ext}", target, inputs[target])
             sign_manifest(rk["bin/right-direct"], out)
-            names = verify_assets(out, a.sha, a.version)
+            names = verify_assets(out, a.sha, a.version, inputs)
             # Keep verified public file digests after the temporary assets are removed.
             (evidence / "asset-digests.json").write_text(
                 json.dumps({n: digest(out / n) for n in names}, indent=2, sort_keys=True) + "\n")
             if a.publish:
                 verify_gate(gate, a.mac_gate_sha256)
-                require(stored(gate, rr_home, ROOT, a.sha, "qualification-gate-src") == rr,
-                        "local qualification changed")
+                recheck(evidence)
                 stored(gate, rk_home, RIGHTKIT, a.rightkit, "r2-upload-go")
                 verify_remote_release(a.sha, a.version)
                 call(["gh", "release", "create", f"v{a.version}", *[out / n for n in names],

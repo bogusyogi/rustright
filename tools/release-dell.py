@@ -27,7 +27,6 @@ def main():
     ap.add_argument("--version", required=True)
     ap.add_argument("--gate", required=True)
     ap.add_argument("--gate-sha256", required=True)
-    ap.add_argument("--rustright-home", required=True)
     ap.add_argument("--rightkit-home", required=True)
     a = ap.parse_args()
     require(sys.platform == "win32" and re.fullmatch(r"D:/scratch/rr-release-[0-9a-f]{32}", a.folder),
@@ -37,9 +36,7 @@ def main():
             "invalid release identity")
     folder = safe_dell_path(a.folder)
     gate = verify_gate(safe_dell_path(a.gate), a.gate_sha256)
-    rr_home, rk_home = safe_dell_path(a.rustright_home), safe_dell_path(a.rightkit_home)
-    rr = stored(gate, rr_home, Path("D:/Claude/rustright"), a.sha, "qualification-gate-src")
-    binary_target(rr["gate.exe"], "windows-x86_64", a.sha)
+    rk_home = safe_dell_path(a.rightkit_home)
     require(release_settings(folder / "right-direct.json") ==
             release_settings(Path("D:/Claude/rustright/right-direct.json")),
             "transferred release settings differ from the qualified checkout")

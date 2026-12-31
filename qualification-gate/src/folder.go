@@ -36,8 +36,30 @@ func mainFolder(root string) string {
 // reposRoot is set in the tests' own programs as they are compiled: the folder their projects lie in, or "any". No variable, flag or setting names it.
 var reposRoot string
 
+// Recognize historical replay copies even when the original Git remote is gone.
+func selfWork(root string, workspaces ...Workspace) error {
+	gateSource := func(dir string) bool {
+		return isFile(filepath.Join(dir, "cli.go")) && isFile(filepath.Join(dir, "stages.go")) &&
+			strings.TrimSpace(strings.SplitN(readText(filepath.Join(dir, "go.mod")), "\n", 2)[0]) == "module gate"
+	}
+	if !isFile(filepath.Join(root, "qualification-gate", "src", "go.mod")) && !gateSource(root) &&
+		!slices.ContainsFunc(workspaces, func(ws Workspace) bool { return ws.Kind == "go" && gateSource(filepath.Join(root, ws.Dir)) }) {
+		return nil
+	}
+	const workflow = "bogusyogi/rustright/.github/workflows/consolidated-gate-qualification.yml@"
+	if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted" &&
+		os.Getenv("GITHUB_REPOSITORY") == "bogusyogi/rustright" && strings.HasPrefix(os.Getenv("GITHUB_WORKFLOW_REF"), workflow) &&
+		os.Getenv("GITHUB_WORKSPACE") != "" && realPath(os.Getenv("GITHUB_WORKSPACE")) == realPath(root) {
+		return nil
+	}
+	return refusal{"gate-ci-only: Gate builds, tests and replays run only on hosted CI. Use gate remote"}
+}
+
 // Only the canonical checkout on a desktop can build. Runners without the desktop root are exempt (24 December 2026).
-func notBuiltHere(root string) error {
+func notBuiltHere(root string, workspaces ...Workspace) error {
+	if err := selfWork(root, workspaces...); err != nil {
+		return err
+	}
 	if _, err := sharedRoot(); err != nil {
 		return refusal{err.Error()}
 	}
