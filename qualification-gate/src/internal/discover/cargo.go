@@ -313,11 +313,24 @@ var (
 	pathOf    = regexp.MustCompile(`#!?\[(?:[^\]"]|"[^"]*")*?\bpath\s*=\s*(?:"([^"]*\.rs)")?`)
 )
 
+func (f *finder) crateSources(crate string) []string {
+	if f.sources == nil {
+		f.sources = map[string][]string{}
+		for _, file := range f.all {
+			if strings.HasSuffix(file, ".rs") {
+				owner := f.owner(file)
+				f.sources[owner] = append(f.sources[owner], file)
+			}
+		}
+	}
+	return f.sources[crate]
+}
+
 // hasTests is whether a crate can have a test. The main crate of eight apps has none, and each build compiled the whole app a second time to run
 // nothing: 228 of the 907 seconds of ViewRight's build on the Dell (23 December 2026).
 func (f *finder) hasTests(crate, manifest string) bool {
-	return strings.Contains(manifest, "[[test]]") || strings.Contains(manifest, "../") && strings.Contains(manifest, ".rs") || slices.ContainsFunc(f.all, func(name string) bool {
-		return strings.HasSuffix(name, ".rs") && f.owner(name) == crate && (strings.HasPrefix(name, path.Join(crate, "tests")+"/") || f.testIn(crate, name))
+	return strings.Contains(manifest, "[[test]]") || strings.Contains(manifest, "../") && strings.Contains(manifest, ".rs") || slices.ContainsFunc(f.crateSources(crate), func(name string) bool {
+		return strings.HasPrefix(name, path.Join(crate, "tests")+"/") || f.testIn(crate, name)
 	})
 }
 
@@ -335,10 +348,7 @@ func (f *finder) named(crate string) []string {
 		return out
 	}
 	out := []string{}
-	for _, name := range f.all {
-		if !strings.HasSuffix(name, ".rs") || (crate != "." && !strings.HasPrefix(name, crate+"/")) || f.owner(name) != crate {
-			continue
-		}
+	for _, name := range f.crateSources(crate) {
 		src := f.read(name)
 		for _, m := range included.FindAllStringSubmatch(src, -1) {
 			out = append(out, f.inside(path.Join(path.Dir(name), m[1]))...)
