@@ -203,24 +203,23 @@ func TestCargoCohortBestFitPackingAndOwnWidened(t *testing.T) {
 }
 
 // GC-A18: 19 crates of two declared configurations were ten Cargo requests on 31 December 2026 (rustright#129), for ten of them
-// resolved some library otherwise than each other one. What a crate declares makes a group; what Cargo resolves does not.
-func TestOneRequestForEachDeclaredConfiguration(t *testing.T) {
+// resolved some library otherwise than each other one. What Cargo resolves makes no group.
+func TestOneRequestHoweverCargoResolvesEachCrate(t *testing.T) {
 	var selected []*Workspace
 	var trees []map[string]string
 	var members []int
-	features := cargoFeatures{}
-	for i, id := range []string{"a", "b", "c", "d", "bench", "bench-too", "unknown"} {
+	features := cargoFeatures{"bench": " --features benchmarks"}
+	for i, id := range []string{"a", "b", "c", "d", "bench", "unknown"} {
 		selected, members = append(selected, &Workspace{ID: id}), append(members, i)
 		trees = append(trees, map[string]string{"target:shared v1.0.0": "set-" + id})
-		features[id] = ""
-		if strings.HasPrefix(id, "bench") {
-			features[id] = " --features benchmarks"
-		}
 	}
-	trees[6] = nil // no graph, so nothing says what a joint build would do to it
-	groups := declaredGroups(members, selected, features, trees)
-	if len(groups) != 2 || strings.Join(groups[0], " ") != "a b c d" || strings.Join(groups[1], " ") != "bench bench-too" {
+	trees[5] = nil // no graph, so nothing says what a joint build would do to it
+	groups := jointGroups(members, selected, features, trees)
+	if len(groups) != 1 || strings.Join(groups[0], " ") != "a b c d bench" || !strings.Contains(features.selection(groups[0]), " --features bench/benchmarks") {
 		t.Fatalf("groups: %v", groups)
+	}
+	if alone := jointGroups(members[:1], selected, features, trees); len(alone) != 0 {
+		t.Fatalf("one crate needs no joint request: %v", alone)
 	}
 }
 
@@ -228,12 +227,12 @@ func TestJointDiffersNamesWhatCouldHideAFault(t *testing.T) {
 	alone := map[string]string{"target:one v0.1.0 (/r/one)": "", "target:serde v1.0.0": "std", "target,dev:tempfile v3.0.0": ""}
 	for _, c := range []struct {
 		name, key, features string
-		hides, own          bool
+		hides, own, any     bool
 	}{
-		{"nothing", "", "", false, false},
-		{"a library with a feature it never asked for", "target:serde v1.0.0", "derive,std", true, false},
-		{"a library of its tests alone", "target,dev:tempfile v3.0.0", "nightly", false, false},
-		{"its own features", "target:one v0.1.0 (/r/one)", "extra", true, true},
+		{"nothing", "", "", false, false, false},
+		{"a library with a feature it never asked for", "target:serde v1.0.0", "derive,std", true, false, true},
+		{"a library of its tests alone", "target,dev:tempfile v3.0.0", "nightly", false, false, true},
+		{"its own features", "target:one v0.1.0 (/r/one)", "extra", true, true, true},
 	} {
 		joint := map[string]string{"target:other v1.0.0": "x"}
 		for k, v := range alone {
@@ -242,8 +241,8 @@ func TestJointDiffersNamesWhatCouldHideAFault(t *testing.T) {
 		if c.key != "" {
 			joint[c.key] = c.features
 		}
-		if hides, own := jointDiffers(alone, joint, "one"); hides != c.hides || own != c.own {
-			t.Errorf("%s: hides %v, own %v", c.name, hides, own)
+		if hides, own, any := jointDiffers(alone, joint, "one"); hides != c.hides || own != c.own || any != c.any {
+			t.Errorf("%s: hides %v, own %v, any %v", c.name, hides, own, any)
 		}
 	}
 	if kept := productionTrees([]map[string]string{alone})[0]; len(kept) != 2 || len(alone) != 3 {
