@@ -78,3 +78,23 @@ func TestStandardScanColdRepeatedAndMissingBlob(t *testing.T) {
 		t.Fatalf("accepted incomplete source or changed its cache: %v", err)
 	}
 }
+
+// Real source volume must not cause repeated line splitting & reconstruction
+// when no include, path, test, release target or retired API token is present.
+func TestPlainRSSummaryCost(t *testing.T) {
+	body := strings.Repeat("pub fn Example() -> u32 { 42 }\n", 512)
+	want := referenceRSSummary(body)
+	var got rsBlobSummary
+	allocs := testing.AllocsPerRun(5, func() { got = summarizeRSBlob(body) })
+	start := time.Now()
+	for range 128 {
+		got = summarizeRSBlob(body)
+	}
+	t.Logf("plain-rust bytes=%d iterations=128 elapsed_us=%d allocations=%.0f", len(body), time.Since(start).Microseconds(), allocs)
+	if got != want {
+		t.Fatalf("changed summary %#v, expected %#v", got, want)
+	}
+	if allocs > 8 {
+		t.Fatalf("plain Rust summary allocated %.0f times", allocs)
+	}
+}
