@@ -68,6 +68,7 @@ func TestJourneyGCA18DevFeatureLeak(t *testing.T) {
 		}
 		t.Errorf("GC-A18: missing dev feature was not caught for %s, exit=%d, status=%v", uses, code, at(doc, "build", "workspaces", uses, "status"))
 	}
+	j.step("fresh isolated build must catch missing dev feature", func(t *testing.T) { check(t, "--workspace", uses) })
 	j.step("joint build must catch missing dev feature", func(t *testing.T) { check(t, "--workspace", asks, "--workspace", uses) })
 	j.step("isolated build of the same package must fail", func(t *testing.T) { check(t, "--workspace", uses) })
 }

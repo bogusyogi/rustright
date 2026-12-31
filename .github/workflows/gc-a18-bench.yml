@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · a2beb3fa · historical 0.6.44 vs 0.6.45 controls"
+run-name: "GC-A18 · a2beb3fa · binary & dev-only feature boundaries"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest]
         suite: [controls, historical]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10

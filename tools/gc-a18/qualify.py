@@ -33,7 +33,7 @@ for log in (home/'jobs').glob('*/*.log'):
 if result.returncode:sys.exit(result.returncode)
 if mode=='controls':
     lines='\n'.join(stats.get('results',[]))
-    for name in ['TestJourneyGCA18DeclaredFeatureGroups','TestJourneyGCA18StandaloneNegatives','TestJourneyGCA18FailureAttribution','TestJourneyGCA18DevFeatureLeak','TestJourneyACrateIsBuiltAndTestedWithItsOwnFeatures']:
+    for name in ['TestJourneyGCA18BinaryFeatureBoundary','TestJourneyGCA18DeclaredFeatureGroups','TestJourneyGCA18StandaloneNegatives','TestJourneyGCA18FailureAttribution','TestJourneyGCA18DevFeatureLeak','TestJourneyACrateIsBuiltAndTestedWithItsOwnFeatures']:
         if '--- PASS: '+name+' (' not in lines or '--- SKIP: '+name in lines:raise SystemExit('Missing or skipped '+name)
 else:
     ext='.exe' if os.name=='nt' else ''
