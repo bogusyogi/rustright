@@ -349,7 +349,8 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 		env := stepEnv(r.cfg.Env).with("CARGO_TERM_COLOR", "never", "CARGO_BUILD_TARGET", hostTriple(r.cfg.workspaceContext(selected[members[0]]).Toolchain))
 		trees := make([]map[string]string, len(selected))
 		asked := make([]map[string]string, len(selected))
-		parallelIndices(len(members), max(8, budgetNow()), func(index int) { // questions, not compiles
+		width := max(8, budgetNow())
+		parallelIndices(len(members), width, func(index int) { // questions, not compiles
 			i := members[index]
 			trees[i] = r.resolveCohort(features, env, []string{selected[i].ID}, p("jobs", str(jobs[i], "id")), deadline, key, graphInputs)
 			asked[i] = askedTree(trees[i], selected[i].ID, env["CARGO_HOME"])
@@ -376,14 +377,9 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 			alike := func(members []int, asked []map[string]string) (groups [][]string) {
 				packed := packAsked(members, selected, asked, trees)
 				answers := make([]map[string]string, len(packed))
-				for i, names := range packed {
-					slots <- struct{}{}
-					wg.Go(func() {
-						defer func() { <-slots }()
-						answers[i] = r.resolveCohort(features, env, names, p("jobs", str(lead, "id")), deadline, key, graphInputs)
-					})
-				}
-				wg.Wait()
+				parallelIndices(len(packed), width, func(i int) {
+					answers[i] = r.resolveCohort(features, env, packed[i], p("jobs", str(lead, "id")), deadline, key, graphInputs)
+				})
 				for i, names := range packed {
 					both := answers[i]
 					if slices.ContainsFunc(names, func(name string) bool { _, _, any := jointDiffers(asked[ids[name]], both, name); return any }) || len(both) == 0 {
