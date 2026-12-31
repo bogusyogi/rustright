@@ -148,7 +148,24 @@ func endGroup(pid int) {}
 // a few milliseconds was stopped at its limit of 15 s (24 December 2026), as a compile had been two days before.
 func giveWay(*exec.Cmd) {}
 
-func leaderStart(pid int, limits ...time.Time) string { return "" }
+// The Job owns termination. Recovery waits for the recorded process to
+// exit before reporting cancellation, even when its runner died abruptly.
+// Never identify a step by its reusable process number alone.
+func leaderStart(pid int, limits ...time.Time) string {
+	h, err := syscall.OpenProcess(0x101000, false, uint32(pid)) // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+	if err != nil {
+		return ""
+	}
+	defer syscall.CloseHandle(h)
+	var created, exited, kernel, user syscall.Filetime
+	if status, err := syscall.WaitForSingleObject(h, 0); err != nil || status != syscall.WAIT_TIMEOUT {
+		return ""
+	}
+	if syscall.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil || created == (syscall.Filetime{}) {
+		return ""
+	}
+	return "win:" + strconv.FormatInt(created.Nanoseconds(), 10)
+}
 
 // stopRun and killRun end a detached run's whole tree: a detached process has no console to be interrupted on.
 // stopRun asks, as SIGTERM does: Windows has no signal for a process without a console, so the request is a file its run looks for. The run was
