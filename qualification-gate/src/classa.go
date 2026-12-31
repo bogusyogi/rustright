@@ -360,10 +360,13 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 		if held == nil {
 			holdFolder("preflight", repo, sha)
 		}
+		wasOn := held.on
 		if why := held.enter(); why != "" {
 			return nil, refusal{why}
 		}
-		defer held.leave()
+		if !wasOn {
+			defer held.leave()
+		}
 		if why := folderProblem(repo, sha); why != "" {
 			return nil, refusal{why}
 		}

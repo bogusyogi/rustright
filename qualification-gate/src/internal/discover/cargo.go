@@ -10,7 +10,30 @@ import (
 	"strings"
 )
 
-var toolConfigs = []string{"rust-toolchain.toml", "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml"}
+var (
+	toolConfigs = []string{"rust-toolchain.toml", "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml"}
+	pkgNameRe   = regexp.MustCompile(`(?m)^\s*name\s*=\s*"([^"]+)"`)
+)
+
+func (f *finder) cleanToml(rel string) string {
+	if t, ok := f.toml[rel]; ok {
+		return t
+	}
+	f.toml[rel] = tomlText(f.read(rel))
+	return f.toml[rel]
+}
+
+func (f *finder) manifestPaths(rel string) []string {
+	if list, ok := f.paths[rel]; ok {
+		return list
+	}
+	var list []string
+	for _, m := range pathValue.FindAllStringSubmatch(f.cleanToml(rel), -1) {
+		list = append(list, m[1])
+	}
+	f.paths[rel] = list
+	return list
+}
 
 // cargoWorkspace fills one crate of the Cargo workspace at ws.Dir: what it compiles (the crate and what it reaches by path, the workspace manifest's [patch] and dependency paths too), what each
 // reads, and its Tauri frontend. Its steps name the crate (-p), so a change to one crate builds and tests it alone. It returns what fmt and the lock check read. fmtReads is what `cargo fmt -p` reads
@@ -22,7 +45,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	}
 	queue, seen := []string{crate}, map[string]bool{crate: true}
 	var visited []string
-	own := tomlText(f.read(path.Join(crate, "Cargo.toml")))
+	own := f.cleanToml(path.Join(crate, "Cargo.toml"))
 	pkgSection, isPkg := section(own, "package")
 	name := either(isPkg, packageName(pkgSection), "")
 	hasLib := f.files[path.Join(crate, "src/lib.rs")] || strings.Contains(own, "[lib]")
@@ -39,7 +62,6 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		queue = queue[1:]
 		visited = append(visited, cur)
 		manifest := path.Join(cur, "Cargo.toml")
-		body := tomlText(f.read(manifest))
 		lock = append(lock, manifest)
 		if cur != "." {
 			reads = append(reads, cur)
@@ -50,20 +72,20 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 					reads = append(reads, name)
 				}
 			}
-			for _, m := range pathValue.FindAllStringSubmatch(body, -1) { // a target's source, outside src/
-				if p := path.Clean(m[1]); strings.HasSuffix(p, ".rs") && !strings.HasPrefix(p, "../") && f.committed(p) {
+			for _, p0 := range f.manifestPaths(manifest) { // a target's source, outside src/
+				if p := path.Clean(p0); strings.HasSuffix(p, ".rs") && !strings.HasPrefix(p, "../") && f.committed(p) {
 					reads = append(reads, strings.SplitN(p, "/", 2)[0])
 				}
 			}
 		}
-		follow := []string{body}
+		follow := []string{manifest}
 		if cur == crate && crate != dir {
-			follow = append(follow, tomlText(f.read(path.Join(dir, "Cargo.toml"))))
+			follow = append(follow, path.Join(dir, "Cargo.toml"))
 		}
-		for i, text := range follow {
-			for _, m := range pathValue.FindAllStringSubmatch(text, -1) {
-				target := path.Join(either(i == 0, cur, dir), m[1])
-				if !strings.HasSuffix(m[1], ".rs") && target != ".." && !strings.HasPrefix(target, "../") &&
+		for i, mf := range follow {
+			for _, raw := range f.manifestPaths(mf) {
+				target := path.Join(either(i == 0, cur, dir), raw)
+				if !strings.HasSuffix(raw, ".rs") && target != ".." && !strings.HasPrefix(target, "../") &&
 					f.files[path.Join(target, "Cargo.toml")] && !seen[target] {
 					seen[target] = true
 					queue = append(queue, target)
@@ -316,8 +338,8 @@ var (
 // hasTests is whether a crate can have a test. The main crate of eight apps has none, and each build compiled the whole app a second time to run
 // nothing: 228 of the 907 seconds of ViewRight's build on the Dell (23 December 2026).
 func (f *finder) hasTests(crate, manifest string) bool {
-	return strings.Contains(manifest, "[[test]]") || strings.Contains(manifest, "../") && strings.Contains(manifest, ".rs") || slices.ContainsFunc(f.all, func(name string) bool {
-		return strings.HasSuffix(name, ".rs") && f.owner(name) == crate && (strings.HasPrefix(name, path.Join(crate, "tests")+"/") || f.testIn(crate, name))
+	return strings.Contains(manifest, "[[test]]") || strings.Contains(manifest, "../") && strings.Contains(manifest, ".rs") || slices.ContainsFunc(f.rsFiles[crate], func(name string) bool {
+		return strings.HasPrefix(name, path.Join(crate, "tests")+"/") || f.testIn(crate, name)
 	})
 }
 
@@ -335,10 +357,7 @@ func (f *finder) named(crate string) []string {
 		return out
 	}
 	out := []string{}
-	for _, name := range f.all {
-		if !strings.HasSuffix(name, ".rs") || (crate != "." && !strings.HasPrefix(name, crate+"/")) || f.owner(name) != crate {
-			continue
-		}
+	for _, name := range f.rsFiles[crate] {
 		src := f.read(name)
 		for _, m := range included.FindAllStringSubmatch(src, -1) {
 			out = append(out, f.inside(path.Join(path.Dir(name), m[1]))...)
@@ -358,7 +377,7 @@ func (f *finder) named(crate string) []string {
 // packages is a Cargo workspace's crates as folder and package name: the root's own package, then each member its [workspace] names and does not exclude. Each is its own
 // gate workspace (Adrian, 18 December 2026: "The individual crates should be their own workspace").
 func (f *finder) packages(dir string) (out [][2]string) {
-	body := tomlText(f.read(path.Join(dir, "Cargo.toml")))
+	body := f.cleanToml(path.Join(dir, "Cargo.toml"))
 	if pkg, ok := section(body, "package"); ok {
 		out = append(out, [2]string{dir, packageName(pkg)})
 	}
@@ -371,11 +390,11 @@ func (f *finder) packages(dir string) (out [][2]string) {
 	}
 	if m := memberList.FindStringSubmatch(table); m != nil {
 		for _, pattern := range quoted.FindAllStringSubmatch(m[1], -1) {
-			for _, name := range f.all {
+			for _, name := range f.manifests {
 				crate := path.Dir(name)
 				if ok, _ := path.Match(path.Join(dir, pattern[1], "Cargo.toml"), name); ok && !skip[crate] {
 					skip[crate] = true
-					if pkg, ok := section(tomlText(f.read(name)), "package"); ok {
+					if pkg, ok := section(f.cleanToml(name), "package"); ok {
 						out = append(out, [2]string{crate, packageName(pkg)})
 					}
 				}
@@ -394,7 +413,7 @@ func section(body, name string) (string, bool) {
 }
 
 func packageName(pkg string) string {
-	if m := regexp.MustCompile(`(?m)^\s*name\s*=\s*"([^"]+)"`).FindStringSubmatch(pkg); m != nil {
+	if m := pkgNameRe.FindStringSubmatch(pkg); m != nil {
 		return m[1]
 	}
 	return ""
@@ -524,7 +543,5 @@ func (f *finder) tauri(ws *outWS, over *wsConf, visited []string) (setup []any, 
 
 // holdsCargo is whether a folder (or file) is a Cargo manifest, or has one inside it.
 func (f *finder) holdsCargo(entry string) bool {
-	return slices.ContainsFunc(f.all, func(name string) bool {
-		return path.Base(name) == "Cargo.toml" && (name == entry || strings.HasPrefix(name, entry+"/"))
-	})
+	return slices.ContainsFunc(f.manifests, func(name string) bool { return name == entry || strings.HasPrefix(name, entry+"/") })
 }

@@ -49,15 +49,15 @@ const (
 
 const usage = `gate: a small gate. Preflight first, then the compiles one workspace at a time, then the tests.
 
-  gate preflight [repo] [--commit SHA] --workspace ID... [--dry-run] [--detach] [--json]
+  gate preflight [repo] [--commit SHA] [--workspace ID]... [--dry-run] [--detach] [--json]
                           Stage 1: every check, in this folder, which must be the commit; --dry-run prints the step list only
-  gate check [repo] [--commit SHA] --workspace ID... [--detach] [--json]
+  gate check [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]
                           Stage 1 and Class B lints/type checks for the named workspaces only; compiles no binary and stores no pass
-  gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
+  gate build [repo] [--commit SHA] [--workspace ID]... [--to package] [--detach] [--json]
                           Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
                           in the repository's main folder: no clone, no worktree. An edit does not stop it: it ends, names
                           the files that changed, and stores no pass
-  gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
+  gate ci [repo] [--commit SHA] [--workspace ID]... [--detach] [--json]
                           Stages 1 to 4: the named workspaces' compile and tests, then CI watched to its conclusion
   gate remote [repo] [--commit SHA] [--detach] [--json]
                           Stage 1 here, then the commit's CI workflow on GitHub, watched to its conclusion

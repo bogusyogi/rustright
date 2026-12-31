@@ -251,10 +251,7 @@ func suiteHasTest(files map[string]bool, read func(string) string, dir, name, ho
 			continue
 		}
 		ctx := build.Default
-		ctx.GOOS, ctx.GOARCH = map[string]string{"macos": "darwin", "windows": "windows", "linux": "linux"}[host], "amd64"
-		if host == "macos" {
-			ctx.GOARCH = "arm64"
-		}
+		ctx.GOOS, ctx.GOARCH = map[string]string{"macos": "darwin", "windows": "windows", "linux": "linux"}[host], either(host == "macos", "arm64", "amd64")
 		ctx.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(read(file))), nil }
 		ok, err := ctx.MatchFile(".", path.Base(file))
 		if err != nil || !ok {
@@ -279,17 +276,12 @@ func suiteHasTest(files map[string]bool, read func(string) string, dir, name, ho
 			if !ok || fn.Name.Name != name || fn.Recv != nil || fn.Type.TypeParams != nil || fn.Type.Results != nil || fn.Type.Params == nil || len(fn.Type.Params.List) != 1 {
 				continue
 			}
-			ptr, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
-			if !ok {
-				continue
-			}
-			sel, ok := ptr.X.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "T" {
-				continue
-			}
-			ident, ok := sel.X.(*ast.Ident)
-			if ok && testingNames[ident.Name] {
-				return true
+			if ptr, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr); ok {
+				if sel, ok := ptr.X.(*ast.SelectorExpr); ok && sel.Sel.Name == "T" {
+					if ident, ok := sel.X.(*ast.Ident); ok && testingNames[ident.Name] {
+						return true
+					}
+				}
 			}
 		}
 	}

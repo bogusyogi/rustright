@@ -37,10 +37,10 @@ func watchStopSignals() {
 
 // routes are the verbs that share argument validation and detached execution.
 var routes = map[string]func([]string) int{
-	"preflight": stageRoute("preflight", []string{"commit", "workspace"}, []string{"dry-run", "json", "detach"}, " --workspace ID... [--dry-run]", cmdPreflight),
-	"check":     stageRoute("check", []string{"commit", "workspace"}, []string{"json", "detach"}, " --workspace ID...", cmdCheck),
-	"build":     stageRoute("build", []string{"commit", "workspace", "to"}, []string{"json", "detach"}, " --workspace ID... [--to package]", cmdBuild),
-	"ci":        stageRoute("ci", []string{"commit", "workspace"}, []string{"json", "detach"}, " --workspace ID...", func(a *parsed) int { return runCI(a, "ci") }),
+	"preflight": stageRoute("preflight", []string{"commit", "workspace"}, []string{"dry-run", "json", "detach"}, " [--workspace ID]... [--dry-run]", cmdPreflight),
+	"check":     stageRoute("check", []string{"commit", "workspace"}, []string{"json", "detach"}, " [--workspace ID]...", cmdCheck),
+	"build":     stageRoute("build", []string{"commit", "workspace", "to"}, []string{"json", "detach"}, " [--workspace ID]... [--to package]", cmdBuild),
+	"ci":        stageRoute("ci", []string{"commit", "workspace"}, []string{"json", "detach"}, " [--workspace ID]...", func(a *parsed) int { return runCI(a, "ci") }),
 	"remote":    stageRoute("remote", []string{"commit"}, []string{"json", "detach"}, "", func(a *parsed) int { return runCI(a, "remote") }),
 }
 
@@ -48,6 +48,11 @@ func stageRoute(route string, values, flags []string, usage string, run func(*pa
 	return func(args []string) int {
 		a, err := parseArgs(args, values, flags)
 		if to := a.one("to", "build"); err != nil || len(a.pos) > 1 || route == "build" && to != "build" && to != "package" {
+			if err != nil {
+				eprint("gate " + route + ": " + err.Error())
+			} else if len(a.pos) > 1 && len(a.val["workspace"]) > 0 {
+				eprint("gate " + route + ": each workspace needs its own --workspace flag (for example: --workspace a --workspace b)")
+			}
 			eprint("usage: gate " + route + " [repo] [--commit SHA]" + usage + " [--detach] [--json]")
 			return exitUsage
 		}

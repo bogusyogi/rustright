@@ -121,6 +121,12 @@ func runWorkspace(job M, pause func()) (result M) {
 // preflight is Stage 0 and 1: the snapshot, and every check of the commit under the rustc tripwire. A check that
 // passed for the same inputs is not run again. It writes snapshot.json and preflight.json.
 func (r *stageRun) runPreflight() error {
+	if held != nil && !held.on {
+		if why := held.enter(); why != "" {
+			return refusal{why}
+		}
+		defer held.leave()
+	}
 	started := now()
 	r.cfg.probeOnly, r.cfg.deadline = true, started+stepTimeoutS
 	defer tellFlags(5*time.Second, func() M {
