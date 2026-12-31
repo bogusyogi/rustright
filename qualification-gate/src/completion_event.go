@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -210,4 +213,54 @@ func finishHostedCompletion(id string) error {
 		return err
 	}
 	return writeCompletionPending(id, M{"status": "completed", "terminal": true, "conclusion": ci["conclusion"], "receipt_ref": path})
+}
+
+// recoverHosted performs read-back only. An empty or ambiguous match cannot
+// become success, and the dispatch endpoint is never called on this path.
+func recoverHosted(id string, pending M) (M, error) {
+	if str(pending, "request_id") != id || str(pending, "schema") != completionPendingSchema || !regexp.MustCompile("^[0-9]{20}-[0-9a-f]{6}$").MatchString(id) {
+		return nil, fmt.Errorf("invalid pending identity")
+	}
+	path := p("events", "receipts", id+".json")
+	if exists(path) {
+		return readJSON(path), finishHostedCompletion(id)
+	}
+	slug, wf, sha := str(pending, "slug"), str(pending, "workflow"), str(pending, "commit")
+	origin, _ := gitLine(str(pending, "repo"), "remote", "get-url", "origin")
+	match := githubSlug.FindStringSubmatch(origin)
+	if match == nil || match[1] != slug || !validWorkflowName.MatchString(wf) || !regexp.MustCompile("^[a-f0-9]{40,64}$").MatchString(sha) {
+		return nil, fmt.Errorf("hosted source binding unavailable")
+	}
+	run, known := num(pending, "workflow_run_id")
+	if !known {
+		query := "repos/" + slug + "/actions/workflows/" + wf + "/runs?event=workflow_dispatch&head_sha=" + sha + "&per_page=100"
+		raw, err := ghRun("api", "--paginate", query, "--jq", `.workflow_runs[]|select(.display_title|endswith("(request `+id+`)"))|.id`)
+		ids := strings.Fields(raw)
+		if err != nil || len(ids) != 1 {
+			return nil, fmt.Errorf("request %s has no unique provider match", id)
+		}
+		n, err := strconv.ParseInt(ids[0], 10, 64)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("invalid provider identity")
+		}
+		run = float64(n)
+	}
+	out, err := ghRun("api", fmt.Sprintf("repos/%s/actions/runs/%.0f/attempts/1", slug, run))
+	var data M
+	if err != nil || json.Unmarshal([]byte(out), &data) != nil || data["id"] != run || data["run_attempt"] != float64(1) || str(data, "head_sha") != sha || str(data, "event") != "workflow_dispatch" || str(data, "path") != ".github/workflows/"+wf || !known && !strings.HasSuffix(str(data, "display_title"), "(request "+id+")") {
+		return nil, fmt.Errorf("unverified hosted attempt for %s", id)
+	}
+	if data["status"] != "completed" || str(data, "conclusion") == "" {
+		return nil, fmt.Errorf("hosted attempt for %s is still pending", id)
+	}
+	ci := M{"schema": "rustright.ci/1", "run_id": id, "request_id": id, "workflow_run_id": run, "workflow_run_attempt": 1, "url": data["html_url"], "status": "completed", "conclusion": data["conclusion"]}
+	for _, k := range []string{"commit", "tree", "repo", "repo_key", "route", "workflow", "source", "target", "origin", "preflight_digest", "build_digest", "test_digest"} {
+		if v, ok := pending[k]; ok {
+			ci[k] = v
+		}
+	}
+	if err := writeJSON(path, ci); err != nil {
+		return nil, err
+	}
+	return ci, finishHostedCompletion(id)
 }

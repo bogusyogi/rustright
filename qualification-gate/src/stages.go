@@ -1435,12 +1435,16 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 		return stop("the gate was told to stop before dispatch; no hosted run was started")
 	}
 	sent["request_id"] = newID()
-	if err := writeCompletionPending(str(sent, "request_id"), M{
-		"status": "submitted", "origin": "gate", "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "tree": r.tree,
+	pending := M{
+		"slug": slug, "preflight_digest": r.preflightDigest, "status": "submitted", "origin": "gate", "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "tree": r.tree,
 		"route": route, "source": r.source, "target": "hosted-ci", "workflow": wf,
 		"artifact_identity": M{"workflow": wf, "commit": r.sha, "tree": r.tree}, "policy": "hosted-ci-terminal-receipt",
 		"submitted_at": time.Now().UTC().Format(time.RFC3339),
-	}); err != nil {
+	}
+	if len(local) != 0 && route == "ci" {
+		pending["build_digest"], pending["test_digest"] = local[0]["build_digest"], local[0]["test_digest"]
+	}
+	if err := writeCompletionPending(str(sent, "request_id"), pending); err != nil {
 		return stop("could not persist the hosted request binding: %v", err)
 	}
 	localID := detachedID

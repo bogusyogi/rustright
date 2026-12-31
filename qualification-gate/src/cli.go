@@ -289,7 +289,19 @@ func cmdStatus(args []string) int {
 		return exitUsage
 	}
 	ensureHome()
-	rec, _, ok := observeRun(runOf(a.pos[0]), false)
+	id := runOf(a.pos[0])
+	if !strings.ContainsAny(id, `/\`) {
+		if pending := readJSON(completionPendingFile(id)); pending != nil {
+			result, watchErr := recoverHosted(id, pending)
+			if watchErr != nil {
+				eprint("gate status: " + watchErr.Error())
+				return exitUsage
+			}
+			a.show(result, func(m M) { fmt.Printf("hosted request %s: %s\n", id, str(m, "conclusion")) })
+			return exitOK
+		}
+	}
+	rec, _, ok := observeRun(id, false)
 	if !ok {
 		eprint("gate status: no such run: " + a.pos[0])
 		return exitUsage
