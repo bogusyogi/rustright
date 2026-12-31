@@ -59,7 +59,9 @@ jobs:
           python -B tools/history190/test_replay.py
       - name: Prove repeated tests execute on the configured commands
         if: matrix.scope == 'unit'
-        run: python -B tools/history190/current/test_uncached.py
+        run: |
+          python -B tools/qualification/test_unit_parallel.py
+          python -B tools/history190/current/test_uncached.py
       - name: Stage only test files & run through Gate
         run: python -B tools/history190/current/run.py gate "$HISTORY_SCOPE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -19,16 +19,18 @@ CONFIG = ROOT / ".gate.toml"
 PATTERN = "^(TestJourneyProbe)$"
 
 
-def _configured_commands() -> tuple[str, str, str]:
+def _configured_commands() -> tuple[list[str], str, str]:
     config = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
     workspaces = config["workspace"]
-    unit = next(
-        command for command in workspaces["qualification-gate-unit"]["tests"]
-        if isinstance(command, str) and command.startswith("go test") and "./internal/..." in command
-    )
+    host = "windows" if os.name == "nt" else ("macos" if sys_platform() == "darwin" else "linux")
+    unit = [item if isinstance(item, str) else item["cmd"]
+            for item in workspaces["qualification-gate-unit"]["tests"]
+            if isinstance(item, str) or host in item["systems"]]
+    unit = [cmd for cmd in unit if cmd.startswith("go test")]
+    if not any("./internal/..." in cmd for cmd in unit) or not any(cmd.split()[-1] == "." or " . " in cmd for cmd in unit):
+        raise RuntimeError("root or internal unit test command missing")
     journeys = workspaces["qualification-gate-journeys"]["tests"]
     listed = next(command for command in journeys if isinstance(command, str) and "-list=." in command)
-    host = "windows" if os.name == "nt" else ("macos" if sys_platform() == "darwin" else "linux")
     selected = next(command["cmd"] for command in journeys
                     if isinstance(command, dict) and host in command["systems"]
                     and "GATE_QUALIFICATION_PATTERN" in command["cmd"])
@@ -66,8 +68,13 @@ func record(t *testing.T, label string) {{
 func TestUnitProbe(t *testing.T) {{ record(t, "unit") }}
 '''
     (module / "internal" / "probe" / "effect_test.go").write_text(body, encoding="utf-8")
+    main = body.replace("package probe", "package main").replace('"unit"', '"root"')
+    (module / "effect_test.go").write_text(main, encoding="utf-8")
     journey = body.replace("package probe", "package e2e").replace("TestUnitProbe", "TestJourneyProbe").replace('"unit"', '"journey"')
     (module / "e2e" / "effect_test.go").write_text(journey, encoding="utf-8")
+    runner = root / "tools" / "qualification"
+    runner.mkdir(parents=True)
+    (runner / "unit_parallel.py").write_text((ROOT / "tools/qualification/unit_parallel.py").read_text(encoding="utf-8"), encoding="utf-8")
 
 
 def _git(root: Path, *args: str) -> str:
@@ -89,7 +96,8 @@ def main() -> None:
 [workspace.qualification-gate-src]
 toolchain = "go1.27.5"
 build = ['{build}']
-tests = ['{unit}', '{listed}', '{selected}']
+extra_reads = ["tools/qualification/unit_parallel.py"]
+tests = {json.dumps([*unit, listed, selected])}
 '''
         (root / ".gate.toml").write_text(config, encoding="utf-8")
         _git(root, "init", "-q")
@@ -108,11 +116,11 @@ tests = ['{unit}', '{listed}', '{selected}']
             )
             if result.returncode:
                 raise RuntimeError(f"Gate failed on {run_id}:\n{result.stdout}")
-            expected.extend(["unit", "journey"])
+            expected.extend(["root", "unit", "journey"])
             observed = trace.read_text(encoding="utf-8").splitlines()
-            if observed != expected:
+            if sorted(observed) != sorted(expected) or observed[-1:] != ["journey"]:
                 raise RuntimeError(f"trace after {run_id}: expected {expected!r}, got {observed!r}")
-        print(json.dumps({"commands": [unit, listed, selected], "trace": expected}, separators=(",", ":")))
+        print(json.dumps({"commands": [*unit, listed, selected], "trace": expected}, separators=(",", ":")))
 
 
 if __name__ == "__main__":
