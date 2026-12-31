@@ -6,9 +6,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from bundle import ROOT, TARGETS, digest, unpack
-from release_evidence import checkout
+from release_evidence import HEX64, checkout
 
 REPO = 'bogusyogi/rustright'
 WORKFLOW = 'consolidated-gate-qualification.yml'
@@ -20,8 +21,8 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def validate(revision, tree, jobs, reports, run, bundles, version):
-    require(set(bundles) == set(TARGETS), 'Incomplete native target set')
+def validate(revision, tree, jobs, reports, run, bundles, version, products):
+    require(set(bundles) == set(products) == set(TARGETS), 'Incomplete native target set')
     for job in ['Attest qualified Gate', *(f'Build ({t})' for t in TARGETS)]:
         require(jobs.get(job) == 'success', f'No successful job for {job}')
     expected = set()
@@ -42,7 +43,8 @@ def validate(revision, tree, jobs, reports, run, bundles, version):
                     f'Missing or mismatched receipt for {key}')
             require(0 < doc.get('wall_s', 0) < 600, f'Invalid duration for {key}')
             require((doc.get('run'), doc.get('attempt'), doc.get('target'), doc.get('bundle'),
-                     doc.get('version')) == (str(run), '1', target, bundles[target], version),
+                     doc.get('version'), doc.get('product')) ==
+                    (str(run), '1', target, bundles[target], version, products[target]),
                     f'Wrong run, product or version for {key}')
             if lane == 'unit':
                 require(doc.get('passed', 0) > 0, f'No unit results for {key}')
@@ -83,23 +85,24 @@ def verify(revision, destination=None, version=None):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         subprocess.run(['gh', 'run', 'download', str(run), '-R', REPO, '--pattern', 'qualification-*',
-                        '--pattern', 'native-*', '--dir', folder], check=True, timeout=360)
+                        '--pattern', 'release-*', '--dir', folder], check=True, timeout=600)
         reports = {p.parent.name: json.loads(p.read_text(encoding='utf8'))
                    for p in folder.glob('*/qualification.json')}
-        paths = {p.parent.name.removeprefix('native-'): p for p in folder.glob('native-*/bundle.zip')}
-        bundles = {target: digest(p) for target, p in paths.items()}
-        validate(revision, tree, jobs, reports, run, bundles, version)
-        products = {}
-        for target, path in paths.items():
-            archive = path.rename(folder / (target + '.zip'))
+        paths = {target: folder / ('release-' + target) / (target + '.zip') for target in TARGETS}
+        bundles, products = {}, {}
+        for target, archive in paths.items():
             subprocess.run(['gh', 'attestation', 'verify', archive, '-R', REPO,
                             '--signer-workflow', f'{REPO}/.github/workflows/{WORKFLOW}',
                             '--source-digest', revision, '--signer-digest', revision,
                             '--deny-self-hosted-runners', *(['--source-ref', 'refs/heads/main'] if release else [])],
                            check=True, timeout=90)
+            with zipfile.ZipFile(archive) as z:
+                bundles[target] = json.loads(z.read('manifest.json'))['bundle']
+                require(HEX64.fullmatch(bundles[target]), 'Missing test bundle digest')
             expected = dict(revision=revision, tree=tree, run=str(run), attempt='1', target=target)
             binary = unpack(archive, expected, (destination or folder) / target / 'bin', release_only=True)
             products[target] = digest(binary)
+        validate(revision, tree, jobs, reports, run, bundles, version, products)
         require(latest(revision, release) == run and checkout(ROOT, revision) == tree, 'Qualification changed')
     print(f'Gate {revision} qualified on Linux, macOS & Windows in https://github.com/{REPO}/actions/runs/{run}')
     return dict(revision=revision, tree=tree, run=run, attempt=1, version=version, bundles=bundles,

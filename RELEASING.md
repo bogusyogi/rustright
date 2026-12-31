@@ -12,7 +12,9 @@ Gate releases are GitHub releases on `bogusyogi/rustright`. The version in
    The same job then builds the requested commit, tests & helpers. Linux,
    macOS & Windows run native unit tests & every applicable journey using
    fixtures. Each build or test job has ten minutes. Only a successful
-   workflow can attest the five bundles. If artifacts expire after 14 days
+   workflow can attest the five release bundles. Each contains Gate & a
+   manifest binding it to the tested bundle. Test executables stay on CI.
+   If release inputs or test receipts expire after 14 days
    or a job fails, dispatch a fresh run. A retry of an existing run is refused.
 2. Keep the existing RightKit `r2-upload-go` receipts at the same clean
    RightKit commit on Mac & Dell. Run the driver on the Mac using installed

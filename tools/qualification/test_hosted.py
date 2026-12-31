@@ -13,6 +13,7 @@ class HostedTests(unittest.TestCase):
     def setUp(self):
         self.jobs, self.reports = {}, {}
         self.bundles = {t: 'digest-' + t for t in TARGETS}
+        self.products = {t: 'product-' + t for t in TARGETS}
         self.jobs = {f'Build ({t})': 'success' for t in TARGETS}
         self.jobs['Attest qualified Gate'] = 'success'
         for system, n in SYSTEMS.items():
@@ -21,7 +22,7 @@ class HostedTests(unittest.TestCase):
                 lane = f'{i}/{n}' if i else 'unit'
                 self.jobs[f'Qualify ({system}-latest, {lane})'] = 'success'
                 self.reports[f'qualification-{system}-latest-{lane.replace("/", "-")}'] = dict(
-                    run='7', attempt='1', target=target, bundle=self.bundles[target], version='v', passed=1,
+                    run='7', attempt='1', target=target, product=self.products[target], bundle=self.bundles[target], version='v', passed=1,
                     lane=lane, revision='sha', tree='tree', wall_s=12, eligible=n,
                     results_by_name={f'Test{i}': 'PASS'})
 
@@ -49,21 +50,21 @@ class HostedTests(unittest.TestCase):
                     verify_archive(path, target, sha(b'other product'))
 
     def test_complete_and_unambiguous(self):
-        validate('sha', 'tree', self.jobs, self.reports, 7, self.bundles, 'v')
+        validate('sha', 'tree', self.jobs, self.reports, 7, self.bundles, 'v', self.products)
         key = 'qualification-windows-latest-1-4'
         for change in (dict(revision='wrong'), dict(tree='wrong'), dict(lane='wrong'), dict(wall_s=600),
-                       dict(run='8'), dict(attempt='2'), dict(bundle='stale'), dict(target='macos-arm64'),
+                       dict(product='wrong'), dict(run='8'), dict(attempt='2'), dict(bundle='stale'), dict(target='macos-arm64'),
                        dict(version='wrong'), dict(eligible=5), dict(results_by_name={}), dict(results_by_name={'Test2': 'PASS'}),
                        dict(results_by_name={'Test1': 'SKIP'}), dict(results_by_name={'Test1': 'FAIL'})):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 reports = copy.deepcopy(self.reports)
                 reports[key].update(change)
-                validate('sha', 'tree', self.jobs, reports, 7, self.bundles, 'v')
+                validate('sha', 'tree', self.jobs, reports, 7, self.bundles, 'v', self.products)
         with self.assertRaises(ValueError):
-            validate('sha', 'tree', {}, self.reports, 7, self.bundles, 'v')
+            validate('sha', 'tree', {}, self.reports, 7, self.bundles, 'v', self.products)
         self.reports.pop(key)
         with self.assertRaises(ValueError):
-            validate('sha', 'tree', self.jobs, self.reports, 7, self.bundles, 'v')
+            validate('sha', 'tree', self.jobs, self.reports, 7, self.bundles, 'v', self.products)
 
 
 if __name__ == '__main__':

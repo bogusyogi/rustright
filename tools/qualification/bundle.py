@@ -80,6 +80,15 @@ def build():
                 z.write(out / name, name)
 
 
+def release_input(bundle, output):
+    """Export only the product & proof. Keep test executables on hosted runners."""
+    with zipfile.ZipFile(bundle) as source, zipfile.ZipFile(output, 'x', zipfile.ZIP_DEFLATED) as z:
+        stamp = json.loads(source.read('manifest.json'))
+        stamp['bundle'] = digest(bundle)
+        z.writestr('manifest.json', json.dumps(stamp, sort_keys=True))
+        z.writestr('gate', source.read('gate'))
+
+
 def unpack(path, expected, dest, release_only=False):
     with zipfile.ZipFile(path) as z:
         stamp = json.loads(z.read('manifest.json'))
@@ -87,12 +96,11 @@ def unpack(path, expected, dest, release_only=False):
         target = expected['target']
         require(stamp['retained'] == REFERENCE['sha256'][target], 'Wrong retained binary')
         files = stamp['files']
+        names = ['gate'] if release_only else list(files)
         require(set(files) == {'gate', 'unit', 'discover', 'journeys', 'fixture', 'alternate', 'rooted', 'teststep'}
-                and sorted(z.namelist()) == sorted([*files, 'manifest.json']), 'Unexpected bundle inventory')
+                and sorted(z.namelist()) == sorted([*names, 'manifest.json']), 'Unexpected bundle inventory')
         suffix = '.exe' if target.startswith('windows') else ''
-        for name in files:
-            if release_only and name != 'gate':
-                continue
+        for name in names:
             relative = {'fixture': 'helpers/gate', 'alternate': 'helpers/gate-alt',
                         'rooted': 'helpers/gate-rooted', 'teststep': 'helpers/teststep'}.get(name, name)
             p = dest / (relative + suffix)

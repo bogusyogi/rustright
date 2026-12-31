@@ -4,11 +4,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import shutil
 import sys
 import time
 
-import shutil
-from bundle import ROOT, digest, hosted
+from bundle import ROOT, digest, hosted, release_input
 from release_evidence import stored
 from shard import inventory, partition, verify
 
@@ -55,6 +55,7 @@ def main():
     if building:
         sealed = stored(gate, home, ROOT, revision, workspace, target)
         shutil.copyfile(sealed['bundle.zip'], home.parent / 'bundle.zip')
+        release_input(sealed['bundle.zip'], home.parent / (target + '.zip'))
         for line in logs.splitlines():
             if line.startswith(target + ' retained '):
                 print(line)
@@ -62,6 +63,7 @@ def main():
     report = dict(revision=revision, tree=env['EXPECTED_TREE'], lane=lane, wall_s=wall,
                   run=env['GITHUB_RUN_ID'], attempt=env['GITHUB_RUN_ATTEMPT'], target=target,
                   bundle=digest(home.parent / 'inputs/bundle.zip'))
+    report['product'] = digest(home.parent / 'test-programs' / ('gate.exe' if os.name == 'nt' else 'gate'))
     report['version'] = (home.parent / 'product-version').read_text(encoding='utf8')
     if lane == 'unit':
         report['passed'] = len(re.findall(r'(?m)^--- PASS: ', logs))
