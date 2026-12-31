@@ -1,0 +1,12 @@
+{
+  "commit": "57432cae78dbf33650670ebfe2c43a0da8317f99",
+  "workspaces": [
+    "rightkit-agent-coding-orchestrator",
+    "rightkit-media-gen-core",
+    "rightkit-media-gen-providers",
+    "rightkit-media-gen",
+    "rightkit-prompt-recipes",
+    "rightkit-ownership"
+  ],
+  "tests_per_member": {}
+}

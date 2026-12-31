@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · 48224ea5 · cumulative CPU and allocation sources for 19 and 94"
+run-name: "GC-A18 · 48224ea5 · all 19, all 94 & focused media consumers"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -10,10 +10,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        suite: [A, C]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        suite: [A, E]
+        include:
+          - os: ubuntu-latest
+            suite: F
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # Runner allocation includes checkout, downloads, preflight, multiple independent
+    # Gate requests capped at 600 s work each, evidence upload & cache compression.
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -52,6 +57,14 @@ jobs:
           bash rustright/tools/gc-a18/install-gate-release.sh
           exe=""; if [[ "$RUNNER_OS" == Windows ]]; then exe=".exe"; fi
           echo "PUBLISHED_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"
+      - name: Install pinned Rust components
+        run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt --no-self-update
+      - name: Run resolver 2 and 3 controls via published Gate
+        if: matrix.suite == 'controls'
+        run: python rustright/tools/gc-a18/qualify.py controls
+      - name: Obtain the candidate through Gate without installation
+        if: matrix.suite != 'controls'
+        run: python rustright/tools/gc-a18/qualify.py pilot
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: matrix.suite != 'controls'
         with:
@@ -60,12 +73,65 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           path: rightkit
-      - name: Measure only the pinned checkout's admission, discovery and planning
-        run: python -B rustright/tools/gc-a18/profile.py
+      - name: RightKit GTK, Tauri & audio development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev xvfb xauth
+      - name: Frozen workspace dependencies
+        if: matrix.suite != 'controls'
+        working-directory: rightkit
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Shared build folder, never stored verdicts
+        if: matrix.suite != 'controls' && matrix.suite != 'F'
+        id: cache
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          key: gc129-${{ runner.os }}-${{ runner.arch }}-${{ env.RK_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            gc129-${{ runner.os }}-${{ runner.arch }}-${{ env.RK_SHA }}-
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/RustRight/cargo-build
+            ~/.cache/RustRight/cargo-graphs
+            ~/.cache/RustRight/cargo-unfinished
+            ~/.cache/RustRight/cargo-compiling
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-build' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-graphs' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-unfinished' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-compiling' || '' }}
+      - name: Locked fetch, preflight, build, stored, no-change repeat & small crate
+        if: matrix.suite != 'controls'
+        env:
+          GATE_HOME: ${{ runner.temp }}/gate-rk-home
+          INTERMEDIATE_KEY: ${{ steps.cache.outputs.cache-matched-key }}
+        run: python rustright/tools/gc-a18/bench.py --gate "$CANDIDATE" --repo rightkit --output evidence --observations 9 --repeat 2 --case "$CASE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: profile-${{ matrix.os }}-${{ matrix.suite }}
+          name: gc129-${{ matrix.os }}-${{ matrix.suite }}
           path: evidence/
           retention-days: 14
           if-no-files-found: error
+      - name: Summary
+        if: always()
+        run: test ! -f evidence/summary.md || cat evidence/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Save compiler intermediates & interruption markers, never passes
+        if: always() && !cancelled() && steps.cache.outcome == 'success'
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/RustRight/cargo-build
+            ~/.cache/RustRight/cargo-graphs
+            ~/.cache/RustRight/cargo-unfinished
+            ~/.cache/RustRight/cargo-compiling
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-build' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-graphs' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-unfinished' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-compiling' || '' }}

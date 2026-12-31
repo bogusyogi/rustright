@@ -160,25 +160,46 @@ def verified(doc, sha, tree, selected, run_matches, ledger_matches, ledger, extr
             and all(t.get('status')=='pass' and t.get('key') for t in outcomes)
             and tests.get('counts')=={'total':len(required),'pass':len(required),'fail':0})
 
+FOCUS=['rightkit-agent-coding-orchestrator', 'rightkit-media-gen-core', 'rightkit-media-gen-providers', 'rightkit-media-gen', 'rightkit-prompt-recipes', 'rightkit-ownership']
+
+def next_observation(row,logs,previous):
+    if (row.get('exit')!=2 or row.get('work_s',0)<580 or row.get('ledger')!='fail'
+            or row.get('receipt_error') or row.get('checks') or row.get('node_diagnostics')
+            or row.get('matching_rows')!=1 or row.get('matching_runs')!=1
+            or any(k!='not-run' for k in row.get('test_counts',{}))
+            or not logs or any(r.get('errors') for r in logs)):
+        return None
+    # Keep the first failure. End a cold series when the compiler stops advancing.
+    progress=tuple(sorted((r['phase'],tuple(sorted(r['compiled'])),r['fresh']) for r in logs if r['phase']!='tree'))
+    return progress if progress and progress!=previous else None
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--gate',type=Path,required=True)
     ap.add_argument('--repo',type=Path,required=True)
-    ap.add_argument('--case',choices=['A','B','C','D'],required=True)
+    ap.add_argument('--case',choices=['A','B','C','D','E','F'],required=True)
     ap.add_argument('--output',type=Path,required=True)
     ap.add_argument('--repeat',type=int,default=1)
-    ap.add_argument('--observations',type=int,default=1,choices=range(1,6))
+    ap.add_argument('--observations',type=int,default=1,choices=range(1,10))
     a=ap.parse_args()
     repo=a.repo.resolve();gate=a.gate.resolve();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
     case=load(HERE/(a.case+'.json'));sha=case['commit'];ws=case['workspaces']
     if 'rightkit-ownership' not in ws or not set(case.get('tests_per_member',{})) <= set(ws):
         raise SystemExit('Wrong probe roster')
-    assert len(ws)==len(set(ws))=={'A':19,'B':18,'C':94,'D':94}[a.case]
-    if a.case=='D':
+    assert len(ws)==len(set(ws))=={'A':19,'B':18,'C':94,'D':94,'E':94,'F':6}[a.case]
+    if a.case in ('D','E','F'):
         baseline=load(HERE/'C.json')
-        if case!={**baseline,'commit':sha}:raise SystemExit('D must use exactly the C roster and expected tests')
+        if a.case!='F' and case!={**baseline,'commit':sha}:
+            raise SystemExit('Must use exactly the C roster and expected tests')
+        if a.case=='F' and (sha!=load(HERE/'E.json')['commit'] or ws!=FOCUS or case['tests_per_member']):
+            raise SystemExit('Wrong consumer or media selection')
         diff=subprocess.check_output(['git','diff','--name-only',baseline['commit'],sha],cwd=repo,text=True).splitlines()
-        if set(diff)!=set(case_file for case_file in ['crates/rightkit-media-gen-core/src/descriptor.rs','crates/rightkit-media-gen/src/jobs.rs']):raise SystemExit('Unrelated source delta')
+        allowed={'crates/rightkit-media-gen-core/src/descriptor.rs','crates/rightkit-media-gen/src/jobs.rs'}
+        if a.case!='D':
+            allowed.update(['Cargo.lock','INDEX.md','crates/rightkit-media-gen-providers/src/fal_storage.rs',
+                            'crates/rightkit-prompt-recipes/CHANGELOG.md','crates/rightkit-prompt-recipes/Cargo.toml',
+                            'crates/rightkit-prompt-recipes/src/characters.rs'])
+        if set(diff)!=allowed:raise SystemExit('Unrelated source delta')
     def rev(key):return subprocess.check_output(['git','rev-parse',key],cwd=repo,text=True).strip()
     if rev('HEAD')!=sha:raise SystemExit('RightKit revision differs')
     started=time.monotonic()
@@ -301,6 +322,7 @@ def main():
         result=call(name,op,[next(w for w in ws if w.startswith('rightkit-'))] if op=='fetch' and a.case in ('A','B') else ws)
         if result:return result
     failure=0
+    previous=None
     for i in range(a.observations):
         result=call('first' if i==0 else 'after-timeout-'+str(i),'build',ws)
         if not result:break
@@ -309,7 +331,9 @@ def main():
         if last.get('complete'):break
         # Only measure the heat left by a bounded attempt. Never retry test
         # failures, lost receipts, other errors or a changed source checkout.
-        if result!=2 or last.get('work_s',0)<580 or last.get('ledger')!='fail':return result
+        logpath=out/(last['name']+'-logs.json')
+        previous=next_observation(last,load(logpath) if logpath.is_file() else [],previous)
+        if previous is None:return result
     else:return failure
     if call('stored','stored',ws):return 1
     for i in range(a.repeat):

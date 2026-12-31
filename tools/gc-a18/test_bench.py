@@ -1,10 +1,23 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from bench import standard_failures, diagnostic, verified, preflight_receipt
+from bench import next_observation,standard_failures, diagnostic, verified, preflight_receipt
 import json
 
 class Receipts(unittest.TestCase):
+    def test_observation_requires_progress_and_only_a_bounded_compile(self):
+        row=dict(exit=2,work_s=590,ledger='fail',matching_rows=1,matching_runs=1,test_counts={'not-run':19})
+        logs=[dict(phase='release',compiled=['crate@1'],fresh=670)]
+        previous=next_observation(row,logs,None)
+        self.assertTrue(previous)
+        self.assertIsNone(next_observation(row,logs,previous))
+        self.assertTrue(next_observation(row,[dict(logs[0],fresh=671)],previous))
+        for changes in [dict(work_s=550),dict(exit=1),dict(matching_rows=0),dict(matching_runs=2),
+                        dict(test_counts={'fail':1}),dict(checks=['standard']),dict(ledger='pass')]:
+            self.assertIsNone(next_observation(dict(row,**changes),logs,None))
+        self.assertIsNone(next_observation(row,[dict(logs[0],errors=['E0432'])],None))
+        self.assertIsNone(next_observation(row,[],None))
+
     def setUp(self):
         ok=dict(commit='sha',tree='tree',status='pass')
         self.members={'one':dict(status='pass'),'two':dict(status='pass')}
