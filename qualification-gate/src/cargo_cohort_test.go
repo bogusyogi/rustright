@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -281,5 +283,65 @@ func TestAnExtraStepLeavesTheCrateInTheJointCompile(t *testing.T) {
 	ws.B = []Step{{Cmd: lint}, {Cmd: extra}}
 	if jointName(ws) != "" {
 		t.Error("another recipe in place of the native one was shared")
+	}
+}
+
+// 18 crates needed 23 checks of their own because libraries they never name differed in zeroize, std and alloc (rustright#129).
+func TestOnlyALibraryTheCrateNamesCanHideAFault(t *testing.T) {
+	tree := readDepthFeatureTree("0one v0.1.0 (/r/one)|\n1sha2 v1.0.0|std\n2digest v1.0.0|\n", "normal,build")
+	for k, v := range readDepthFeatureTree("0one v0.1.0 (/r/one)|\n1sha2 v1.0.0|std\n2digest v1.0.0|\n1tempfile v3.0.0|\n", "normal,build,dev") {
+		tree[k] = v
+	}
+	asked := askedTree(tree, "one")
+	for key, want := range map[string]bool{"normal,build:one v0.1.0 (/r/one)": true, "normal,build:sha2 v1.0.0": true, "normal,build:digest v1.0.0": false,
+		"normal,build,dev:digest v1.0.0": false, "normal,build,dev:tempfile v3.0.0": true, "direct:sha2 v1.0.0": false} {
+		if _, ok := asked[key]; ok != want {
+			t.Errorf("%s kept: %v", key, ok)
+		}
+	}
+	joint := map[string]string{}
+	for k, v := range tree {
+		joint[k] = v
+	}
+	joint["normal,build:digest v1.0.0"] = "zeroize"
+	if _, _, any := jointDiffers(asked, joint, "one"); any {
+		t.Error("a library behind another one asked for a check")
+	}
+	joint["normal,build:sha2 v1.0.0"] = "std,zeroize"
+	if hides, _, _ := jointDiffers(asked, joint, "one"); !hides {
+		t.Error("a library the crate names went unchecked")
+	}
+}
+
+func TestCratesThatChangeEachOthersLibrariesAreCheckedApart(t *testing.T) {
+	selected := []*Workspace{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	trees := []map[string]string{{"target:x v1.0.0": "", "target:y v1.0.0": "one"}, {"target:x v1.0.0": "", "target:y v1.0.0": "two"}, {"target:x v1.0.0": "more"}}
+	asked := []map[string]string{{"target:x v1.0.0": ""}, {"target:x v1.0.0": ""}, {}}
+	groups := packAsked([]int{0, 1, 2}, selected, asked, trees)
+	if len(groups) != 2 || strings.Join(groups[0], " ") != "a b" || strings.Join(groups[1], " ") != "c" {
+		t.Fatalf("groups: %v", groups)
+	}
+}
+
+func TestOnlyCodeLeftOutByAGainedFeatureCompilesItsTestsApart(t *testing.T) {
+	for code, want := range map[string]bool{
+		"#[cfg(feature = \"more\")]\nfn a() {}\n":                                 false,
+		"#[cfg(not(feature = \"other\"))]\nfn a() {}\n":                           false,
+		"#[cfg(not(feature = \"more\"))]\nfn a() {}\n":                            true,
+		"#[cfg(all(test, not(any(\n    windows,\n    feature = \"more\"\n))))]\n": true,
+		"fn a() -> bool {\n    !cfg!(feature = \"more\")\n}\n":                    true,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "lib.rs"), []byte(code), 0644); err != nil {
+			t.Fatal(err)
+		}
+		key := "target:one v0.1.0 (" + dir + ")"
+		if got := switchedOff(map[string]string{key: "had"}, map[string]string{key: "had,more"}, "one"); got != want {
+			t.Errorf("%q: %v", code, got)
+		}
+	}
+	gone := "target:one v0.1.0 (" + filepath.Join(t.TempDir(), "gone") + ")"
+	if !switchedOff(map[string]string{gone: ""}, map[string]string{gone: "more"}, "one") {
+		t.Error("a folder that cannot be read counted as safe")
 	}
 }
