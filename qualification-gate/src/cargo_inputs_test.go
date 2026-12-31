@@ -41,14 +41,20 @@ func TestScopedCargoKeys(t *testing.T) {
 	}
 	for _, section := range []string{"dependencies", "dev-dependencies", "build-dependencies", "target.'cfg(windows)'.dependencies"} {
 		files["crates/b/Cargo.toml"] = inputMember + "[" + section + "]\nalias.workspace=true\n"
-		files["Cargo.toml"] = inputRoot + "alias={version='1',package='real'}\n"
+		files["Cargo.toml"] = inputRoot + "alias={path='crates/a',package='a'}\n"
 		old := key()
-		files["Cargo.toml"] = inputRoot + "alias={version='1',package='real',features=['f']}\n"
+		files["Cargo.toml"] = inputRoot + "alias={path='crates/a',package='a',features=['f']}\n"
 		if old == "" || key() == old {
 			t.Errorf("missed inherited alias under %s", section)
 		}
 	}
-	for file, content := range map[string]string{"crates/a/build.rs": "fn main(){}", "crates/b/src/lib.rs": `include_str!("../../../Cargo.toml")`, "crates/b/Cargo.toml": "[invalid"} {
+	files["crates/b/Cargo.toml"] = inputMember
+	ws.Reads = append(ws.Reads, "crates")
+	if key() != "" {
+		t.Fatal("accepted an ancestor read")
+	}
+	ws.Reads = ws.Reads[:len(ws.Reads)-1]
+	for file, content := range map[string]string{"crates/a/src/lib.rs": `include_dir ! ("../..")`, "crates/a/Cargo.toml": inputMember + "[dependencies]\nexternal='1'", "crates/a/build.rs": "fn main(){}", "crates/b/src/lib.rs": `include_str!("../../../Cargo.toml")`, "crates/b/Cargo.toml": "[invalid"} {
 		prior, had := files[file]
 		files[file] = content
 		if key() != "" {

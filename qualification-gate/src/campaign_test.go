@@ -86,3 +86,13 @@ func TestStage0CampaignEvidence(t *testing.T) {
 		t.Fatal(cost)
 	}
 }
+
+func TestStage0CampaignForecast(t *testing.T) {
+	raw := []byte(`{"repo":"rk","crate_seconds":{"a":41},"test_binary_seconds":{"a/unit":25,"a/integration":35},"test_seconds":{"a cargo test":75}}
+{"repo":"rk","crate_seconds":{"a":5},"test_binary_seconds":{"a/one":60}}
+{"repo":"rk","crate_seconds":{"b":11},"test_binary_seconds":{"b/one":12,"b/two":13}}`)
+	costs := campaignCosts("rk", raw)
+	if costs["a"] != 116 || costs["b"] != 36 {
+		t.Fatal(costs)
+	}
+}

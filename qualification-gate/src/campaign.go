@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Estimates affect packing only. Each child is a normal, separately recorded
@@ -17,15 +20,22 @@ func campaignCosts(repo string, ledger []byte) map[string]float64 {
 		if json.Unmarshal([]byte(line), &row) != nil || str(row, "repo") != repo {
 			continue
 		}
-		for _, field := range []string{"crate_seconds", "test_binary_seconds", "test_seconds"} {
+		// Step times and their binaries overlap. Use the larger test estimate.
+		sums := map[string][3]float64{}
+		for i, field := range []string{"crate_seconds", "test_binary_seconds", "test_seconds"} {
 			times, _ := row[field].(M)
 			for label := range times {
 				id, _, _ := strings.Cut(label, " ")
 				id, _, _ = strings.Cut(id, "/")
 				if s, ok := num(times, label); ok && s > 0 {
-					costs[id] = max(costs[id], s)
+					v := sums[id]
+					v[i] += s
+					sums[id] = v
 				}
 			}
+		}
+		for id, v := range sums {
+			costs[id] = max(costs[id], v[0]+max(v[1], v[2]))
 		}
 	}
 	return costs
@@ -107,6 +117,37 @@ func runCampaign(ids []string, costs map[string]float64, unchanged func() bool, 
 	return exitOK
 }
 
+// Wait for the foreground child to release its locks and record its outcome.
+// On Windows a stop file predating handler registration is cleared at startup.
+// Repeat the request while the child is alive. On Unix signal the process
+// handle, so a simultaneously reaped child cannot signal a recycled PID.
+func runCampaignChild(child *exec.Cmd) error {
+	if stopping.Load() {
+		return fmt.Errorf("campaign cancelled")
+	}
+	if err := child.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-tick.C:
+			if stopping.Load() {
+				if runtime.GOOS == "windows" {
+					stopRun(child.Process.Pid)
+				} else {
+					_ = child.Process.Signal(syscall.SIGTERM)
+				}
+			}
+		}
+	}
+}
+
 func cmdCampaign(args []string) int {
 	a, err := parseArgs(args, []string{"commit", "workspace"}, nil)
 	if err != nil || len(a.pos) > 1 || a.one("commit", "") == "" || len(a.val["workspace"]) == 0 {
@@ -155,7 +196,7 @@ func cmdCampaign(args []string) int {
 	build := func(group []string) int {
 		child := exec.Command(exe, append([]string{"build"}, campaignArgs(r.repo, r.sha, group)...)...)
 		child.Stdout, child.Stderr = os.Stdout, os.Stderr
-		if err := child.Run(); err != nil {
+		if err := runCampaignChild(child); err != nil {
 			if child.ProcessState != nil && child.ProcessState.ExitCode() > 0 {
 				return child.ProcessState.ExitCode()
 			}
@@ -164,7 +205,10 @@ func cmdCampaign(args []string) int {
 		}
 		return exitOK
 	}
-	raw, _ := os.ReadFile(p("logs", "builds.jsonl"))
+	raw, err := os.ReadFile(p("logs", "builds.jsonl"))
+	if err != nil && !os.IsNotExist(err) {
+		eprint("campaign: cannot read timing history, using default estimates: " + err.Error())
+	}
 	code := runCampaign(ids, campaignCosts(r.repo, raw), unchanged, pending, build)
 	if code == exitOK {
 		fmt.Printf("campaign passed: %d workspaces at %s\n", len(ids), r.sha)

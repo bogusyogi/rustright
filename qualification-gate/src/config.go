@@ -152,6 +152,7 @@ type Config struct {
 	committed  map[string]bool // regular files in the already listed commit; fetch uses this as presence evidence
 	rootOnce   sync.Once
 	rootInputs *rootInputs
+	rootErr    error
 	reflogOnce sync.Once
 	reflog     []string
 	ctxMu      sync.Mutex

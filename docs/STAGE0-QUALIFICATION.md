@@ -46,3 +46,18 @@ verified stored results for those inputs can remove work. A final read of the
 full selection must pass before success. The group size is a forecast, never
 an extension. One command or test taking longer than the cap must be fixed
 separately. Keep CI dispatch, publishing and application builds separate.
+
+## Scope of this candidate
+
+* Forecasts use the largest observed sum of compile time and test time per
+  package in one ledger entry. Do not add the same tests twice. The ledger
+  samples the slowest crates & binaries, so an estimate can be low.
+* The foreground coordinator owns no compile slot. Use status or cancel on
+  the active build. Stopping the coordinator asks its child to stop & waits
+  for it. Queue wait and total elapsed time across requests have no fixed cap.
+* Only native locked build steps with a fully local, inspectable dependency
+  closure can omit unused registry declarations. A registry macro, build
+  script or incomplete path proof keeps the full manifest. This excludes
+  external dependencies pending qualification of their source inputs.
+  Cargo.lock stays whole. Root performance on RightKit remains unproven.
+* No new release or dependency change follows from a passing fixture alone.

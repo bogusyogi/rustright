@@ -151,7 +151,10 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 		}
 	}
 	ids := map[string][][2]string{} // asked of git once for each set of reads
-	rootKey := sync.OnceValue(func() string { return cfg.rootFor(repo, sha).memberKey(ws) })
+	rootKey := sync.OnceValues(func() (string, error) {
+		root, err := cfg.rootFor(repo, sha)
+		return root.memberKey(ws), err
+	})
 	verdictTree := sync.OnceValue(func() string { tree, _ := treeOf(repo, sha); return tree })
 	for _, class := range classes {
 		if class == "test" {
@@ -176,7 +179,11 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 			}
 			inputs := ids[strings.Join(reads, "\x00")]
 			if (class == "b" || class == "build") && len(step.Reads) == 0 && jointName(ws) != "" && ownRecipe(ws, step.Cmd) && !strings.HasSuffix(step.Cmd, " --doc") {
-				inputs = scopedRoot(inputs, rootKey())
+				key, err := rootKey()
+				if err != nil {
+					return nil, err
+				}
+				inputs = scopedRoot(inputs, key)
 			}
 			k := cacheKey(class, ws.ID, workspaceKeyedCmd(step.Cmd, ws.OnePass, cfg.Env, filepath.Join(repo, ws.Dir)), inputs, extra)
 			passed := cacheGet(k, func(record M) bool {

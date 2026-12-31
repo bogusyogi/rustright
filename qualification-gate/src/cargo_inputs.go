@@ -13,17 +13,19 @@ import (
 type rootInputs struct {
 	fixed   map[string]any
 	deps    map[string]any
-	members map[string]map[string]bool
+	members map[string]bool
+	edges   map[string][]string
 	opaque  []string
 }
 
-func (c *Config) rootFor(repo, sha string) *rootInputs {
+func (c *Config) rootFor(repo, sha string) (*rootInputs, error) {
 	if !c.Parallel || c.repo != repo || c.sha != sha || !c.committed["Cargo.toml"] || !c.committed["Cargo.lock"] {
-		return nil
+		return nil, nil
 	}
 	c.rootOnce.Do(func() {
 		entries, err := commitEntries(repo, sha, c.deadline)
 		if err != nil {
+			c.rootErr = err
 			return
 		}
 		b := &blobReader{repo: repo, blobs: map[string]string{}, deadline: c.deadline}
@@ -38,11 +40,12 @@ func (c *Config) rootFor(repo, sha string) *rootInputs {
 		}
 		root := inspectRoot(c.committed, b.read)
 		b.close()
+		c.rootErr = b.err
 		if b.err == nil {
 			c.rootInputs = root
 		}
 	})
-	return c.rootInputs
+	return c.rootInputs, c.rootErr
 }
 
 func inspectRoot(files map[string]bool, read func(string) string) *rootInputs {
@@ -65,13 +68,12 @@ func inspectRoot(files map[string]bool, read func(string) string) *rootInputs {
 		}
 	}
 	workspace["dependencies"] = fixed
-	root := &rootInputs{fixed: doc, deps: deps, members: map[string]map[string]bool{}}
+	root := &rootInputs{fixed: doc, deps: deps, members: map[string]bool{}, edges: map[string][]string{}}
 	for file := range files {
 		if file == "Cargo.toml" {
 			continue
 		}
-		switch {
-		case path.Base(file) == "Cargo.toml":
+		if path.Base(file) == "Cargo.toml" {
 			member, err := discover.ParseTOML(read(file))
 			pkg, _ := member["package"].(map[string]any)
 			lib, _ := member["lib"].(map[string]any)
@@ -80,13 +82,26 @@ func inspectRoot(files map[string]bool, read func(string) string) *rootInputs {
 				root.opaque = append(root.opaque, file)
 				continue
 			}
-			names := map[string]bool{}
-			inheritedNames(member, names)
-			root.members[dir] = names
-		case strings.HasSuffix(file, ".rs"):
+			if !root.localSources(dir, member) {
+				root.opaque = append(root.opaque, file)
+				continue
+			}
+			root.members[dir] = true
+		}
+	}
+	// Never scan source blobs of a package already excluded by its manifest.
+	for file := range files {
+		if strings.HasSuffix(file, ".rs") {
+			dir := path.Dir(file)
+			for dir != "." && dir != "/" && !files[dir+"/Cargo.toml"] {
+				dir = path.Dir(dir)
+			}
+			if !root.members[dir] {
+				continue
+			}
 			// A source can include a manifest verbatim, even through concat!.
 			text := read(file)
-			if path.Base(file) == "build.rs" || strings.Contains(text, "Cargo.toml") || strings.Contains(text, "include_str!") || strings.Contains(text, "include_bytes!") || strings.Contains(text, "include!") {
+			if path.Base(file) == "build.rs" || strings.Contains(text, "Cargo.toml") || strings.Contains(text, "include") || strings.Contains(text, "RustEmbed") || strings.Contains(text, "#[path") {
 				root.opaque = append(root.opaque, file)
 			}
 		}
@@ -128,47 +143,75 @@ func registryDeclaration(v any) bool {
 	return true
 }
 
-// Traverse aliases as written, including target tables and build/dev edges.
-func inheritedNames(v any, names map[string]bool) {
-	switch item := v.(type) {
-	case map[string]any:
-		for name, child := range item {
-			if t, ok := child.(map[string]any); ok && t["workspace"] == true {
-				names[name] = true
+// An external dependency may execute an uninspected build script or
+// procedural macro. Until a verified graph rules that out, require an
+// entirely local closure, including target, dev and build dependencies.
+func (root *rootInputs) localSources(dir string, table map[string]any) bool {
+	for key, val := range table {
+		section, ok := val.(map[string]any)
+		switch strings.ReplaceAll(key, "_", "-") {
+		case "dependencies", "dev-dependencies", "build-dependencies":
+			if !ok {
+				return false
 			}
-			inheritedNames(child, names)
-		}
-	case []any:
-		for _, child := range item {
-			inheritedNames(child, names)
+			for alias, raw := range section {
+				decl, _ := raw.(map[string]any)
+				base := dir
+				if decl["workspace"] == true {
+					decl, _ = root.deps[alias].(map[string]any)
+					base = "."
+				}
+				ref, _ := decl["path"].(string)
+				if ref == "" || strings.ContainsAny(ref, `\:`) || path.IsAbs(ref) || decl["git"] != nil || decl["registry"] != nil {
+					return false
+				}
+				root.edges[dir] = append(root.edges[dir], path.Join(base, ref))
+			}
+		case "target":
+			if !ok {
+				return false
+			}
+			for _, sub := range section {
+				t, ok := sub.(map[string]any)
+				if !ok || !root.localSources(dir, t) {
+					return false
+				}
+			}
 		}
 	}
+	return true
 }
 
 func (root *rootInputs) memberKey(ws *Workspace) string {
 	if root == nil || !slices.Contains(ws.Reads, "Cargo.toml") || usesPrivateInput(ws, root.opaque) {
 		return ""
 	}
-	used := map[string]any{}
 	own := false
 	for _, read := range ws.Reads {
 		dir := cleanOrDot(read)
 		if dir == "." {
 			return ""
 		}
-		names, ok := root.members[dir]
+		_, ok := root.members[dir]
 		if !ok {
+			for member := range root.members {
+				if strings.HasPrefix(member, dir+"/") {
+					return ""
+				}
+			}
 			continue
 		}
-		own = own || dir == "crates/"+ws.ID
-		for name := range names {
-			used[name] = root.deps[name]
+		for _, child := range root.edges[dir] {
+			if _, found := root.members[child]; !found || !slices.Contains(ws.Reads, child) {
+				return ""
+			}
 		}
+		own = own || dir == "crates/"+ws.ID
 	}
 	if !own {
 		return ""
 	}
-	return "cargo-root-v1:" + digestOf([]any{root.fixed, used})
+	return "cargo-root-v1:" + digestOf(root.fixed)
 }
 
 func scopedRoot(ids [][2]string, key string) [][2]string {
