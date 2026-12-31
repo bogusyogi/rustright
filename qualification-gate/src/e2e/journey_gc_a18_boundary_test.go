@@ -21,7 +21,7 @@ func TestJourneyGCA18BinaryFeatureBoundary(t *testing.T) {
 	j.write(".gate.toml", "parallel_tests = true\n")
 	j.write(".gitignore", "target/\n")
 	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
-	code, doc := gateJSON(t, j.envBox, "build", "--workspace", binary, "--workspace", enabler)
+	code, doc := gateJSON(t, j.envBox, "build", "--workspace", enabler, "--workspace", binary)
 	for id, want := range map[string]string{binary: "fail", enabler: "pass"} {
 		steps, _ := at(doc, "build", "workspaces", id, "steps").([]any)
 		var got any

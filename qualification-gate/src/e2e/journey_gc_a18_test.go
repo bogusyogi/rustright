@@ -17,16 +17,17 @@ func TestJourneyGCA18DeclaredFeatureGroups(t *testing.T) {
 	plan := "parallel_tests = true\n"
 	for i, name := range names {
 		ids[i] = j.ownCrate(name)
-		enabled, declared := "", ""
+		enabled, guard := "", "#[cfg(feature = \"declared\")]\ncompile_error!(\"default member received another package feature\");\n\n"
+		declared := "\n[features]\ndeclared = []\n"
 		if i == 1 {
 			enabled = ", features = [\"extra\"]"
 		}
 		if i >= 2 {
 			plan += "[workspace." + ids[i] + "]\nfeatures = \"declared\"\n"
-			declared = "\n[features]\ndeclared = []\n"
+			guard = "#[cfg(not(feature = \"declared\"))]\ncompile_error!(\"declared feature missing\");\n\n"
 		}
 		j.write(name+"/Cargo.toml", crate(ids[i], shared+" = { path = \"../shared\""+enabled+" }")+declared)
-		j.write(name+"/src/lib.rs", "pub fn value() -> u32 {\n    "+shared+"::value()\n}\n\n#[test]\nfn works() {\n    assert_eq!(value(), 7);\n}\n")
+		j.write(name+"/src/lib.rs", guard+"pub fn value() -> u32 {\n    "+shared+"::value()\n}\n\n#[test]\nfn works() {\n    assert_eq!(value(), 7);\n}\n")
 	}
 	j.write("Cargo.toml", "[workspace]\nresolver = \"3\"\nmembers = [\""+strings.Join(names, "\", \"")+"\", \"shared\"]\n"+release)
 	j.write("rust-toolchain.toml", pin)
@@ -75,7 +76,7 @@ func TestJourneyGCA18DeclaredFeatureGroups(t *testing.T) {
 		}
 		return out
 	}
-	j.step("two declarations produce two launches per stage", func(t *testing.T) {
+	j.step("each declaration runs once per stage with package-qualified features", func(t *testing.T) {
 		doc := j.ask(0, args...)
 		raw := readText(t, calls)
 		t.Logf("GC-A18: %d graph probes, %d verification checks", strings.Count(raw, "|tree "), strings.Count(raw, "|check "))
@@ -83,8 +84,12 @@ func TestJourneyGCA18DeclaredFeatureGroups(t *testing.T) {
 		want := []string{strings.Join(ids[:2], " "), strings.Join(ids[2:], " ")}
 		for _, verb := range []string{"clippy", "build", "test"} {
 			slices.Sort(got[verb])
-			if !slices.Equal(got[verb], want) {
-				t.Errorf("GC-A18: %s groups %v, want %v", verb, got[verb], want)
+			// The frozen named RightKit journey also requires a joint
+			// command when package-qualified flags can carry both sets.
+			all := []string{strings.Join(ids, " ")}
+			t.Logf("GC-A18: %s groups %v", verb, got[verb])
+			if !slices.Equal(got[verb], want) && !slices.Equal(got[verb], all) {
+				t.Errorf("GC-A18: %s groups %v, want %v or %v", verb, got[verb], want, all)
 			}
 		}
 		for _, id := range ids {
