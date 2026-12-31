@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
 	"gate/internal/discover"
 	"maps"
@@ -14,21 +13,6 @@ import (
 	"strings"
 	"sync"
 )
-
-// Treat an absent, ambiguous or widened resolution as a standalone build.
-// Check both normal and test graphs: a dev-dependency can enable a feature
-// that hides a missing production dependency.
-func compatibleTree(a, b map[string]string) bool {
-	if len(a) == 0 || len(b) == 0 {
-		return false
-	}
-	for k, v := range b {
-		if old, ok := a[k]; ok && old != v {
-			return false
-		}
-	}
-	return true
-}
 
 // All names originate in libraryBuild (ASCII). The direct argv has no
 // quoting expansion. Stay below cmd.exe's smaller limit even through shims.
@@ -171,10 +155,6 @@ func (f cargoFeatures) featureTree(cwd string, env Env, names []string, dir stri
 	return out
 }
 
-type cargoCohort struct {
-	names    []string
-	features map[string]string
-}
 type jointCargo struct {
 	timedOut []string
 	counts   string
@@ -283,45 +263,6 @@ func usesPrivateInput(ws *Workspace, paths []string) bool {
 	})
 }
 
-func packCohorts(members []int, selected []*Workspace, trees []map[string]string) []*cargoCohort {
-	order := slices.DeleteFunc(slices.Clone(members), func(i int) bool { return len(trees[i]) == 0 })
-	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(len(trees[b]), len(trees[a])) })
-	var groups []*cargoCohort
-	for _, i := range order {
-		graph := trees[i]
-		var best *cargoCohort
-		bestOverlap := -1
-		for _, candidate := range groups {
-			if !compatibleTree(candidate.features, graph) {
-				continue
-			}
-			overlap := 0
-			for k := range graph {
-				if _, ok := candidate.features[k]; ok {
-					overlap++
-				}
-			}
-			if overlap > bestOverlap {
-				bestOverlap, best = overlap, candidate
-			}
-		}
-		if best == nil {
-			best = &cargoCohort{features: map[string]string{}}
-			groups = append(groups, best)
-		}
-		maps.Copy(best.features, graph)
-		best.names = append(best.names, selected[i].ID)
-	}
-	pos := map[string]int{}
-	for idx, i := range members {
-		pos[selected[i].ID] = idx
-	}
-	for _, g := range groups {
-		slices.SortFunc(g.names, func(a, b string) int { return cmp.Compare(pos[a], pos[b]) })
-	}
-	return groups
-}
-
 func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadline float64) {
 	if (to != "build" && to != "b") || len(selected) < 2 || !r.cfg.Parallel || !r.batchRoot() {
 		return
@@ -379,7 +320,7 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 			wg.Go(func() {
 				defer func() { <-slots }()
 				trees[i] = r.resolveCohort(features, env, []string{selected[i].ID}, p("jobs", str(jobs[i], "id")), deadline, key, graphInputs)
-				asked[i] = askedTree(trees[i], selected[i].ID)
+				asked[i] = askedTree(trees[i], selected[i].ID, env["CARGO_HOME"])
 			})
 		}
 		wg.Wait()
@@ -475,20 +416,95 @@ func jointGroups(members []int, selected []*Workspace, features cargoFeatures, t
 	return slices.DeleteFunc(groups, func(names []string) bool { return len(names) < 2 })
 }
 
-// askedTree keeps the crate itself and the libraries its own manifest names. Rust lets a crate use no other library, so only these can
-// hide a feature it never asked for. The libraries behind them differed for nearly every one of 18 crates (zeroize, std, alloc), and
-// checking each such crate alone took 180 s of a build's ten minutes (rustright#129).
-func askedTree(tree map[string]string, name string) map[string]string {
+// askedTree keeps the crate itself, the libraries its own manifest names and what those hand on (pub use). Rust lets a crate name no
+// other library, so only these can hide a feature it never asked for. The libraries behind them differed for nearly every one of 18
+// crates (zeroize, std, alloc), and checking each such crate alone took 180 s of a build's ten minutes (rustright#129).
+func askedTree(tree map[string]string, name, cargoHome string) map[string]string {
+	ids, direct, tests := map[string][]string{}, map[string]bool{}, map[string]bool{}
+	for key := range tree {
+		mode, id, _ := strings.Cut(key, ":")
+		crate, _, _ := strings.Cut(id, " v")
+		if crate = strings.ReplaceAll(crate, "-", "_"); !slices.Contains(ids[crate], id) {
+			ids[crate] = append(ids[crate], id)
+		}
+		direct[id], tests[id] = direct[id] || mode == "direct", tests[id] || mode == "direct,dev"
+	}
+	for _, named := range []map[string]bool{direct, tests} {
+		for again := true; again; {
+			again = false
+			for id, on := range maps.Clone(named) {
+				if !on {
+					continue
+				}
+				handed, known := handedOn(id, cargoHome)
+				if !known {
+					return tree
+				}
+				for _, crate := range handed {
+					for _, other := range ids[crate] {
+						again = again || !named[other]
+						named[other] = true
+					}
+				}
+			}
+		}
+	}
 	out := map[string]string{}
 	for key, features := range tree {
 		mode, id, _ := strings.Cut(key, ":")
-		_, direct := tree["direct:"+id]
-		_, tests := tree["direct,dev:"+id]
-		if !strings.HasPrefix(mode, "direct") && (strings.HasPrefix(id, name+" v") || direct || tests && strings.Contains(mode, "dev")) {
+		if !strings.HasPrefix(mode, "direct") && (strings.HasPrefix(id, name+" v") || direct[id] || tests[id] && strings.Contains(mode, "dev")) {
 			out[key] = features
 		}
 	}
 	return out
+}
+
+var handsOn = regexp.MustCompile(`\bpub\s+(?:use|extern\s+crate)\s+(?:::)?\{?\s*([A-Za-z0-9_]+)`)
+var handedOnBy sync.Map
+
+// handedOn names what a library gives its users of others, from its source; known is false when that is not on this machine.
+func handedOn(id, cargoHome string) (crates []string, known bool) {
+	if strings.HasSuffix(id, " (proc-macro)") {
+		return nil, true // its users get macros alone
+	}
+	if kept, ok := handedOnBy.Load(id); ok {
+		return kept.([]string), true
+	}
+	name, version, _ := strings.Cut(id, " v")
+	dirs := []string{}
+	if version, dir, local := strings.Cut(version, " ("); local {
+		dirs = append(dirs, strings.TrimSuffix(dir, ")"))
+	} else {
+		dirs, _ = filepath.Glob(filepath.Join(cargoHome, "registry", "src", "*", name+"-"+version))
+	}
+	if len(dirs) == 0 || !filepath.IsAbs(dirs[0]) || rustText(dirs[0], func(text string) {
+		for _, m := range handsOn.FindAllStringSubmatch(text, -1) {
+			crates = append(crates, m[1])
+		}
+	}) != nil {
+		return nil, false
+	}
+	slices.Sort(crates)
+	crates = slices.Compact(crates)
+	handedOnBy.Store(id, crates)
+	return crates, true
+}
+
+func rustText(dir string, read func(string)) error {
+	return filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "target" || d.Name() == ".git") {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || filepath.Ext(path) != ".rs" {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		read(string(raw))
+		return err
+	})
 }
 
 // packAsked groups the crates in which none gives another's asked libraries other features.
@@ -535,25 +551,13 @@ func switchedOff(alone, joint map[string]string, name string) bool {
 	return false
 }
 
-var leavesOut = regexp.MustCompile(`(?:\bnot|\bcfg!)\s*\([^\]{};]*`)
+var leavesOut = regexp.MustCompile(`(?:\bnot|\bcfg!|\bcfg_attr)\s*\([^\]{};]*`)
 
-func featureLeavesOut(dir string, gained []string) bool {
-	found := false
-	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || found {
-			return err
-		}
-		if d.IsDir() && (d.Name() == "target" || d.Name() == ".git") {
-			return filepath.SkipDir
-		}
-		if filepath.Ext(path) != ".rs" {
-			return nil
-		}
-		raw, err := os.ReadFile(path)
-		for _, part := range leavesOut.FindAllString(string(raw), -1) {
+func featureLeavesOut(dir string, gained []string) (found bool) {
+	err := rustText(dir, func(text string) {
+		for _, part := range leavesOut.FindAllString(text, -1) {
 			found = found || slices.ContainsFunc(gained, func(f string) bool { return strings.Contains(part, `"`+f+`"`) })
 		}
-		return err
 	})
 	return found || err != nil // what cannot be read is not known to lose nothing
 }

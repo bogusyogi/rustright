@@ -305,7 +305,9 @@ func TestScopeSize(t *testing.T) {
 	// in execute, and persistent per-blob .rs summary caching across standard CLI invocations.
 	// 19500, 31 December 2026 (v0.6.45): one Cargo request per declared configuration (GC-A18 restored), with the type check of a
 	// crate alone that lets it take the joint result, and the 10-minute stop of a build.
-	const limit = 19500
+	// 19,640, 31 December 2026 (v0.6.45): which libraries a crate can reach, so only those ask for that check. The splitter
+	// that grouped crates by resolution is gone.
+	const limit = 19640
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}

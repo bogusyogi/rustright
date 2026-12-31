@@ -437,14 +437,8 @@ shared = { path = "../shared", features = ["target_feat", "extra_feat"] }
 			len(alphaTree), len(betaTree), len(incompatTree))
 	}
 
-	selected := []*Workspace{{ID: "alpha"}, {ID: "beta"}, {ID: "incompat"}}
-	cohorts := packCohorts([]int{0, 1, 2}, selected, []map[string]string{alphaTree, betaTree, incompatTree})
-	if len(cohorts) != 2 || !slices.Equal(cohorts[0].names, []string{"alpha", "beta"}) || !slices.Equal(cohorts[1].names, []string{"incompat"}) {
-		var got [][]string
-		for _, c := range cohorts {
-			got = append(got, c.names)
-		}
-		t.Fatalf("expected [[alpha beta] [incompat]], got %v", got)
+	if differs(alphaTree, betaTree) || !differs(alphaTree, incompatTree) {
+		t.Fatal("alpha and beta agree on every library, incompat widens one")
 	}
 	jointAB := features.featureTree(wsDir, env, []string{"alpha", "beta"}, logDir, deadline)
 	if len(jointAB) == 0 {
