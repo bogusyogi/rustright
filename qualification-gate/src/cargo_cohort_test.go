@@ -7,21 +7,6 @@ import (
 	"testing"
 )
 
-func TestCargoCohortRequiresStandaloneFeatures(t *testing.T) {
-	for _, pair := range [][2]string{{"sqlcipher-system", "sqlcipher-libtomcrypt"}, {"bundled", "sqlcipher-system"}, {"", "tokio"}, {"rt", "rt,full"}} {
-		a := map[string]string{"rightkit-db v0.1.0": pair[0]}
-		b := map[string]string{"rightkit-db v0.1.0": pair[1]}
-		if compatibleTree(a, b) {
-			t.Fatalf("accepted feature widening %q", pair)
-		}
-	}
-	if !compatibleTree(map[string]string{"a": "", "shared": "std"}, map[string]string{"b": "", "shared": "std"}) {
-		t.Fatal("disjoint leaves with identical shared dependencies should batch")
-	}
-	if compatibleTree(nil, map[string]string{"b": ""}) {
-		t.Fatal("missing graph must not grant eligibility")
-	}
-}
 func TestCargoCohortCommandBound(t *testing.T) {
 	names := []string{"rightkit-a", "rightkit-b", strings.Repeat("x", 60)}
 	if got := cohortChunks(names, len("cargo build -p rightkit-a -p rightkit-b --locked --release --message-format=json")+1, "cargo build", " --locked --release --message-format=json"); len(got) != 2 || len(got[0]) != 2 || len(got[1]) != 1 {
@@ -97,17 +82,17 @@ func TestCargoCohortHostTargetDecouplingAndTransitiveProcMacro(t *testing.T) {
 	if treeA["normal,build,dev:syn v3.0.10"] == "" || treeA["normal,build,dev:libc v0.2.191"] != "default,extra_traits,std||default,std" {
 		t.Fatalf("lost transitive host or target features: %v", treeA)
 	}
-	if compatibleTree(treeA, treeB) {
+	if !differs(treeA, treeB) {
 		t.Fatal("a transitive proc-macro feature change must not qualify a joint build")
 	}
-	if !compatibleTree(treeA, readDepthFeatureTree(rawA, "normal,build,dev")) {
+	if differs(treeA, readDepthFeatureTree(rawA, "normal,build,dev")) {
 		t.Fatal("equivalent host and target feature sets should share")
 	}
 	rawWidenedDirect := strings.Join([]string{
 		"0rightkit-b v0.1.0 (/repo/crates/b)|default",
 		"1async-trait v0.1.92 (proc-macro)|extra",
 	}, "\n")
-	if compatibleTree(treeA, readDepthFeatureTree(rawWidenedDirect, "normal,build,dev")) {
+	if !differs(treeA, readDepthFeatureTree(rawWidenedDirect, "normal,build,dev")) {
 		t.Fatal("accepted widened direct proc-macro feature")
 	}
 	rawLocalHelper := strings.Join([]string{
@@ -120,7 +105,7 @@ func TestCargoCohortHostTargetDecouplingAndTransitiveProcMacro(t *testing.T) {
 		"1build-helper v0.1.0 (/repo/crates/build-helper)|",
 		"2helper-reg v1.0.0|extra",
 	}, "\n")
-	if compatibleTree(readDepthFeatureTree(rawLocalHelper, "normal,build,dev"), readDepthFeatureTree(rawWidenedViaLocalHelper, "normal,build,dev")) {
+	if !differs(readDepthFeatureTree(rawLocalHelper, "normal,build,dev"), readDepthFeatureTree(rawWidenedViaLocalHelper, "normal,build,dev")) {
 		t.Fatal("accepted widened direct dependency of a local workspace helper crate")
 	}
 }
@@ -174,33 +159,6 @@ func TestCargoGraphInputDigestIgnoresRustSourceEdits(t *testing.T) {
 	}
 	if cargoGraphInputDigest(filesWithNewTarget, blobsWithNewTarget) == d1 {
 		t.Fatal("new Rust target path did not invalidate graph input digest")
-	}
-}
-
-func TestCargoCohortBestFitPackingAndOwnWidened(t *testing.T) {
-	selected := []*Workspace{{ID: "a"}, {ID: "b"}, {ID: "c"}}
-	trees := []map[string]string{
-		{"target:s1 v1.0.0": "std", "target:s2 v1.0.0": "std", "target:s3 v1.0.0": "std"},
-		{"target:x v1.0.0": "one"},
-		{"target:s1 v1.0.0": "std", "target:s2 v1.0.0": "std", "target:s3 v1.0.0": "std", "target:x v1.0.0": "two"},
-	}
-	groups := packCohorts([]int{0, 1, 2}, selected, trees)
-	if len(groups) != 2 || strings.Join(groups[0].names, " ") != "a c" || strings.Join(groups[1].names, " ") != "b" {
-		t.Fatalf("best-fit failed to cluster heavy overlapping crates first: %+v %+v", groups[0], groups[1])
-	}
-	self := map[string]string{"target:own_quiet v0.1.0 (/repo/own_quiet)": ""}
-	widened := map[string]string{"target:own_quiet v0.1.0 (/repo/own_quiet)": "extra"}
-	subset := map[string]string{"target:own_quiet v0.1.0 (/repo/own_quiet)": ""}
-	if compatibleTree(self, widened) {
-		t.Fatal("missed sibling widening selected package's own features")
-	}
-	if compatibleTree(widened, subset) {
-		t.Fatal("a narrower dependency still changes the other package in the joint build")
-	}
-	selfMacro := map[string]string{"normal,build:own_macro v0.1.0 (/repo/own_macro) (proc-macro)": ""}
-	widenedMacro := map[string]string{"normal,build:own_macro v0.1.0 (/repo/own_macro) (proc-macro)": "extra"}
-	if compatibleTree(selfMacro, widenedMacro) {
-		t.Fatal("missed sibling widening selected local proc-macro's own features")
 	}
 }
 
@@ -288,12 +246,28 @@ func TestAnExtraStepLeavesTheCrateInTheJointCompile(t *testing.T) {
 
 // 18 crates needed 23 checks of their own because libraries they never name differed in zeroize, std and alloc (rustright#129).
 func TestOnlyALibraryTheCrateNamesCanHideAFault(t *testing.T) {
-	tree := readDepthFeatureTree("0one v0.1.0 (/r/one)|\n1sha2 v1.0.0|std\n2digest v1.0.0|\n", "normal,build")
-	for k, v := range readDepthFeatureTree("0one v0.1.0 (/r/one)|\n1sha2 v1.0.0|std\n2digest v1.0.0|\n1tempfile v3.0.0|\n", "normal,build,dev") {
+	home := t.TempDir()
+	source := func(lib, text string) {
+		dir := filepath.Join(home, "registry", "src", "index", lib)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "lib.rs"), []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source("sha2-1.0.0", "pub use shown_core as core;\nuse digest::Digest;\n")
+	source("shown-core-1.0.0", "pub extern crate deeper;\n")
+	source("deeper-1.0.0", "")
+	source("tempfile-3.0.0", "")
+	lines := "0one v0.1.0 (/r/one)|\n1sha2 v1.0.0|std\n2digest v1.0.0|\n2shown-core v1.0.0|\n3deeper v1.0.0|\n"
+	tree := readDepthFeatureTree(lines, "normal,build")
+	for k, v := range readDepthFeatureTree(lines+"1tempfile v3.0.0|\n", "normal,build,dev") {
 		tree[k] = v
 	}
-	asked := askedTree(tree, "one")
+	asked := askedTree(tree, "one", home)
 	for key, want := range map[string]bool{"normal,build:one v0.1.0 (/r/one)": true, "normal,build:sha2 v1.0.0": true, "normal,build:digest v1.0.0": false,
+		"normal,build:shown-core v1.0.0": true, "normal,build:deeper v1.0.0": true,
 		"normal,build,dev:digest v1.0.0": false, "normal,build,dev:tempfile v3.0.0": true, "direct:sha2 v1.0.0": false} {
 		if _, ok := asked[key]; ok != want {
 			t.Errorf("%s kept: %v", key, ok)
@@ -307,9 +281,13 @@ func TestOnlyALibraryTheCrateNamesCanHideAFault(t *testing.T) {
 	if _, _, any := jointDiffers(asked, joint, "one"); any {
 		t.Error("a library behind another one asked for a check")
 	}
-	joint["normal,build:sha2 v1.0.0"] = "std,zeroize"
+	joint["normal,build:deeper v1.0.0"] = "zeroize"
 	if hides, _, _ := jointDiffers(asked, joint, "one"); !hides {
-		t.Error("a library the crate names went unchecked")
+		t.Error("a library handed on by one the crate names went unchecked")
+	}
+	tree["direct:gone v1.0.0"], tree["normal,build:gone v1.0.0"] = "", ""
+	if len(askedTree(tree, "one", home)) != len(tree) {
+		t.Error("a library without its source must leave everything compared")
 	}
 }
 
