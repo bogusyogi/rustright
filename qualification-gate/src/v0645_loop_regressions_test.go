@@ -603,9 +603,9 @@ func TestLoop05_StandardCommitPersistsSourceBlobVerdictsAcrossProcesses(t *testi
 // Loop Issue 6:
 // Full end-to-end receipt chain across an identical-tree rebase / PR merge (`commit A` -> `commit B`
 // where `tree(A) == tree(B)`):
-// 1. Before building B, `gate stored --commit B --to package` must NOT accept A's commit-bound receipts.
-// 2. Building B rebinds `preflight.json`, `build.json` (`preflight_digest` + `preflight_receipt`), and `test.json`
-//    to B WITHOUT recompiling revision-independent `build:1` artifacts, and `gate stored --commit B --to package` passes.
+//  1. Before building B, `gate stored --commit B --to package` must NOT accept A's commit-bound receipts.
+//  2. Building B rebinds `preflight.json`, `build.json` (`preflight_digest` + `preflight_receipt`), and `test.json`
+//     to B WITHOUT recompiling revision-independent `build:1` artifacts, and `gate stored --commit B --to package` passes.
 func TestLoop06_IdenticalTreeRebaseRebindsFullReceiptChainWithoutRecompiling(t *testing.T) {
 	isolateAccountCache(t)
 	t.Setenv("GATE_HOME", t.TempDir())
@@ -837,11 +837,11 @@ b = ["go vet ./..."]
 }
 
 // Loop Issue 10:
-// 1. `gate standard --commit SHA` must evaluate the git commit tree even when the checkout on disk
-//    contains uncommitted standard violations (P7) and untracked notes (`GATE-SSOT.md`), whereas plain
-//    `gate standard` on disk must fail on that dirty checkout.
-// 2. A 100-commit branch history walk (`standardKept`) must memoize identical Q1 trees without per-commit
-//    Q1 re-evaluation, while `keptQ1File` tracks `.go`, `.json`, and `pnpm-lock.yaml` changes.
+//  1. `gate standard --commit SHA` must evaluate the git commit tree even when the checkout on disk
+//     contains uncommitted standard violations (P7) and untracked notes (`GATE-SSOT.md`), whereas plain
+//     `gate standard` on disk must fail on that dirty checkout.
+//  2. A 100-commit branch history walk (`standardKept`) must memoize identical Q1 trees without per-commit
+//     Q1 re-evaluation, while `keptQ1File` tracks `.go`, `.json`, and `pnpm-lock.yaml` changes.
 func TestLoop10_StandardCommitIgnoresDirtyWorktreeAndScalesHistory(t *testing.T) {
 	for _, q1Path := range []string{"qa/journey_test.go", "src-tauri/tauri.conf.json", "pnpm-lock.yaml"} {
 		if !keptQ1File(q1Path) {
