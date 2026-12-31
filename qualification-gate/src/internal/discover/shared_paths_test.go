@@ -10,18 +10,21 @@ import (
 // These patches name unselected, absent paths. They cannot add a build input.
 func TestSharedCargoPathsStayBounded(t *testing.T) {
 	files := map[string]string{
-		"shared/Cargo.toml": "[package]\nname='shared'\n[dependencies]\nleaf={path='../leaf'}\n",
-		"leaf/Cargo.toml":   "[package]\nname='leaf'\n[dependencies]\nshared={path='../shared'}\n",
-		"unused/Cargo.toml": "[package]\nname='unused'\n",
-		"leaf/src/lib.rs":   "pub fn leaf() {}",
-		"shared/src/lib.rs": "pub fn shared() {}",
+		"Cargo.lock":          "# lock\n",
+		"rust-toolchain.toml": "[toolchain]\nchannel = \"1.100.1\"\n",
+		"shared/Cargo.toml":   named("shared") + "[dependencies]\nleaf = { path = \"../leaf\" }\n",
+		"leaf/Cargo.toml":     named("leaf"),
+		"unused/Cargo.toml":   named("unused"),
+		"leaf/src/lib.rs":     "pub fn leaf() {}",
+		"shared/src/lib.rs":   "pub fn shared() {}",
+		"unused/src/lib.rs":   "pub fn unused() {}",
 	}
 	for i := range 24 {
 		prefix := fmt.Sprintf("members/m%d/", i)
-		files[prefix+"Cargo.toml"] = fmt.Sprintf("[package]\nname='m%d'\n", i)
+		files[prefix+"Cargo.toml"] = named(fmt.Sprintf("m%d", i))
 		files[prefix+"src/lib.rs"] = "pub fn run() {}"
 	}
-	root := "[workspace]\nmembers=['members/*']\n[workspace.dependencies]\nshared={path='shared'}\n# shadow={path='unused'}\n"
+	root := "[workspace]\nmembers = [\"members/*\", \"shared\", \"leaf\", \"unused\"]\n[workspace.dependencies]\nshared={path='shared'}\n# shadow={path='unused'}\n"
 	measure := func(body string) float64 {
 		files["Cargo.toml"] = body
 		set, read := repo(files)
@@ -37,6 +40,7 @@ func TestSharedCargoPathsStayBounded(t *testing.T) {
 		fmt.Fprintf(&paths, "p%d={path='unselected/m%d'}\n", i, i)
 	}
 	expanded := measure(root + paths.String())
+	t.Logf("shared paths=180 members=24 base=%.0f expanded=%.0f", base, expanded)
 	doc, _, _ := run(t, files)
 	for i := range 24 {
 		reads := strs(workspace(t, doc, fmt.Sprintf("m%d", i))["reads"])
@@ -48,7 +52,6 @@ func TestSharedCargoPathsStayBounded(t *testing.T) {
 	reads := strs(workspace(t, doc, "m0")["reads"])
 	wantIn(t, "edited inputs", reads, "unused")
 	wantOut(t, "obsolete inputs", reads, "shared", "leaf")
-	t.Logf("shared paths=180 members=24 base=%.0f expanded=%.0f", base, expanded)
 	if expanded-base > 6000 {
 		t.Errorf("shared manifest added %.0f allocations for 180 paths", expanded-base)
 	}
