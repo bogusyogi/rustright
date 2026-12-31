@@ -1038,30 +1038,14 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 	}
 	all := append(commits, trunk)
 
-	// Limit both history walks. Each worker writes only its own index.
-	parallel := func(n int, visit func(int)) {
-		var next atomic.Int64
-		var wg sync.WaitGroup
-		for range min(n, runtime.NumCPU(), 8) {
-			wg.Go(func() {
-				for {
-					i := int(next.Add(1)) - 1
-					if i >= n {
-						break
-					}
-					visit(i)
-				}
-			})
-		}
-		wg.Wait()
-	}
+	workers := min(runtime.NumCPU(), 8)
 	type commitInfo struct {
 		digest string
 		files  map[string]bool
 		blobs  map[string]string
 	}
 	infos := make([]commitInfo, len(all))
-	parallel(len(all), func(i int) {
+	parallelIndices(len(all), workers, func(i int) {
 		files, blobs, err := commitFiles(repo, all[i])
 		if err != nil {
 			return
@@ -1091,7 +1075,7 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 	}
 	repoSlug := standardRepoSlug(realPath(repo))
 	results := make([]map[string]bool, len(distinct))
-	parallel(len(distinct), func(i int) {
+	parallelIndices(len(distinct), workers, func(i int) {
 		ci := distinct[i]
 		reader := &blobReader{repo: repo, blobs: ci.blobs}
 		lines := q1LinesAt(reader.read, repoSlug, ci.files)

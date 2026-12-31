@@ -348,18 +348,12 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 		}
 		env := stepEnv(r.cfg.Env).with("CARGO_TERM_COLOR", "never", "CARGO_BUILD_TARGET", hostTriple(r.cfg.workspaceContext(selected[members[0]]).Toolchain))
 		trees := make([]map[string]string, len(selected))
-		var wg sync.WaitGroup
-		slots := make(chan struct{}, max(8, budgetNow())) // questions, not compiles
 		asked := make([]map[string]string, len(selected))
-		for _, i := range members {
-			slots <- struct{}{}
-			wg.Go(func() {
-				defer func() { <-slots }()
-				trees[i] = r.resolveCohort(features, env, []string{selected[i].ID}, p("jobs", str(jobs[i], "id")), deadline, key, graphInputs)
-				asked[i] = askedTree(trees[i], selected[i].ID, env["CARGO_HOME"])
-			})
-		}
-		wg.Wait()
+		parallelIndices(len(members), max(8, budgetNow()), func(index int) { // questions, not compiles
+			i := members[index]
+			trees[i] = r.resolveCohort(features, env, []string{selected[i].ID}, p("jobs", str(jobs[i], "id")), deadline, key, graphInputs)
+			asked[i] = askedTree(trees[i], selected[i].ID, env["CARGO_HOME"])
+		})
 		// GC-A18 (Adrian, 4 & 29 November 2026): one request per workspace, stage and declared feature configuration. How Cargo
 		// resolves a shared library for one crate alone never splits it: 19 crates of two configurations became ten groups, and
 		// 121 libraries were compiled 436 times in 57 minutes (rustright#129).
