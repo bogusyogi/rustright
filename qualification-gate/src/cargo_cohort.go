@@ -333,7 +333,7 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 		}
 		jobs[i]["lint_scope"] = w.ID
 		jobs[i]["batch_probes"] = probes
-		if libraryName(w) == "" || !w.HostTarget {
+		if jointName(w) == "" || !w.HostTarget {
 			continue
 		}
 		features[w.ID] = libraryBuild.FindStringSubmatch(w.Build[0].Cmd)[2]
@@ -342,7 +342,7 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 			continue
 		}
 		for _, s := range plan {
-			if s.Run && s.Class != "test" {
+			if s.Run && s.Class != "test" && ownRecipe(w, s.Cmd) {
 				pending[w.ID] = append(pending[w.ID], features.normalized(s.Cmd, w.ID))
 			}
 		}
