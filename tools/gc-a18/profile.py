@@ -33,7 +33,7 @@ doc=json.loads(proc.stdout)
 logs='\n'.join(p.read_text(encoding='utf8', errors='replace') for p in (home/'jobs').glob('*/*.log'))
 samples=[json.loads(line.split('MEASURE129 ',1)[1]) for line in logs.splitlines()
          if 'MEASURE129 {' in line]
-top=[line.strip()[:200] for line in logs.splitlines() if re.match(r'^ *[0-9.]+[mun]?s +[0-9.]+% +[0-9.]+%',line)]
+top=[line.strip()[:200] for line in logs.splitlines() if re.match(r'^ *(?:[0-9.]+(?:[a-zA-Zµ]+)?) +[0-9.]+% +[0-9.]+%',line)]
 r=dict(fixture=head,case=CASE,source=os.environ['GATE_SOURCE'],rightkit=os.environ['RK_SHA'],
        run=os.environ['GITHUB_RUN_ID'],exit=proc.returncode,status=doc.get('status'),wall_s=wall,
        profiles=samples,cpu=top)

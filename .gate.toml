@@ -128,6 +128,6 @@ build = [
 ]
 
 tests = [
-  { systems = ["macos", "linux"], cmd = 'go test -count=1 -timeout=7m -v -run "^TestProfile129$" -o "$GATE_TARGET_DIR/profile.test" -cpuprofile "$GATE_TARGET_DIR/cpu.pprof" . && go tool pprof -top -nodecount=24 "$GATE_TARGET_DIR/profile.test" "$GATE_TARGET_DIR/cpu.pprof"' },
-  { systems = ["windows"], cmd = 'go test -count=1 -timeout=7m -v -run "^TestProfile129$" -o "%GATE_TARGET_DIR%/profile.test.exe" -cpuprofile "%GATE_TARGET_DIR%/cpu.pprof" . && go tool pprof -top -nodecount=24 "%GATE_TARGET_DIR%/profile.test.exe" "%GATE_TARGET_DIR%/cpu.pprof"' },
+  { systems = ["macos", "linux"], cmd = 'go test -count=1 -timeout=7m -v -run "^TestProfile129$" -o "$GATE_TARGET_DIR/profile.test" -cpuprofile "$GATE_TARGET_DIR/cpu.pprof" -memprofile "$GATE_TARGET_DIR/alloc.pprof" . && go tool pprof -top -cum -nodecount=80 "$GATE_TARGET_DIR/profile.test" "$GATE_TARGET_DIR/cpu.pprof" && go tool pprof -top -cum -alloc_space -nodecount=80 "$GATE_TARGET_DIR/profile.test" "$GATE_TARGET_DIR/alloc.pprof"' },
+  { systems = ["windows"], cmd = 'go test -count=1 -timeout=7m -v -run "^TestProfile129$" -o "%GATE_TARGET_DIR%/profile.test.exe" -cpuprofile "%GATE_TARGET_DIR%/cpu.pprof" -memprofile "%GATE_TARGET_DIR%/alloc.pprof" . && go tool pprof -top -cum -nodecount=80 "%GATE_TARGET_DIR%/profile.test.exe" "%GATE_TARGET_DIR%/cpu.pprof" && go tool pprof -top -cum -alloc_space -nodecount=80 "%GATE_TARGET_DIR%/profile.test.exe" "%GATE_TARGET_DIR%/alloc.pprof"' },
 ]

@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · 7423bcac · profile admission, discovery, parsing and keys"
+run-name: "GC-A18 · 7423bcac · cumulative CPU and allocation sources for 19 and 94"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -10,8 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        suite: [A]
+        os: [ubuntu-latest]
+        suite: [A, C]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
