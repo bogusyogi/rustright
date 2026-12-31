@@ -114,3 +114,20 @@ build = [
   { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },
 ]
 tests = ['go test -v -count=1 -timeout=3m -run "^(TestRepeatedCommitInventory|TestCommitDeploymentTarget|TestPlainRSSummaryCost|TestSummaryKeepsAllRustFindings|TestStandardScanColdRepeatedAndMissingBlob|TestLoop05_StandardCommitPersistsSourceBlobVerdictsAcrossProcesses|TestJourneyGCA18FourMemberLint|TestJourneyGCA18NoRecompileAfterFeatureError)$" . ./e2e']
+
+[workspace.gc-a18-profile]
+dir = "qualification-gate/src"
+kind = "go"
+toolchain = "go1.27.5"
+timeout_s = 595
+extra_reads = ["qualification-gate/sample-app", "tools/gc-a18"]
+# The gate's own binary, built and stored by the gate, stamped with the commit; signing stays in RightKit’s Go release tools.
+build = [
+  { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/gate\" .", outputs = ["gate"] },
+  { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },
+]
+
+tests = [
+  { systems = ["macos", "linux"], cmd = 'go test -count=1 -timeout=7m -v -run "^TestProfile129$" -o "$GATE_TARGET_DIR/profile.test" -cpuprofile "$GATE_TARGET_DIR/cpu.pprof" . && go tool pprof -top -nodecount=24 "$GATE_TARGET_DIR/profile.test" "$GATE_TARGET_DIR/cpu.pprof"' },
+  { systems = ["windows"], cmd = 'go test -count=1 -timeout=7m -v -run "^TestProfile129$" -o "%GATE_TARGET_DIR%/profile.test.exe" -cpuprofile "%GATE_TARGET_DIR%/cpu.pprof" . && go tool pprof -top -nodecount=24 "%GATE_TARGET_DIR%/profile.test.exe" "%GATE_TARGET_DIR%/cpu.pprof"' },
+]

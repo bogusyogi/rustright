@@ -1,0 +1,117 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+	"time"
+)
+
+// TestProfile129 runs only on a disposable hosted checkout. All files used
+// by discovery are the real committed RightKit inputs for the pinned case.
+func TestProfile129(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	root, err := filepath.Abs(filepath.Join("..", "..", "..", "rightkit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Commit     string
+		Workspaces []string
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "tools", "gc-a18", "profile-input.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	head, err := gitLine(root, "rev-parse", "HEAD")
+	if err != nil || head != spec.Commit || len(spec.Workspaces) == 0 {
+		t.Fatal("input mismatch")
+	}
+	trace := filepath.Join(t.TempDir(), "trace.json")
+	t.Setenv("GIT_TRACE2_EVENT", filepath.ToSlash(trace))
+	phase := func(label string, fn func() error) {
+		var m1, m2 runtime.MemStats
+		runtime.ReadMemStats(&m1)
+		start := time.Now()
+		err := fn()
+		took := time.Since(start)
+		runtime.ReadMemStats(&m2)
+		if err != nil {
+			t.Fatalf("phase %s: %v", label, err)
+		}
+		var gitSeconds float64
+		counts := map[string]int{}
+		if f, e := os.Open(trace); e == nil {
+			scan := bufio.NewScanner(f)
+			scan.Buffer(make([]byte, 8192), 4<<20)
+			for scan.Scan() {
+				var row struct {
+					Event   string
+					Name    string
+					Elapsed float64 `json:"t_abs"`
+				}
+				if json.Unmarshal(scan.Bytes(), &row) != nil {
+					continue
+				}
+				if row.Event == "cmd_name" {
+					counts[row.Name]++
+				}
+				if row.Event == "exit" {
+					gitSeconds += row.Elapsed
+				}
+			}
+			f.Close()
+			if err := scan.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(trace); err != nil {
+				t.Fatal(err)
+			}
+		}
+		detail, _ := json.Marshal(map[string]any{"phase": label, "us": took.Microseconds(), "allocated_bytes": m2.TotalAlloc - m1.TotalAlloc, "allocations": m2.Mallocs - m1.Mallocs, "git_commands": counts, "git_process_s": gitSeconds})
+		t.Logf("MEASURE129 %s", detail)
+	}
+	var files map[string]bool
+	var blobs map[string]string
+	var text, source string
+	var found bool
+	phase("commitFiles", func() error { files, blobs, err = commitFiles(root, head); return err })
+	phase("discoverPlan", func() error { text, source, found, err = discoverPlan(root, files, blobs); return err })
+	if !found {
+		t.Fatal("missing plan")
+	}
+	phase("parseConfig", func() error { _, err = parseConfig(text, source); return err })
+	args := &parsed{pos: []string{root}, val: map[string][]string{"commit": {head}, "workspace": spec.Workspaces}, flag: map[string]bool{"json": true}}
+	var run *stageRun
+	phase("openRun", func() error { run, err = openRun(args); return err })
+	var selected []*Workspace
+	phase("select", func() error { selected, err = run.selected(spec.Workspaces, false); return err })
+	if len(selected) != len(spec.Workspaces) {
+		t.Fatal("selection mismatch")
+	}
+	for _, w := range selected {
+		if !slices.Contains(spec.Workspaces, w.ID) {
+			t.Fatal("wrong member")
+		}
+	}
+	phase("planChecks", func() error { _, err := planChecks(root, head, run.cfg, run.asked, false); return err })
+	phase("planLint", func() error { _, err := planChecks(root, head, run.cfg, run.asked, true); return err })
+	phase("workspacePlans", func() error {
+		for _, w := range selected {
+			if _, err := workspacePlan(root, head, run.cfg, w, "build", true); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	phase("digest", func() error { _ = run.cfg.digest(); return nil })
+	phase("reread", func() error { _, _, err = readOnce(root, head)(); return err })
+}
