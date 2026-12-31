@@ -20,6 +20,7 @@ func TestGCA18RegressionCatalogue(t *testing.T) {
 	required := []string{
 		"A18-CLIPPY:gate", "A18-FEATURE:gate", "A18-RELEASE:gate", "A18-TEST:gate",
 		"A18-INVENTORY:gate", "A18-SELECT:gate", "A18-DISCOVER:gate", "A18-ATTR:gate", "A18-RAW:gate",
+		"A18-MARKERS:gate", "A18-ANCESTORS:gate",
 	}
 	for _, problem := range failureListProblems(rows, required, gateTestNames(t)) {
 		t.Error(problem)
