@@ -1,0 +1,31 @@
+# Gate & RightKit CI · Stage 0
+
+## Baseline and targets frozen before implementation, 1 January 2027
+
+Measure the same six packages on each host. Record warm-up, tree, toolchain,
+job membership, queue seconds, work seconds, Gate steps, Cargo units and tests
+separately. Do not infer a package cost by dividing a joint build by its size.
+
+The 31 December Mac control used RightKit 9bdc809957e0 with published Gate
+0.6.45. Unchanged used 29 stored steps (4 s). An empty commit repeated seven
+tests (44 s). The unused root additions ran 22 more steps, 315 s first time
+and 32 s on repeat with no compilation. A shared change ran 130 s (42 crates
+compiled), return to base 28 s, a version rise 85 s (four compiled).
+The Dell control failed twice, then the empty commit failed (597, 612, 591 s
+respectively, zero queue, zero of six finished). All three recorded request
+exhaustion. No successful matched Dell baseline exists. Do not infer a speedup
+from a failure or use Mac times for Windows.
+
+| Case | Required result on each host |
+| --- | --- |
+| Unused root declaration | Zero otherwise eligible build steps rerun with an intact warm target. Report eligible & excluded counts with reasons. Preserve revision-bound tests. |
+| Inherited change | Invalidate every affected member, including host, target, build & dev dependencies. Zero misses for proven independent steps with identical inputs and warm targets. No false hit. |
+| Version or lock change | All changes to the lock remain full inputs until resolved-graph equivalence is proven. Zero false hits. Record every conservative rerun. |
+| Switch back | Zero misses for equivalent eligible inputs and matching target markers. Zero reuse of displaced target outputs or other-commit test verdicts. |
+| Campaign | At most 590 s work per request. Each group queues anew. No priority jump, hidden failure, repeated admission without progress or deadline reset. Complete 39 and 94 packages on Mac & Dell using published Gate. |
+| CI | Cover every outstanding crate before replacement. No cancellation of release work. Record delay separately and show safe fixture publish resumption. |
+
+Separate eligibility and duration. Compare matched successful warm medians
+against the same-machine control before claiming lower elapsed time. Complete
+missing Windows controls before adoption. Keep dependency rollout held.
+Gate self-qualification is hosted only. Never use private applications there.
