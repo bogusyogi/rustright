@@ -1,0 +1,173 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+// Estimates affect packing only. Each child is a normal, separately recorded
+// build. It competes for its own FIFO ticket and enforces its own work cap.
+func campaignCosts(repo string, ledger []byte) map[string]float64 {
+	costs := map[string]float64{}
+	for _, line := range splitLines(string(ledger)) {
+		var row M
+		if json.Unmarshal([]byte(line), &row) != nil || str(row, "repo") != repo {
+			continue
+		}
+		for _, field := range []string{"crate_seconds", "test_binary_seconds", "test_seconds"} {
+			times, _ := row[field].(M)
+			for label := range times {
+				id, _, _ := strings.Cut(label, " ")
+				id, _, _ = strings.Cut(id, "/")
+				if s, ok := num(times, label); ok && s > 0 {
+					costs[id] = max(costs[id], s)
+				}
+			}
+		}
+	}
+	return costs
+}
+
+// Reserve time for shared planning, linking and closing the receipt. Keep
+// the input order and never divide one package or alter its recipe.
+func campaignGroups(ids []string, costs map[string]float64) [][]string {
+	var groups [][]string
+	used := 0.0
+	for _, id := range ids {
+		cost := costs[id]
+		if cost == 0 {
+			cost = 90
+		}
+		if len(groups) == 0 || used+cost > buildCapS-140 {
+			groups = append(groups, nil)
+			used = 0
+		}
+		groups[len(groups)-1] = append(groups[len(groups)-1], id)
+		used += cost
+	}
+	return groups
+}
+
+func campaignArgs(repo, sha string, ids []string) []string {
+	args := []string{repo, "--commit", sha}
+	for _, id := range ids {
+		args = append(args, "--workspace", id)
+	}
+	return args
+}
+
+// Re-read all named receipts at the end. No checkpoint, job log or
+// estimate grants acceptance. The normal stored path checks artifact bytes,
+// test identities and the preflight specific to each member.
+func campaignPending(ids []string, sha, tree string, doc M) []string {
+	var pending []string
+	for _, id := range ids {
+		row := resultWorkspace(doc, id)
+		proof := row
+		if len(ids) == 1 {
+			proof = doc
+		}
+		if str(doc, "commit") != sha || str(doc, "tree") != tree || str(doc, "build_digest") == "" || str(doc, "test_digest") == "" ||
+			str(proof, "status") != "pass" || str(proof, "class_a") != "pass" || str(row, "build_status") != "pass" ||
+			(str(proof, "tests_status") != "pass" && str(proof, "tests_status") != "not-required") {
+			pending = append(pending, id)
+		}
+	}
+	return pending
+}
+
+func runCampaign(ids []string, costs map[string]float64, unchanged func() bool, pending func([]string) []string, build func([]string) int) int {
+	if len(ids) == 0 || len(setOf(ids)) != len(ids) || !unchanged() {
+		return exitUsage
+	}
+	groups := campaignGroups(pending(ids), costs)
+	for i, group := range groups {
+		if !unchanged() {
+			return exitChanged
+		}
+		eprint(fmt.Sprintf("campaign request %d/%d: %s", i+1, len(groups), strings.Join(group, " ")))
+		if code := build(group); code != exitOK {
+			return code
+		}
+		if !unchanged() {
+			return exitChanged
+		}
+		if len(pending(group)) != 0 {
+			eprint("campaign stopped: the request did not leave passing receipts for every member")
+			return exitFailed
+		}
+	}
+	if len(pending(ids)) != 0 || !unchanged() {
+		eprint("campaign stopped: the final inputs or combined evidence changed")
+		return exitFailed
+	}
+	return exitOK
+}
+
+func cmdCampaign(args []string) int {
+	a, err := parseArgs(args, []string{"commit", "workspace"}, nil)
+	if err != nil || len(a.pos) > 1 || a.one("commit", "") == "" || len(a.val["workspace"]) == 0 {
+		eprint("usage: gate campaign [repo] --commit SHA --workspace ID [--workspace ID ...]")
+		return exitUsage
+	}
+	r, err := beginRun(a)
+	if err != nil {
+		return refused(a, err)
+	}
+	if err := notBuiltHere(r.repo, r.cfg.Workspaces...); err != nil {
+		return refused(a, err)
+	}
+	if r.sha != a.one("commit", "") || !commitExists(r.repo, r.sha) || !r.cfg.Parallel || !r.batchRoot() {
+		eprint("campaign needs a full commit ID and a parallel resolver 3 workspace")
+		return exitUsage
+	}
+	ids := a.val["workspace"]
+	selected, err := r.selected(ids, false)
+	if err != nil {
+		return refused(a, err)
+	}
+	for _, ws := range selected {
+		if jointName(ws) == "" || !ws.HostTarget {
+			eprint("campaign requires a native package recipe: " + ws.ID)
+			return exitUsage
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return exitUsage
+	}
+	unchanged := func() bool {
+		head, err := headOf(r.repo, 0)
+		if stopping.Load() || err != nil || head != r.sha || folderProblem(r.repo, r.sha) != "" {
+			eprint("campaign cancelled or checkout changed; no further requests")
+			return false
+		}
+		return true
+	}
+	pending := func(group []string) []string {
+		var doc M
+		storedReply(append(campaignArgs(r.repo, r.sha, group), "--to", "build"), func(m M) { doc = m })
+		return campaignPending(group, r.sha, r.tree, doc)
+	}
+	build := func(group []string) int {
+		child := exec.Command(exe, append([]string{"build"}, campaignArgs(r.repo, r.sha, group)...)...)
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Run(); err != nil {
+			if child.ProcessState != nil && child.ProcessState.ExitCode() > 0 {
+				return child.ProcessState.ExitCode()
+			}
+			eprint("campaign request failed: " + err.Error())
+			return exitFailed
+		}
+		return exitOK
+	}
+	raw, _ := os.ReadFile(p("logs", "builds.jsonl"))
+	code := runCampaign(ids, campaignCosts(r.repo, raw), unchanged, pending, build)
+	if code == exitOK {
+		fmt.Printf("campaign passed: %d workspaces at %s\n", len(ids), r.sha)
+	}
+	return code
+}

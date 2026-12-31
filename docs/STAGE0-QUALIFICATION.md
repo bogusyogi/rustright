@@ -29,3 +29,20 @@ Separate eligibility and duration. Compare matched successful warm medians
 against the same-machine control before claiming lower elapsed time. Complete
 missing Windows controls before adoption. Keep dependency rollout held.
 Gate self-qualification is hosted only. Never use private applications there.
+
+## Candidate use after release
+
+From the repository's normal clean checkout, use the full commit ID and a
+`--workspace ID` pair per Cargo package. Example for a disposable fixture:
+
+```text
+gate campaign . --commit FULL_SHA --workspace a --workspace b
+```
+
+The coordinator starts ordinary Gate builds sequentially. Each child has a new
+request, receipt, work limit & place in line. No ticket spans two requests.
+A failed child ends the campaign. To resume, repeat the same command. Only
+verified stored results for those inputs can remove work. A final read of the
+full selection must pass before success. The group size is a forecast, never
+an extension. One command or test taking longer than the cap must be fixed
+separately. Keep CI dispatch, publishing and application builds separate.

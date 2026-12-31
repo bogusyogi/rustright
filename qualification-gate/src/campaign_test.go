@@ -1,0 +1,88 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+)
+
+func TestStage0CampaignCoverageAndResume(t *testing.T) {
+	for _, size := range []int{39, 94} {
+		var ids, asked []string
+		costs := map[string]float64{}
+		for i := range size {
+			id := fmt.Sprintf("pkg-%02d", i)
+			ids = append(ids, id)
+			costs[id] = 20
+		}
+		done := map[string]bool{ids[1]: true}
+		pending := func(group []string) []string {
+			return slices.DeleteFunc(slices.Clone(group), func(id string) bool { return done[id] })
+		}
+		want := pending(ids)
+		calls := 0
+		code := runCampaign(ids, costs, func() bool { return true }, pending, func(group []string) int {
+			if calls == 0 && len(group) <= 14 {
+				t.Fatal("arbitrary cutoff")
+			}
+			calls++
+			for _, id := range group {
+				if done[id] {
+					t.Fatalf("repeated %s", id)
+				}
+				done[id] = true
+				asked = append(asked, id)
+			}
+			return exitOK
+		})
+		if code != exitOK || calls < 2 || !slices.Equal(asked, want) {
+			t.Fatalf("campaign %d: %v %d", size, asked, code)
+		}
+	}
+}
+
+func TestStage0CampaignStops(t *testing.T) {
+	ids := []string{"a", "b", "c"}
+	for _, mode := range []string{"failure", "no progress", "changed", "lost receipt"} {
+		t.Run(mode, func(t *testing.T) {
+			calls := 0
+			check := func() bool { return mode != "changed" || calls == 0 }
+			pending := func(group []string) []string {
+				if calls == 0 || mode == "no progress" || mode == "lost receipt" && len(group) == 3 {
+					return group
+				}
+				return nil
+			}
+			code := runCampaign(ids, map[string]float64{"a": 712}, check, pending, func(group []string) int {
+				calls++
+				if mode == "failure" {
+					return exitUsage
+				}
+				return exitOK
+			})
+			if code == exitOK || calls != either(mode == "lost receipt", 2, 1) || (mode == "failure" && code != exitUsage) {
+				t.Fatalf("status %d, %d requests", code, calls)
+			}
+		})
+	}
+}
+
+func TestStage0CampaignEvidence(t *testing.T) {
+	a := M{"build_status": "pass", "tests_status": "pass", "class_a": "pass", "status": "pass"}
+	d := M{"commit": "c", "tree": "t", "build_digest": "b", "test_digest": "v", "workspaces": M{"a": a}}
+	ids := []string{"a", "b"}
+	if got := campaignPending(ids, "c", "t", d); !slices.Equal(got, []string{"b"}) {
+		t.Fatal(got)
+	}
+	for _, field := range []string{"tree", "commit", "test_digest", "build_digest"} {
+		old := d[field]
+		d[field] = ""
+		if len(campaignPending(ids, "c", "t", d)) != 2 {
+			t.Fatal(field)
+		}
+		d[field] = old
+	}
+	if cost := campaignCosts("rk", []byte("{\"repo\":\"rk\",\"test_binary_seconds\":{\"a/integration\":712}}\n{\"repo\":\"other\",\"crate_seconds\":{\"a\":890}}"))["a"]; cost != 712 {
+		t.Fatal(cost)
+	}
+}

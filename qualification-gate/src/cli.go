@@ -57,6 +57,8 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
                           in the repository's main folder: no clone, no worktree. An edit does not stop it: it ends, names
                           the files that changed, and stores no pass
+  gate campaign [repo] --commit SHA --workspace ID...
+                          Build named Rust packages in bounded FIFO groups and verify their combined receipts
   gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
                           Stages 1 to 4: the named workspaces' compile and tests, then CI watched to its conclusion
   gate remote [repo] [--commit SHA] [--detach] [--json]
@@ -408,7 +410,9 @@ func cmdDoctor(args []string) int {
 }
 
 // cmdStored reports verified output digests without building. Each selector must identify a distinct workspace.
-func cmdStored(args []string) int {
+func cmdStored(args []string) int { return storedReply(args, func(m M) { printJSON(m) }) }
+
+func storedReply(args []string, emit func(M)) int {
 	a, err := parseArgs(args, []string{"to", "commit", "workspace"}, nil)
 	if err != nil || len(a.pos) > 1 {
 		eprint("usage: gate stored [path] [--commit SHA] [--to preflight|compile|build|package] [--workspace ID]...")
@@ -566,12 +570,12 @@ func cmdStored(args []string) int {
 	}
 	if len(ids) < 2 {
 		out, code := verify(a.one("workspace", ""))
-		printJSON(out)
+		emit(out)
 		return code
 	}
 	out := M{"commit": sha, "tree": tree, "to": to, "build_digest": buildDigest, "test_digest": testDigest}
 	code := combineStored(out, ids, verify)
-	printJSON(out)
+	emit(out)
 	return code
 }
 
@@ -810,7 +814,7 @@ func cmdVersion(rest []string) int {
 // The standard commands share one lookup; routes below add lifecycle recording only to staged commands.
 var directCommands = map[string]func([]string) int{
 	"wait": cmdWait, "status": cmdStatus, "cancel": func(args []string) int { return cancelObserved(args, observeRun, cancelProcess) },
-	"stored": cmdStored, "standard": cmdStandard, "fetch": cmdFetch, "lock": cmdLock,
+	"campaign": cmdCampaign, "stored": cmdStored, "standard": cmdStandard, "fetch": cmdFetch, "lock": cmdLock,
 	"doctor": cmdDoctor, "standin": cmdStandin, "version": cmdVersion,
 }
 
