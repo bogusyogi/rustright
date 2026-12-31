@@ -120,6 +120,7 @@ func detachRun(route string, a *parsed, args []string) int {
 	}
 	rec := M{"run_id": id, "pinned": a.one("commit", "") == "", "pid": 0, "repo": repo, "commit": sha, "route": route, "state": "running", "status": "running",
 		"started_at": time.Now().UTC().Format(time.RFC3339), "log": p("runs", id+".log"), "args": child}
+	rec["request_id"] = id
 	if err := writeJSON(detachFile(id), rec); err != nil {
 		return refused(a, err)
 	}
@@ -182,7 +183,15 @@ func recordEnd(id string, run M, state string, code int, why string) error {
 	if why != "" {
 		rec["reason"] = why
 	}
-	return writeJSON(detachFile(id), rec)
+	if err := writeJSON(detachFile(id), rec); err != nil {
+		return err
+	}
+	// Receipt publication precedes event publication. A later observer can
+	// reconstruct the outbox record if this process stops between the writes.
+	if err := repairCompletion(id, rec); err != nil {
+		eprint("gate: completion notification pending: " + err.Error())
+	}
+	return nil
 }
 
 // runDetached is the child: it holds the run's lock for as long as it lives, writes its output to the run's log, runs
@@ -294,6 +303,11 @@ func observeRunUntil(id string, preferAsked bool, deadline time.Time) (rec M, fo
 	}
 	if lock.err != nil {
 		return M{"run_id": id, "state": "unreadable", "status": "fail", "exit_code": float64(exitUsage), "reason": "the run's lock cannot be read: " + lock.err.Error()}, false, true
+	}
+	if rec["state"] != "running" {
+		if err := repairCompletion(id, rec); err != nil {
+			eprint("gate: completion notification pending: " + err.Error())
+		}
 	}
 	return rec, false, true
 }

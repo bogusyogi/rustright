@@ -1416,17 +1416,42 @@ func runCI(a *parsed, route string) int {
 // dispatchAndWatch starts and watches one workflow attempt and stores its final result by commit, not tree alone.
 func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M) {
 	sent := M{}
+	wf := r.cfg.CI.Workflow                          // Admission already checked the selected commit's config.
 	stop := func(format string, a ...any) (int, M) { // a run that was sent stays named, whatever ended the watch
 		sent["status"], sent["error"] = "refused", fmt.Sprintf(format, a...)
+		if requestID := str(sent, "request_id"); requestID != "" {
+			// A watcher stopping is not a terminal result. Keep the exact
+			// submission identity for a later provider reconciliation.
+			if persistErr := writeCompletionPending(requestID, M{"status": "unobserved", "workflow": wf,
+				"workflow_run_id": sent["workflow_run_id"], "workflow_run_attempt": sent["workflow_run_attempt"], "url": sent["url"]}); persistErr != nil {
+				eprint("gate: watcher state: " + persistErr.Error())
+			}
+		}
 		return exitUsage, sent
 	}
-	wf := r.cfg.CI.Workflow                                          // Admission already checked the selected commit's config.
 	if _, why := remoteSource(r.repo, r.sha, ref, slug); why != "" { // prove the already admitted destination again
 		return stop("%s", why)
 	} else if stopping.Load() {
 		return stop("the gate was told to stop before dispatch; no hosted run was started")
 	}
 	sent["request_id"] = newID()
+	if err := writeCompletionPending(str(sent, "request_id"), M{
+		"status": "submitted", "origin": "gate", "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "tree": r.tree,
+		"route": route, "source": r.source, "target": "hosted-ci", "workflow": wf,
+		"artifact_identity": M{"workflow": wf, "commit": r.sha, "tree": r.tree}, "policy": "hosted-ci-terminal-receipt",
+		"submitted_at": time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		return stop("could not persist the hosted request binding: %v", err)
+	}
+	localID := detachedID
+	if localID == "" && held != nil {
+		localID = str(held.rec, "run_id")
+	}
+	if localID != "" {
+		if err := writeJSON(p("events", "links", localID+".json"), M{"request_id": sent["request_id"]}); err != nil {
+			return stop("cannot bind watch to request: %v", err)
+		}
+	}
 	answer, code, answered := ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
 		"repos/"+slug+"/actions/workflows/"+wf+"/dispatches", "-f", "ref="+ref,
 		"-f", "inputs[request_id]="+str(sent, "request_id"), "-f", "inputs[expected_sha]="+r.sha, "-f", "inputs[expected_tree]="+r.tree)
@@ -1444,6 +1469,9 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 	url := fmt.Sprintf("https://github.com/%s/actions/runs/%d", slug, started.ID)
 	deadline := time.Now().Add(6 * time.Hour)
 	sent["workflow_run_id"], sent["workflow_run_attempt"], sent["url"] = started.ID, 1, url
+	if err := writeCompletionPending(str(sent, "request_id"), M{"status": "watching", "workflow_run_id": started.ID, "workflow_run_attempt": 1, "url": url}); err != nil {
+		return stop("could not persist hosted run identity %d: %v", started.ID, err)
+	}
 	failures, limits := 0, 0
 	for delay := time.Second; !stopping.Load() && time.Now().Before(deadline); delay = min(delay*2, 15*time.Second) {
 		pause := delay
@@ -1461,14 +1489,24 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 			case f[0] == "completed" && len(f) < 3:
 				return stop("the completed run at %s reports no conclusion", url)
 			case f[0] == "completed":
-				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": sent["request_id"], "workflow": wf,
+				ci := M{"schema": "rustright.ci/1", "commit": r.sha, "tree": r.tree, "route": route, "run_id": sent["request_id"], "request_id": sent["request_id"], "workflow": wf,
+					"repo": r.repo, "repo_key": r.rkey, "source": r.source, "target": "hosted-ci", "origin": "gate",
 					"workflow_run_id": started.ID, "workflow_run_attempt": 1, "url": url, "status": "completed", "conclusion": f[2]}
 				ci["preflight_digest"] = r.preflightDigest
 				if len(local) != 0 && route == "ci" {
 					ci["build_digest"], ci["test_digest"] = local[0]["build_digest"], local[0]["test_digest"]
 				}
-				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
+				// A second request for the same commit can replace the latest slot,
+				// never the receipt referenced by an earlier completion event.
+				receiptPath := p("events", "receipts", str(sent, "request_id")+".json")
+				if err := writeJSON(receiptPath, ci); err != nil {
 					return stop("could not write the receipt: %v", err)
+				}
+				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
+					return stop("could not update latest CI receipt: %v", err)
+				}
+				if err := finishHostedCompletion(str(sent, "request_id")); err != nil {
+					eprint("gate: completion notification pending: " + err.Error())
 				}
 				return either(f[2] == "success", exitOK, either(f[2] == "failure", exitFailed, exitUsage)), ci
 			}
