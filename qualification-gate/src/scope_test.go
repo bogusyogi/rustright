@@ -303,7 +303,9 @@ func TestScopeSize(t *testing.T) {
 	// 19,350, 30 December 2026 (v0.6.45): inherited GATE_ARRIVED queue retention across test-compiles,
 	// read-only gate stored Class A verification across Gate binary upgrades, O(1) batch Class A admission
 	// in execute, and persistent per-blob .rs summary caching across standard CLI invocations.
-	const limit = 19350
+	// 19,480, 31 December 2026 (v0.6.45): one Cargo request per declared configuration (GC-A18 restored), with the type check of a
+	// crate alone that lets it take the joint result, and the 10-minute stop of a build.
+	const limit = 19480
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}
