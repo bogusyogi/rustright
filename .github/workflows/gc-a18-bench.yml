@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · 7cb2fe49 · returned types & aliased re-exports vs 0d4f8101"
+run-name: "GC-A18 · 1ddbb8df · public interfaces on all systems vs 0.6.44"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -10,8 +10,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        suite: [controls, historical]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        suite: [controls]
+        include:
+          - { os: ubuntu-latest, suite: historical }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
@@ -29,12 +31,12 @@ jobs:
           persist-credentials: false
       - name: Pin source & measure a clean checkout
         run: |
-          git -C rustright diff --exit-code 7cb2fe49db59702ff7cc902fe81a57811b3a5ec2 HEAD -- 'qualification-gate/src/*.go' ':(exclude)*_test.go'
+          git -C rustright diff --exit-code 1ddbb8dfa3e9199193f650cef8a72aa12465aee6 HEAD -- 'qualification-gate/src/*.go' ':(exclude)*_test.go'
           echo "GATE_HOME=$RUNNER_TEMP/pilot-home" >> "$GITHUB_ENV"
           if [ "$CASE" = historical ]; then
-            git -C rustright restore --source 0d4f81015a69f29067f0042702169eb27465bd4f --staged --worktree -- qualification-gate/src/cargo_cohort.go qualification-gate/src/cargo_cohort_test.go qualification-gate/src/scope_test.go
-            git -C rustright -c user.name=GC-A18 -c user.email=benchmark@localhost commit -m 'Replay identical probes on 0d4f8101'
-            git -C rustright diff --exit-code 0d4f81015a69f29067f0042702169eb27465bd4f HEAD -- 'qualification-gate/src/*.go' ':(exclude)*_test.go'
+            git -C rustright restore --source 46e4f5056d5e81cba30ae46b96910313402ba613 --staged --worktree -- qualification-gate/src/cargo_cohort.go qualification-gate/src/cargo_cohort_test.go qualification-gate/src/cli.go qualification-gate/src/config.go qualification-gate/src/e2e/journey_machine_test.go qualification-gate/src/independent_packages.go qualification-gate/src/lints.go qualification-gate/src/scope_test.go qualification-gate/src/stages.go qualification-gate/src/v0645_loop_regressions_test.go
+            git -C rustright -c user.name=GC-A18 -c user.email=benchmark@localhost commit -m 'Replay identical probes on 46e4f505'
+            git -C rustright diff --exit-code 46e4f5056d5e81cba30ae46b96910313402ba613 HEAD -- 'qualification-gate/src/*.go' ':(exclude)*_test.go'
           fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
