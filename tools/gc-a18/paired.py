@@ -12,11 +12,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = 'qualification-gate/src'
 OUT = Path('evidence')
 OUT.mkdir(exist_ok=True)
-NEGATIVE = {
-    'TestCollapseReadsBoundedByInputs': 'ancestor comparison allocated',
-    'TestStandardMarkerScansDoNotAllocatePerLine': 'marker scan allocated',
-}
+NEGATIVE = {'TestSharedCargoPathsStayBounded': 'shared manifest added'}
 STABLE = {
+    'TestCollapseReadsBoundedByInputs',
     'TestCommitDeploymentTarget',
     'TestDiscoveryPrefiltersPreserveImplicitInputs',
     'TestIndexedWorkspaceReads',
@@ -31,6 +29,7 @@ STABLE = {
     'TestResolvedPlanWorkDoesNotRescanSources',
     'TestResolvedPlansStayPrivateAndFollowTheCommit',
     'TestRustAttributeInExampleDoesNotChangeEvidence',
+    'TestStandardMarkerScansDoNotAllocatePerLine',
     'TestStandardScanColdRepeatedAndMissingBlob',
     'TestStdCodeCandidatePreservesDetectorDecisions',
     'TestSummaryKeepsAllRustFindings',
@@ -64,13 +63,14 @@ def collect(role):
     if set(doc.get('build',{}).get('workspaces',{})) != {'gc-a18-inventory'}:
         raise ValueError('Unexpected workspace')
     results = re.findall(r'(?m)^--- (PASS|FAIL|SKIP): (Test\w+) \(', logs)
-    samples = re.findall(r'(?m)\b((?:inventory lookups|plain-rust bytes|standard mode|workspace paths|discovery fresh|marker lines|collapse reads)=[\w= .-]+)', logs)
+    samples = re.findall(r'(?m)\b((?:inventory lookups|plain-rust bytes|standard mode|workspace paths|discovery fresh|marker lines|collapse reads|shared paths)=[\w= .-]+)', logs)
     diagnostics = re.findall(r'(?m)(?:[a-z_0-9]+\.go:\d+: (?:GC-A18: (?:failed [\w ]+|lint did not run once|failure was not retained)|workspace selection allocated \d+ times for \d+ files|nested tests attributed to the wrong owner)|[A-Za-z_]+\.go:\d+:\d+: (?:undefined: [\w.]+|declared and not used: \w+|cannot use \w+))', logs)
     diagnostics += re.findall(r'(?m)GC-A18: test compile diagnostic=\w+ blocked=\w+ member=[\w-]+ build=[\w-]+ aggregate=[\w-]+',logs)
     diagnostics += re.findall(r'GC-A18 compile evidence: [a-z0-9 =]+',logs)
     diagnostics += re.findall(r'GC-A18 stage: (?:error: |\$ cargo test )[A-Za-z0-9_ :.(),`=\\-]+',logs)
     diagnostics += re.findall(r'Rust example produced an active finding|raw Rust example changed active evidence|fixed commit reprocessed managed source files|lost a retired QA command',logs)
     diagnostics += re.findall(r'ancestor comparison allocated [0-9 ]+times for [0-9]+ paths|marker scan allocated [0-9 ]+times for [0-9]+ ordinary lines|lost inferred test|lost workspace input|detector skipped|rem comment was counted|lost a sibling or retained a child',logs)
+    diagnostics += re.findall(r'shared manifest added [0-9 ]+allocations for [0-9]+ paths|unselected inputs|transitive inputs|obsolete inputs|edited inputs',logs)
     evidence = dict(diagnostics=diagnostics, run=rid, bootstrap=version['commit'], commit=head, tree=git('rev-parse', 'HEAD:'+SRC), role=role,
                     source=os.environ['GATE_SOURCE' if role=='after' else 'GATE_'+role.upper()],
                     results=results, samples=samples, wall_s=elapsed, exit=done.returncode,
@@ -86,7 +86,7 @@ def collect(role):
         if test in expected and expected[test] not in logs:
             raise ValueError('Wrong historical failure for '+test)
     if collections.Counter(s.split('=')[0] for s in samples) != {
-            'inventory lookups': 3, 'standard mode': 3, 'plain-rust bytes': 1, 'workspace paths': 1, 'discovery fresh': 1, 'marker lines': 1, 'collapse reads': 1}:
+            'inventory lookups': 3, 'standard mode': 3, 'plain-rust bytes': 1, 'workspace paths': 1, 'discovery fresh': 1, 'marker lines': 1, 'collapse reads': 1, 'shared paths': 1}:
         raise ValueError('Expected three inventories, three scans, workspace & discovery samples')
     if doc.get('commit')!=head or doc.get('tree')!=git('rev-parse','HEAD^{tree}'):
         raise ValueError('Wrong checkout')
@@ -98,7 +98,7 @@ before = os.environ['GATE_BEFORE']
 git('diff','--exit-code',os.environ['GATE_SOURCE'],'HEAD','--',SRC)
 changed = git('diff','--name-only',before,'HEAD','--',SRC).splitlines()
 prod = [f for f in changed if not f.endswith('_test.go')]
-assert {Path(f).name for f in prod} == {'standard.go','cargo.go','discover.go'}
+assert {Path(f).name for f in prod} == {'standard.go','cargo.go','discover.go','pipeline.go','cargo_cohort.go'}
 errors=[]
 for role in ('before','after'):
     source = os.environ['GATE_SOURCE' if role=='after' else 'GATE_'+role.upper()]
