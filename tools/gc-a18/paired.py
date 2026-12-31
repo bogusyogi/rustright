@@ -13,12 +13,15 @@ SRC = 'qualification-gate/src'
 OUT = Path('evidence')
 OUT.mkdir(exist_ok=True)
 NEGATIVE = {
-    'TestRepeatedCommitInventory': 'cached inventory allocated',
-    'TestPlainRSSummaryCost': 'plain Rust summary allocated',
-    'TestJourneyGCA18FourMemberLint': 'wanted one lint for four crates',
-    'TestJourneyGCA18NoRecompileAfterFeatureError': 'expected one release build including both',
+    'TestWorkspaceReadCost': 'workspace selection allocated',
+    'TestJourneyGCA18FailedProductionCompileStaysOneRequest': 'failed production compile was retried or split',
+    'TestJourneyGCA18FailedTestCompileStaysOneRequest': 'failed test compile was retried or split',
 }
 STABLE = {
+    'TestIndexedWorkspaceReads', 'TestNamedIndexesSourcesWithoutChangingResults',
+    'TestStdCodeCandidatePreservesDetectorDecisions',
+    'TestRepeatedCommitInventory', 'TestPlainRSSummaryCost',
+    'TestJourneyGCA18FourMemberLint', 'TestJourneyGCA18NoRecompileAfterFeatureError',
     'TestCommitDeploymentTarget', 'TestSummaryKeepsAllRustFindings',
     'TestStandardScanColdRepeatedAndMissingBlob',
     'TestLoop05_StandardCommitPersistsSourceBlobVerdictsAcrossProcesses',
@@ -51,8 +54,9 @@ def collect(role):
     if set(doc.get('build',{}).get('workspaces',{})) != {'gc-a18-inventory'}:
         raise ValueError('Unexpected workspace')
     results = re.findall(r'(?m)^--- (PASS|FAIL|SKIP): (Test\w+) \(', logs)
-    samples = re.findall(r'(?m)\b((?:inventory lookups|plain-rust bytes|standard mode)=[\w= .-]+)', logs)
-    evidence = dict(run=rid, bootstrap=version['commit'], commit=head, tree=git('rev-parse', 'HEAD:'+SRC), role=role,
+    samples = re.findall(r'(?m)\b((?:inventory lookups|plain-rust bytes|standard mode|workspace paths)=[\w= .-]+)', logs)
+    diagnostics = re.findall(r'(?m)(?:[a-z_0-9]+\.go:\d+: (?:GC-A18: (?:failed [\w ]+|lint did not run once|failure was not retained)|workspace selection allocated \d+ times for \d+ files|nested tests attributed to the wrong owner)|[A-Za-z_]+\.go:\d+:\d+: (?:undefined: [\w.]+|declared and not used: \w+|cannot use \w+))', logs)
+    evidence = dict(diagnostics=diagnostics, run=rid, bootstrap=version['commit'], commit=head, tree=git('rev-parse', 'HEAD:'+SRC), role=role,
                     source=os.environ['GATE_BEFORE' if role=='before' else 'GATE_SOURCE'],
                     results=results, samples=samples, wall_s=elapsed, exit=done.returncode,
                     status=doc.get('status'))
@@ -67,7 +71,7 @@ def collect(role):
         if test in expected and NEGATIVE[test] not in logs:
             raise ValueError('Wrong historical failure for '+test)
     if collections.Counter(s.split('=')[0] for s in samples) != {
-            'inventory lookups': 3, 'standard mode': 3, 'plain-rust bytes': 1}:
+            'inventory lookups': 3, 'standard mode': 3, 'plain-rust bytes': 1, 'workspace paths': 1}:
         raise ValueError('Expected three inventories, three scans & one allocation sample')
     if doc.get('commit')!=head or doc.get('tree')!=git('rev-parse','HEAD^{tree}'):
         raise ValueError('Wrong checkout')
@@ -79,7 +83,7 @@ before = os.environ['GATE_BEFORE']
 git('diff','--exit-code',os.environ['GATE_SOURCE'],'HEAD','--',SRC)
 changed = git('diff','--name-only',before,'HEAD','--',SRC).splitlines()
 prod = [f for f in changed if not f.endswith('_test.go')]
-assert {Path(f).name for f in prod} == {'cargo_cohort.go','commit.go','standard.go','steps.go','lints.go'}
+assert {Path(f).name for f in prod} == {'cargo_cohort.go','commit.go','standard.go','cargo.go','discover.go','lints.go'}
 git('restore','--staged','--worktree','--source',before,'--',*prod)
 git('-c','user.name=Measurement','-c','user.email=measurement@localhost','commit','-qm','Replay the same new witnesses on the frozen Gate sources')
 assert all(f.endswith('_test.go') for f in git('diff','--name-only',before,'HEAD','--',SRC).splitlines())
