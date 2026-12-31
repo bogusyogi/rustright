@@ -252,12 +252,14 @@ func TestOnlyALibraryTheCrateNamesCanHideAFault(t *testing.T) {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "lib.rs"), []byte(text), 0644); err != nil {
-			t.Fatal(err)
+		for file, text := range map[string]string{"lib.rs": text, "Cargo.toml": "[package]\nname = \"x\"\n[target.'cfg(unix)'.dependencies.alias]\npackage = \"shown-core\"\n"} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0644); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	source("sha2-1.0.0", "pub use shown_core as core;\nuse digest::Digest;\n")
-	source("shown-core-1.0.0", "pub extern crate deeper;\n")
+	source("sha2-1.0.0", "pub use alias::{self as core};\nuse digest::Digest;\n")
+	source("shown-core-1.0.0", "use deeper::inner as kept;\npub use kept::Thing;\n")
 	source("deeper-1.0.0", "")
 	source("tempfile-3.0.0", "")
 	lines := "0one v0.1.0 (/r/one)|\n1sha2 v1.0.0|std\n2digest v1.0.0|\n2shown-core v1.0.0|\n3deeper v1.0.0|\n"

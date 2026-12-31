@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"gate/internal/discover"
 	"maps"
@@ -459,10 +460,14 @@ func askedTree(tree map[string]string, name, cargoHome string) map[string]string
 	return out
 }
 
-var handsOn = regexp.MustCompile(`\bpub\s+(?:use|extern\s+crate)\s+(?:::)?\{?\s*([A-Za-z0-9_]+)`)
-var handedOnBy sync.Map
+var (
+	useOf      = regexp.MustCompile(`\b(pub\s+)?(?:use|extern\s+crate)\s+([^;]+);`)
+	rustWord   = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+	handedOnBy sync.Map
+)
 
-// handedOn names what a library gives its users of others, from its source; known is false when that is not on this machine.
+// handedOn names what a library gives its users of others, from its source; known is false when that is not on this machine. A name
+// may stand for a renamed dependency (package = "...") or for what a private use brought in.
 func handedOn(id, cargoHome string) (crates []string, known bool) {
 	if strings.HasSuffix(id, " (proc-macro)") {
 		return nil, true // its users get macros alone
@@ -477,17 +482,79 @@ func handedOn(id, cargoHome string) (crates []string, known bool) {
 	} else {
 		dirs, _ = filepath.Glob(filepath.Join(cargoHome, "registry", "src", "*", name+"-"+version))
 	}
-	if len(dirs) == 0 || !filepath.IsAbs(dirs[0]) || rustText(dirs[0], func(text string) {
-		for _, m := range handsOn.FindAllStringSubmatch(text, -1) {
-			crates = append(crates, m[1])
+	if len(dirs) == 0 || !filepath.IsAbs(dirs[0]) {
+		return nil, false
+	}
+	renamed, ok := renamedDependencies(dirs[0])
+	public, private := map[string]bool{}, [][]string{}
+	if !ok || rustText(dirs[0], func(text string) {
+		for _, m := range useOf.FindAllStringSubmatch(text, -1) {
+			words := rustWord.FindAllString(m[2], -1)
+			switch {
+			case len(words) == 0:
+			case m[1] == "":
+				private = append(private, words)
+			case strings.HasPrefix(strings.TrimLeft(m[2], ": "), "{"):
+				for _, word := range words {
+					public[word] = true
+				}
+			default:
+				public[words[0]] = true
+			}
 		}
 	}) != nil {
 		return nil, false
 	}
-	slices.Sort(crates)
-	crates = slices.Compact(crates)
+	for _, words := range private {
+		if slices.ContainsFunc(words[1:], func(word string) bool { return public[word] }) {
+			public[words[0]] = true
+		}
+	}
+	for word := range public {
+		crates = append(crates, cmp.Or(renamed[word], word))
+	}
 	handedOnBy.Store(id, crates)
 	return crates, true
+}
+
+// renamedDependencies reads which library a dependency's own name stands for, also where the workspace names it.
+func renamedDependencies(dir string) (map[string]string, bool) {
+	renamed := map[string]string{}
+	var read func(table map[string]any)
+	read = func(table map[string]any) {
+		for key, value := range table {
+			inner, _ := value.(map[string]any)
+			if strings.HasSuffix(key, "dependencies") {
+				for name, spec := range inner {
+					if spec, _ := spec.(map[string]any); spec["package"] != nil {
+						renamed[strings.ReplaceAll(name, "-", "_")] = strings.ReplaceAll(str(spec, "package"), "-", "_")
+					}
+				}
+			} else if key == "target" || key == "workspace" || strings.HasPrefix(key, "cfg(") || strings.Count(key, "-") > 1 {
+				read(inner)
+			}
+		}
+	}
+	for at, own := dir, true; ; at, own = filepath.Dir(at), false {
+		if raw, err := os.ReadFile(filepath.Join(at, "Cargo.toml")); err == nil {
+			doc, err := discover.ParseTOML(string(raw))
+			if err != nil {
+				return nil, false
+			}
+			_, root := doc["workspace"]
+			if own || root {
+				read(doc)
+			}
+			if root {
+				return renamed, true
+			}
+		} else if own {
+			return nil, false
+		}
+		if at == filepath.Dir(at) || strings.Contains(filepath.ToSlash(dir), "/registry/src/") {
+			return renamed, true
+		}
+	}
 }
 
 func rustText(dir string, read func(string)) error {
