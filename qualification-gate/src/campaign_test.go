@@ -82,7 +82,7 @@ func TestStage0CampaignEvidence(t *testing.T) {
 		}
 		d[field] = old
 	}
-	if cost := campaignCosts("rk", []byte("{\"repo\":\"rk\",\"test_binary_seconds\":{\"a/integration\":712}}\n{\"repo\":\"other\",\"crate_seconds\":{\"a\":890}}"))["a"]; cost != 712 {
+	if cost := campaignCosts("rk", "c", []byte("{\"repo\":\"rk\",\"test_binary_seconds\":{\"a/integration\":712}}\n{\"repo\":\"other\",\"crate_seconds\":{\"a\":890}}"))["a"]; cost != 712 {
 		t.Fatal(cost)
 	}
 }
@@ -91,8 +91,21 @@ func TestStage0CampaignForecast(t *testing.T) {
 	raw := []byte(`{"repo":"rk","crate_seconds":{"a":41},"test_binary_seconds":{"a/unit":25,"a/integration":35},"test_seconds":{"a cargo test":75}}
 {"repo":"rk","crate_seconds":{"a":5},"test_binary_seconds":{"a/one":60}}
 {"repo":"rk","crate_seconds":{"b":11},"test_binary_seconds":{"b/one":12,"b/two":13}}`)
-	costs := campaignCosts("rk", raw)
+	costs := campaignCosts("rk", "c", raw)
 	if costs["a"] != 116 || costs["b"] != 36 {
 		t.Fatal(costs)
+	}
+}
+
+func TestStage0CampaignCapHistory(t *testing.T) {
+	ids := []string{"a", "b", "c", "d", "e"}
+	raw := []byte(`{"repo":"rk","commit":"c","status":"fail","worked_seconds":590,"workspaces":"a b c d e"}`)
+	if len(campaignGroups(ids, campaignCosts("rk", "other", raw))) != 1 {
+		t.Fatal("different revision forced a split")
+	}
+	for _, group := range campaignGroups(ids, campaignCosts("rk", "c", raw)) {
+		if len(group) > 2 {
+			t.Fatal("repeated an exhausted group", group)
+		}
 	}
 }

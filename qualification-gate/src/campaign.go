@@ -11,14 +11,27 @@ import (
 	"time"
 )
 
+const campaignBudget = buildCapS - 140
+
 // Estimates affect packing only. Each child is a normal, separately recorded
 // build. It competes for its own FIFO ticket and enforces its own work cap.
-func campaignCosts(repo string, ledger []byte) map[string]float64 {
+func campaignCosts(repo, sha string, ledger []byte) map[string]float64 {
 	costs := map[string]float64{}
 	for _, line := range splitLines(string(ledger)) {
 		var row M
 		if json.Unmarshal([]byte(line), &row) != nil || str(row, "repo") != repo {
 			continue
+		}
+		// Never retry automatically. If a caller explicitly resumes after a
+		// cap failure, fit at most half that group into any single request.
+		if seconds, _ := num(row, "worked_seconds"); str(row, "status") == "fail" && str(row, "commit") == sha && seconds >= buildCapS {
+			members := strings.Fields(str(row, "workspaces"))
+			if len(members) > 1 {
+				floor := max(90, float64(campaignBudget)/float64(len(members)/2))
+				for _, id := range members {
+					costs[id] = max(costs[id], floor)
+				}
+			}
 		}
 		// Step times and their binaries overlap. Use the larger test estimate.
 		sums := map[string][3]float64{}
@@ -51,7 +64,7 @@ func campaignGroups(ids []string, costs map[string]float64) [][]string {
 		if cost == 0 {
 			cost = 90
 		}
-		if len(groups) == 0 || used+cost > buildCapS-140 {
+		if len(groups) == 0 || used+cost > campaignBudget {
 			groups = append(groups, nil)
 			used = 0
 		}
@@ -171,8 +184,11 @@ func cmdCampaign(args []string) int {
 		return refused(a, err)
 	}
 	for _, ws := range selected {
+		if ws.Kind == "node" && len(ws.Inputs) == 0 && len(ws.Build) > 0 {
+			continue
+		}
 		if jointName(ws) == "" || !ws.HostTarget {
-			eprint("campaign requires a native package recipe: " + ws.ID)
+			eprint("campaign requires a native Cargo recipe or standalone Node workspace: " + ws.ID)
 			return exitUsage
 		}
 	}
@@ -209,7 +225,13 @@ func cmdCampaign(args []string) int {
 	if err != nil && !os.IsNotExist(err) {
 		eprint("campaign: cannot read timing history, using default estimates: " + err.Error())
 	}
-	code := runCampaign(ids, campaignCosts(r.repo, raw), unchanged, pending, build)
+	costs := campaignCosts(r.repo, r.sha, raw)
+	for _, ws := range selected {
+		if ws.Kind == "node" {
+			costs[ws.ID] = buildCapS
+		} // isolate its setup & recipe
+	}
+	code := runCampaign(ids, costs, unchanged, pending, build)
 	if code == exitOK {
 		fmt.Printf("campaign passed: %d workspaces at %s\n", len(ids), r.sha)
 	}

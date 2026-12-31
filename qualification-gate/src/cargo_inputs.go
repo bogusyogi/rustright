@@ -78,7 +78,7 @@ func inspectRoot(files map[string]bool, read func(string) string) *rootInputs {
 			pkg, _ := member["package"].(map[string]any)
 			lib, _ := member["lib"].(map[string]any)
 			dir := path.Dir(file)
-			if err != nil || pkg == nil || member["workspace"] != nil || pkg["build"] != nil || files[dir+"/build.rs"] || lib["proc-macro"] != nil || lib["proc_macro"] != nil {
+			if err != nil || pkg == nil || member["workspace"] != nil || pkg["build"] != nil || files[dir+"/build.rs"] || lib["proc-macro"] != nil || lib["proc_macro"] != nil || lib["crate-type"] != nil || lib["crate_type"] != nil {
 				root.opaque = append(root.opaque, file)
 				continue
 			}
@@ -96,7 +96,7 @@ func inspectRoot(files map[string]bool, read func(string) string) *rootInputs {
 			for dir != "." && dir != "/" && !files[dir+"/Cargo.toml"] {
 				dir = path.Dir(dir)
 			}
-			if !root.members[dir] {
+			if dir != "." && !root.members[dir] {
 				continue
 			}
 			// A source can include a manifest verbatim, even through concat!.

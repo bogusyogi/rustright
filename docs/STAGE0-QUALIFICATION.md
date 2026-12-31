@@ -61,3 +61,16 @@ separately. Keep CI dispatch, publishing and application builds separate.
   external dependencies pending qualification of their source inputs.
   Cargo.lock stays whole. Root performance on RightKit remains unproven.
 * No new release or dependency change follows from a passing fixture alone.
+
+## Original requests checked against the published Gate dry-run plans
+
+The Dell ledger records 39 Rust packages at RightKit 311e9a867c3f.
+The 94-workspace request at ee942c7116fd contains 93 Rust packages & one
+Node workspace, agent-ui-core. Keep its normal setup, build & tests in a
+separate request. No packaging or publishing. Both historical checkouts use
+parallel tests & resolver 3. Reading these plans establishes membership only.
+
+A failed request stops the campaign. On explicit resume, a recorded cap
+failure at this revision limits a new group to at most half the members of
+that failed group. A single workspace cannot be divided. Its owner must
+resolve an overlong individual command. No automatic retry or deadline reset.

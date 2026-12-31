@@ -48,6 +48,20 @@ func TestScopedCargoKeys(t *testing.T) {
 			t.Errorf("missed inherited alias under %s", section)
 		}
 	}
+	for _, field := range []string{"crate-type", "crate_type"} {
+		files["crates/b/Cargo.toml"] = inputMember + "[lib]\n" + field + "=['proc-macro']"
+		if key() != "" {
+			t.Fatal("narrowed procedural macro", field)
+		}
+	}
+	files["crates/b/Cargo.toml"] = inputMember + "[[bin]]\nname='shared'\npath='../../shared/main.rs'"
+	files["shared/main.rs"] = `const ROOT: &str = include_str!("../Cargo.toml");`
+	ws.Reads = append(ws.Reads, "shared")
+	if key() != "" {
+		t.Fatal("unscanned shared Rust source")
+	}
+	ws.Reads = ws.Reads[:len(ws.Reads)-1]
+	delete(files, "shared/main.rs")
 	files["crates/b/Cargo.toml"] = inputMember
 	ws.Reads = append(ws.Reads, "crates")
 	if key() != "" {

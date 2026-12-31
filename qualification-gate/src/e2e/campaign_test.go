@@ -19,15 +19,17 @@ func TestJourneyCampaign(t *testing.T) {
 	manifest := "[workspace]\nresolver = \"3\"\nmembers = [\"crates/*\"]\n" + release
 	j.write("Cargo.toml", manifest)
 	j.write("rust-toolchain.toml", pin)
-	j.write(".gate.toml", "parallel_tests = true\n")
+	j.write("ui/src.txt", "independent UI\n")
+	j.write(".gate.toml", "parallel_tests = true\n[workspace.ui]\ndir = 'ui'\nkind = 'node'\nbuild = ["+tomlString(stepCmd("pass"))+"]\ntests = ["+tomlString(stepCmd("pass"))+"]\n")
 	j.write(".gitignore", "target/\n")
 	for _, id := range []string{"campaign-a", "campaign-b"} {
 		j.write("crates/"+id+"/Cargo.toml", crate(id))
 		j.write("crates/"+id+"/src/lib.rs", "pub fn value() -> u32 {\n    1\n}\n\n#[test]\nfn works() {\n    assert_eq!(value(), 1);\n}\n")
 	}
 	cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
-	sha := j.commit("two independent packages")
-	args := []string{"campaign", "--commit", sha, "--workspace", "campaign-a", "--workspace", "campaign-b"}
+	sha := j.commit("two independent packages and a UI")
+	calls := cargoCalls(t, j.envBox)
+	args := []string{"campaign", "--commit", sha, "--workspace", "campaign-a", "--workspace", "ui", "--workspace", "campaign-b"}
 	history := filepath.Join(j.home, "logs", "builds.jsonl")
 	if err := os.MkdirAll(filepath.Dir(history), 0755); err != nil {
 		t.Fatal(err)
@@ -50,7 +52,7 @@ func TestJourneyCampaign(t *testing.T) {
 		busy := holder.start(holder.repo, "build", "--workspace", "ws")
 		busy.reaches("competitor owns the compiler", func() bool { return strings.Contains(j.noted(), "busy") })
 		r := j.start(j.repo, args...)
-		r.says("campaign request 1/2")
+		r.says("campaign request 1/3")
 		var child string
 		r.reaches("child in the compile queue", func() bool {
 			runs, _ := j.ask(0, "status", "--folder", j.repo)["waiting"].([]any)
@@ -88,20 +90,44 @@ func TestJourneyCampaign(t *testing.T) {
 		letGo(t, hold)
 		busy.passes("unrelated build")
 	})
-	j.step("two child receipts combine and a retry starts neither build", func(t *testing.T) {
+	j.step("mixed child receipts combine and a retry starts no build", func(t *testing.T) {
 		code, out, errOut := j.gateOnce(j.repo, args...)
-		if code != 0 || !strings.Contains(errOut, "campaign request 2/2") || !strings.Contains(out, "campaign passed: 2") {
-			t.Fatalf("two groups: %d %s %s", code, out, errOut)
+		if code != 0 || !strings.Contains(errOut, "campaign request 3/3") || !strings.Contains(out, "campaign passed: 3") {
+			t.Fatalf("three groups: %d %s %s", code, out, errOut)
 		}
-		doc := j.ask(0, "stored", "--commit", sha, "--to", "build", "--workspace", "campaign-a", "--workspace", "campaign-b")
-		for _, id := range []string{"campaign-a", "campaign-b"} {
+		doc := j.ask(0, "stored", "--commit", sha, "--to", "build", "--workspace", "campaign-a", "--workspace", "ui", "--workspace", "campaign-b")
+		for _, id := range []string{"campaign-a", "ui", "campaign-b"} {
 			if at(doc, "workspaces", id, "tests_status") != "pass" || at(doc, "workspaces", id, "build_status") != "pass" {
 				t.Fatalf("lost %s: %v", id, doc)
 			}
 		}
 		before := readText(t, history)
+		found := map[string]bool{}
+		for _, line := range strings.Split(before, "\n") {
+			var row map[string]any
+			if json.Unmarshal([]byte(line), &row) == nil && row["status"] == "pass" && row["commit"] == sha && row["repo"] == filepath.FromSlash(j.git("rev-parse", "--show-toplevel")) {
+				found[row["workspaces"].(string)] = true
+			}
+		}
+		if !found["ui"] || !found["campaign-a"] || !found["campaign-b"] {
+			t.Fatal("missing child history", found)
+		}
 		if code, out, errOut := j.gateOnce(j.repo, args...); code != 0 || strings.Contains(errOut, "campaign request") || readText(t, history) != before {
 			t.Fatalf("resume: %d %s %s", code, out, errOut)
+		}
+	})
+	j.step("unused registry declaration preserves native build steps", func(t *testing.T) {
+		j.write("Cargo.toml", manifest+"\n[workspace.dependencies]\nunused = \"1\"\n")
+		next := j.commit("unused root declaration")
+		old := readText(t, calls)
+		j.ask(0, "build", "--commit", next, "--workspace", "campaign-b")
+		now := strings.TrimPrefix(readText(t, calls), old)
+		if strings.Contains(now, "|build ") || strings.Contains(now, "|clippy ") || strings.Contains(now, "--no-run") {
+			t.Fatalf("unnecessary recompile after root edit: %s", now)
+		}
+		doc := j.ask(0, "stored", "--commit", next, "--to", "build", "--workspace", "campaign-b")
+		if doc["tests_status"] != "pass" || doc["commit"] != next {
+			t.Fatal("missing new test receipt", doc)
 		}
 	})
 }
