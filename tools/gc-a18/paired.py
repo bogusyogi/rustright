@@ -71,6 +71,7 @@ def collect(role):
     diagnostics += re.findall(r'Rust example produced an active finding|raw Rust example changed active evidence|fixed commit reprocessed managed source files|lost a retired QA command',logs)
     diagnostics += re.findall(r'ancestor comparison allocated [0-9 ]+times for [0-9]+ paths|marker scan allocated [0-9 ]+times for [0-9]+ ordinary lines|lost inferred test|lost workspace input|detector skipped|rem comment was counted|lost a sibling or retained a child',logs)
     diagnostics += re.findall(r'shared manifest added [0-9 ]+allocations for [0-9]+ paths|unselected inputs|transitive inputs|obsolete inputs|edited inputs',logs)
+    diagnostics += re.findall(r'(?m)shared_paths_test\.go:\d+: [\w .,;:\[\]"/=-]{1,170}',logs)
     evidence = dict(diagnostics=diagnostics, run=rid, bootstrap=version['commit'], commit=head, tree=git('rev-parse', 'HEAD:'+SRC), role=role,
                     source=os.environ['GATE_SOURCE' if role=='after' else 'GATE_'+role.upper()],
                     results=results, samples=samples, wall_s=elapsed, exit=done.returncode,
