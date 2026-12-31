@@ -431,13 +431,14 @@ func askedTree(tree map[string]string, name, cargoHome string) map[string]string
 		direct[id], tests[id] = direct[id] || mode == "direct", tests[id] || mode == "direct,dev"
 	}
 	for _, named := range []map[string]bool{direct, tests} {
+		roots := maps.Clone(named)
 		for again := true; again; {
 			again = false
 			for id, on := range maps.Clone(named) {
 				if !on {
 					continue
 				}
-				handed, known := handedOn(id, cargoHome)
+				handed, known := handedOn(id, cargoHome, roots[id])
 				if !known {
 					return tree
 				}
@@ -461,18 +462,26 @@ func askedTree(tree map[string]string, name, cargoHome string) map[string]string
 }
 
 var (
-	useOf      = regexp.MustCompile(`\b(pub\s+)?(?:use|extern\s+crate)\s+([^;]+);`)
-	rustWord   = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
-	handedOnBy sync.Map
+	// A type can escape through a return, public field or associated type
+	// without a pub use. Ignore function bodies. Include imported aliases.
+	exposedType = regexp.MustCompile(`(?:\bpub\s+|->|\btype\s+\w+\s*=|\bimpl\s+)[^;{}]+`)
+	useOf       = regexp.MustCompile(`\b(pub\s+)?(?:use|extern\s+crate)\s+([^;]+);`)
+	rustWord    = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+	handedOnBy  sync.Map
 )
 
 // handedOn names what a library gives its users of others, from its source; known is false when that is not on this machine. A name
 // may stand for a renamed dependency (package = "...") or for what a private use brought in.
-func handedOn(id, cargoHome string) (crates []string, known bool) {
+func handedOn(id, cargoHome string, signatures bool) (crates []string, known bool) {
 	if strings.HasSuffix(id, " (proc-macro)") {
 		return nil, true // its users get macros alone
 	}
-	if kept, ok := handedOnBy.Load(id); ok {
+	// Only roots contribute signatures. Re-exports remain transitive.
+	key := struct {
+		id, home   string
+		signatures bool
+	}{id, cargoHome, signatures}
+	if kept, ok := handedOnBy.Load(key); ok {
 		return kept.([]string), true
 	}
 	name, version, _ := strings.Cut(id, " v")
@@ -488,6 +497,13 @@ func handedOn(id, cargoHome string) (crates []string, known bool) {
 	renamed, ok := renamedDependencies(dirs[0])
 	public, private := map[string]bool{}, [][]string{}
 	if !ok || rustText(dirs[0], func(text string) {
+		if signatures {
+			for _, item := range exposedType.FindAllString(text, -1) {
+				for _, word := range rustWord.FindAllString(item, -1) {
+					public[word] = true
+				}
+			}
+		}
 		for _, m := range useOf.FindAllStringSubmatch(text, -1) {
 			words := rustWord.FindAllString(m[2], -1)
 			switch {
@@ -513,7 +529,7 @@ func handedOn(id, cargoHome string) (crates []string, known bool) {
 	for word := range public {
 		crates = append(crates, cmp.Or(renamed[word], word))
 	}
-	handedOnBy.Store(id, crates)
+	handedOnBy.Store(key, crates)
 	return crates, true
 }
 
