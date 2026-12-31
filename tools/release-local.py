@@ -129,6 +129,8 @@ def main():
     gate = verify_gate(a.mac_gate, a.mac_gate_sha256)
     rr_home, rk_home = Path(a.mac_rustright_home), Path(a.mac_rightkit_home)
     checkout(ROOT, a.sha)
+    # A linked local receipt cannot substitute for the hosted Rust journeys.
+    subprocess.run([sys.executable, "-B", str(ROOT / "tools/qualification/hosted.py"), a.sha], check=True)
     settings_sha = release_settings(ROOT / "right-direct.json")
     checkout(RIGHTKIT, a.rightkit)
     require(git(ROOT, "branch", "--show-current") == "main"

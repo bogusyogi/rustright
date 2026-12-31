@@ -76,7 +76,7 @@ jobs:
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
           git rev-parse HEAD; go version; rustc -vV; node --version; pnpm --version
       - name: Verify qualification partition
-        run: python tools/qualification/test_shard.py
+        run: python -B tools/qualification/test_shard.py && python -B tools/qualification/test_hosted.py
       - name: Verify published Gate & run the selected scope
         env:
           LANE: ${{ matrix.lane }}

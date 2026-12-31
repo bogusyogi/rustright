@@ -5,7 +5,15 @@ Gate releases are GitHub releases on `bogusyogi/rustright`. The version in
 
 ## Local release
 
-1. Qualify the exact clean commit on Mac and Dell with Gate. Build and test
+1. Run `gate remote . --commit <GATE_SHA>` on the pushed release commit first.
+   Each hosted machine uses its own fixed Cargo folder & compile lane. Linux,
+   macOS & Windows run every applicable journey, with whole tests distributed
+   across jobs capped at ten minutes. A missing test, skipped test, failed shard,
+   stale artifact or different tree blocks qualification. Re-run hosted
+   qualification if its artifacts expire.
+   Then qualify the exact clean commit on Mac & Dell with Gate. Local
+   qualification runs vet, unit tests & machine checks, then validates the
+   hosted run via GitHub CLI. The release driver verifies it again. Build and test
    RightKit's `r2-upload-go` on both machines at the same clean RightKit commit.
    Use the verified Gate executable and the Gate home for each repository on
    each machine. A qualified pilot can run in place without installation.
