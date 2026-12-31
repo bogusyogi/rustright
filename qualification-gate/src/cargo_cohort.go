@@ -418,8 +418,8 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 				return groups
 			}
 			// The library is asked with what production code asks for, the tests with that and what tests ask for.
-			library := &aloneCheck{features: features, target: "--lib", groups: alike(libraries, productionTrees(asked)), passed: map[string]bool{}}
-			testing := &aloneCheck{features: features, target: "--tests", groups: alike(testers, asked), passed: map[string]bool{}}
+			library := &aloneCheck{features: features, target: "--lib", groups: alike(libraries, productionTrees(asked)), passed: map[string]bool{}, failed: map[string]string{}}
+			testing := &aloneCheck{features: features, target: "--tests", groups: alike(testers, asked), passed: map[string]bool{}, failed: map[string]string{}}
 			scope, steps := digestOf(names), map[string]*jointCargo{}
 			share := func(steps map[string]*jointCargo, name, cmd string, guard *aloneCheck) *jointCargo {
 				if steps[cmd] == nil {
@@ -732,13 +732,14 @@ func productionTrees(trees []map[string]string) []map[string]string {
 }
 
 // aloneCheck asks of the crates that the joint build gives other features whether each compiles with its own: a type check of the
-// library, or of the tests, which generates no code. Only what passes takes the joint result; the others run their own command (L349).
+// library or tests. A failure already has the diagnostic for that feature selection (L349).
 type aloneCheck struct {
 	features cargoFeatures
 	target   string
 	groups   [][]string
 	ran      bool
 	passed   map[string]bool
+	failed   map[string]string
 }
 
 func (a *aloneCheck) allows(name, cwd string, env Env, dir string, limit float64) (ok bool, seconds float64) {
@@ -755,7 +756,10 @@ func (a *aloneCheck) allows(name, cwd string, env Env, dir string, limit float64
 		}
 		made, broken := cargoMade(readText(log), cwd, a.target == "--tests")
 		for _, one := range names {
-			a.passed[one] = code == 0 || made[one] && !broken[one]
+			a.passed[one] = code == 0 || len(broken) > 0 && made[one] && !broken[one]
+			if !a.passed[one] {
+				a.failed[one] = log
+			}
 		}
 	}
 	a.ran = true
@@ -873,7 +877,11 @@ func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit f
 	if src := b.logs[name]; src != "" {
 		ok, took := b.alone.allows(name, cwd, env, filepath.Dir(logPath), limit-seconds)
 		if seconds += took; !ok {
-			return 0, seconds, false, false, false
+			if log := b.alone.failed[name]; log != "" {
+				_ = os.WriteFile(logPath, []byte("failed feature verification in "+log+"\n"+readText(log)), 0o644)
+				return 101, seconds, false, true, false
+			}
+			return 124, seconds, true, true, false
 		}
 		if strings.Contains(cmd, " --no-run") {
 			if err := copyFile(src, logPath); err != nil {
