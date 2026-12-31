@@ -17,13 +17,13 @@ WORKFLOW = 'bogusyogi/rustright/.github/workflows/consolidated-gate-qualificatio
 REFERENCE = json.loads((HERE / 'retained-0.6.45.json').read_text())
 
 
-def hosted():
+def hosted(revision=None):
     e = os.environ
     require(e.get('GITHUB_ACTIONS') == 'true' and e.get('RUNNER_ENVIRONMENT') == 'github-hosted'
             and e.get('GITHUB_REPOSITORY') == 'bogusyogi/rustright'
             and e.get('GITHUB_WORKFLOW_REF', '').startswith(WORKFLOW)
             and Path(e['GITHUB_WORKSPACE']).resolve() == ROOT and e['GITHUB_RUN_ATTEMPT'] == '1'
-            and e['GITHUB_SHA'] == e['GATE_COMMIT'] == git(ROOT, 'rev-parse', 'HEAD')
+            and e['GITHUB_SHA'] == (revision or e['GATE_COMMIT']) == git(ROOT, 'rev-parse', 'HEAD')
             and e['EXPECTED_TREE'] == git(ROOT, 'rev-parse', 'HEAD^{tree}'),
             'RustRight builds and tests only in hosted CI. Use gate remote.')
     return dict(revision=e['GITHUB_SHA'], tree=e['EXPECTED_TREE'], run=e['GITHUB_RUN_ID'],
@@ -63,12 +63,13 @@ def build():
         binary_target(out / 'gate', target, stamp['revision'])
         def go(*args):
             subprocess.run(['go', *args], cwd=src, env=env, check=True)
-        go('vet', './...')
+        go('vet', '-tags=gate_hosted', './...')
         for name, package in [('unit', '.'), ('discover', './internal/discover'), ('journeys', './e2e')]:
-            go('test', '-c', '-buildvcs=false', '-o', out / name, package)
+            go('test', '-tags=gate_hosted', '-c', '-buildvcs=false', '-o', out / name, package)
         for name, flags in [('fixture', ''), ('alternate', ' -X main.version=9.9.9')]:
-            go('build', '-buildvcs=false', '-ldflags', '-X main.reposRoot=any' + flags,
+            go('build', '-tags=gate_hosted', '-buildvcs=false', '-ldflags', '-X main.reposRoot=any' + flags,
                '-o', out / name, '.')
+        go('build', '-buildvcs=false', '-tags=gate_hosted,gate_rooted_fixture', '-o', out / 'rooted', '.')
         priority = 'windows' if goos == 'windows' else 'unix'
         go('build', '-buildvcs=false', '-o', out / 'teststep', 'e2e/testdata/teststep/main.go',
            f'e2e/testdata/teststep/priority_{priority}.go')
@@ -86,14 +87,14 @@ def unpack(path, expected, dest, release_only=False):
         target = expected['target']
         require(stamp['retained'] == REFERENCE['sha256'][target], 'Wrong retained binary')
         files = stamp['files']
-        require(set(files) == {'gate', 'unit', 'discover', 'journeys', 'fixture', 'alternate', 'teststep'}
+        require(set(files) == {'gate', 'unit', 'discover', 'journeys', 'fixture', 'alternate', 'rooted', 'teststep'}
                 and sorted(z.namelist()) == sorted([*files, 'manifest.json']), 'Unexpected bundle inventory')
         suffix = '.exe' if target.startswith('windows') else ''
         for name in files:
             if release_only and name != 'gate':
                 continue
             relative = {'fixture': 'helpers/gate', 'alternate': 'helpers/gate-alt',
-                        'teststep': 'helpers/teststep'}.get(name, name)
+                        'rooted': 'helpers/gate-rooted', 'teststep': 'helpers/teststep'}.get(name, name)
             p = dest / (relative + suffix)
             p.parent.mkdir(parents=True, exist_ok=True)
             with z.open(name) as source, p.open('xb') as out:

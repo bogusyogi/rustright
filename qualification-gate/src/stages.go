@@ -446,6 +446,9 @@ func cmdCheck(a *parsed) int {
 	if err != nil {
 		return refused(a, err)
 	}
+	if err := selfWork(run.repo); err != nil {
+		return refused(a, err)
+	}
 	if _, err := sharedRoot(); err != nil {
 		return refused(a, refusal{err.Error()})
 	}

@@ -18,6 +18,7 @@ def main():
         version = json.loads(subprocess.check_output([product, 'version', '--json']))
         require(version['commit'] == stamp['revision'] and version['status'] == 'complete',
                 'Wrong native product')
+        (tmp / 'product-version').write_text(version['version'], encoding='utf8')
         return
     env = dict(os.environ, GATE_E2E_BINS=str(folder / 'helpers'))
     pattern = env.get('GATE_QUALIFICATION_PATTERN')

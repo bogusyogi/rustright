@@ -56,12 +56,6 @@ func TestMain(m *testing.M) {
 		kept = append([]string{filepath.Join(filepath.Dir(filepath.Dir(found)), "mingw64", "bin")}, kept...)
 	}
 	sweepLeftPrograms()
-	binDir, err := os.MkdirTemp("", "gate-e2e-bins-")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "mkdtemp:", err)
-		os.Exit(2)
-	}
-	_ = os.WriteFile(filepath.Join(binDir, "owner"), []byte(strconv.Itoa(os.Getpid())), 0o644)
 	// The notices of a test's gate stay off Adrian's screen: one of a pretend project reached it (22 December 2026).
 	quiet, err := os.MkdirTemp("", "gate-e2e-bins-")
 	if err == nil {
@@ -77,54 +71,16 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("PATH", strings.Join(append([]string{quiet}, kept...), string(os.PathListSeparator)))
 
-	srcDir, err := filepath.Abs("..")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "abs:", err)
+	shared := os.Getenv("GATE_E2E_BINS")
+	if shared == "" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("GITHUB_REPOSITORY") != "bogusyogi/rustright" {
+		fmt.Fprintln(os.Stderr, "Gate journeys require the hosted Linux build. Use gate remote")
 		os.Exit(2)
 	}
-	build := func(out string, dir string, args ...string) {
-		cmdArgs := append([]string{"build", "-trimpath"}, args...)
-		cmdArgs = append(cmdArgs, "-o", out)
-		if dir == srcDir {
-			cmdArgs = append(cmdArgs, ".")
-		} else {
-			system := "unix"
-			if runtime.GOOS == "windows" {
-				system = "windows"
-			}
-			cmdArgs = append(cmdArgs, filepath.Join("testdata", "teststep", "main.go"), filepath.Join("testdata", "teststep", "priority_"+system+".go"))
-		}
-		c := fixtureCommand("go", cmdArgs...)
-		c.Dir = dir
-		c.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false")
-		if raw, err := c.CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "build %s failed: %v\n%s\n", out, err, raw)
-			_ = os.RemoveAll(binDir)
-			os.Exit(2)
-		}
-	}
-	gateBin = filepath.Join(binDir, "gate"+exeExt)
-	gateAltBin = filepath.Join(binDir, "gate-alt"+exeExt)
-	testStepBin = filepath.Join(binDir, "teststep"+exeExt)
-	if shared := os.Getenv("GATE_E2E_BINS"); shared != "" { // built once by `selfcheck e2e-local` for its parts
-		_ = os.RemoveAll(binDir)
-		binDir = ""
-		gateBin, gateAltBin = filepath.Join(shared, "gate"+exeExt), filepath.Join(shared, "gate-alt"+exeExt)
-		testStepBin = filepath.Join(shared, "teststep"+exeExt)
-	} else {
-		wd, _ := os.Getwd()
-		build(gateBin, srcDir, "-ldflags", "-X main.reposRoot=any")
-		build(gateAltBin, srcDir, "-ldflags", "-X main.version=9.9.9 -X main.reposRoot=any")
-		build(testStepBin, wd)
-	}
-
-	// os.Exit skips deferred calls: the programs are removed here, or every run leaves 13 MB behind (775 runs
-	// had left about 10 GB on the cloud machine, 11 December 2026).
+	gateBin = filepath.Join(shared, "gate"+exeExt)
+	gateAltBin = filepath.Join(shared, "gate-alt"+exeExt)
+	testStepBin = filepath.Join(shared, "teststep"+exeExt)
 	code := m.Run()
 	_ = os.RemoveAll(quiet)
-	if binDir != "" {
-		_ = os.RemoveAll(binDir)
-	}
 	os.Exit(code)
 }
 

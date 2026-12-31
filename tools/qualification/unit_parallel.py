@@ -164,6 +164,8 @@ def _check_results(output: str, expected: set[str]) -> None:
 
 
 def main(argv: list[str]) -> int:
+    from bundle import hosted
+    hosted(os.environ.get('EXPECTED_SHA'))
     if len(argv) < 2:
         print("usage: unit_parallel.py TEST_EXECUTABLE [args...]", file=sys.stderr)
         return 2

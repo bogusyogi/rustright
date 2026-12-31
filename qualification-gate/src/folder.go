@@ -36,8 +36,25 @@ func mainFolder(root string) string {
 // reposRoot is set in the tests' own programs as they are compiled: the folder their projects lie in, or "any". No variable, flag or setting names it.
 var reposRoot string
 
+// Recognize historical replay copies even when the original Git remote is gone.
+func selfWork(root string) error {
+	if _, err := os.Stat(filepath.Join(root, "qualification-gate", "src", "go.mod")); os.IsNotExist(err) {
+		return nil
+	}
+	const workflow = "bogusyogi/rustright/.github/workflows/consolidated-gate-qualification.yml@"
+	if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted" &&
+		os.Getenv("GITHUB_REPOSITORY") == "bogusyogi/rustright" && strings.HasPrefix(os.Getenv("GITHUB_WORKFLOW_REF"), workflow) &&
+		os.Getenv("GITHUB_WORKSPACE") != "" && realPath(os.Getenv("GITHUB_WORKSPACE")) == realPath(root) {
+		return nil
+	}
+	return refusal{"gate-ci-only: Gate builds, tests and replays run only on hosted CI. Use gate remote"}
+}
+
 // Only the canonical checkout on a desktop can build. Runners without the desktop root are exempt (24 December 2026).
 func notBuiltHere(root string) error {
+	if err := selfWork(root); err != nil {
+		return err
+	}
 	if _, err := sharedRoot(); err != nil {
 		return refusal{err.Error()}
 	}

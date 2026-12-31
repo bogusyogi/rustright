@@ -122,6 +122,9 @@ jobs:
           path: ${{ runner.temp }}/inputs
       - name: Verify qualification partition
         run: python -B tools/qualification/test_shard.py && python -B tools/qualification/test_hosted.py
+      - name: Verify the unit runner
+        if: matrix.os == 'ubuntu-latest' && matrix.lane == 'unit'
+        run: python -B tools/qualification/test_unit_parallel.py
       - name: Verify published Gate & run the selected scope
         env:
           LANE: ${{ matrix.lane }}
@@ -153,7 +156,12 @@ jobs:
         with:
           pattern: native-*
           path: products
+      - name: Give each attested subject a unique name
+        run: |
+          for dir in products/native-*; do
+            mv "$dir/bundle.zip" "products/${dir#products/native-}.zip"
+          done
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
-          subject-path: 'products/native-*/bundle.zip'
+          subject-path: 'products/*.zip'
           create-storage-record: false

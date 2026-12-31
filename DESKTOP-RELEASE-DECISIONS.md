@@ -2,6 +2,11 @@
 
 This is the local operating contract for RustRight agents. It records required behavior. Verify implementation against real targets before claiming qualification. Owner source [OD-05, OD-10 & OD-18](https://github.com/bogusyogi/orthic/blob/9bea8ba99760b4058928c607274fd7f4c16c84aa/OWNER-DECISIONS.md#L49), [E2E standard D1–D11](https://github.com/bogusyogi/rightkit/blob/main/docs/E2E-TESTING-STANDARD.md) & [control ADR](https://github.com/bogusyogi/rightkit/blob/main/docs/design/ADR-0005-one-control-service-in-every-app.md).
 
+Gate itself is CI-only (31 December 2026). Locally use compile-free preflight,
+`gate remote` & evidence verification. Never build, test, benchmark or replay
+Gate locally. Linux builds all targets. GitHub-hosted Linux, macOS & Windows
+test with fixtures. Signing uses the attested CI products.
+
 ## Gate boundary
 
 Keep a single Go Gate. Return the selected build and its verified inputs, exact stored hashes & complete test outcomes. Reject wrong-platform, missing, failed, pending, cancelled or stale results before reuse. Keep signing, packaging, QA evidence & publication in RightKit. Never reintroduce local cryptographic Gate receipts under OD-05. Do not rebuild to support QA or upload. Preserve diagnostics for redirected profiles, SSH & unavailable storage. No manual environment workaround is a qualification result.

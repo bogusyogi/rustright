@@ -8,12 +8,13 @@ import sys
 import time
 
 import shutil
-from bundle import ROOT, digest
+from bundle import ROOT, digest, hosted
 from release_evidence import stored
 from shard import inventory, partition, verify
 
 
 def main():
+    hosted(os.environ['EXPECTED_SHA'])
     gate, lane = Path(sys.argv[1]).resolve(), sys.argv[2]
     home = Path(os.environ['RUNNER_TEMP']) / 'qualify-home'
     env = dict(os.environ, GATE_HOME=str(home))
@@ -60,7 +61,12 @@ def main():
     report = dict(revision=revision, tree=env['EXPECTED_TREE'], lane=lane, wall_s=wall,
                   run=env['GITHUB_RUN_ID'], attempt=env['GITHUB_RUN_ATTEMPT'], target=target,
                   bundle=digest(home.parent / 'inputs/bundle.zip'))
-    if lane not in ('build', 'unit'):
+    report['version'] = (home.parent / 'product-version').read_text(encoding='utf8')
+    if lane == 'unit':
+        report['passed'] = len(re.findall(r'(?m)^--- PASS: ', logs))
+        if not report['passed']:
+            raise SystemExit('No unit tests passed')
+    else:
         report.update(verify(names, selected, logs))
         if any(v != 'PASS' for v in report['results_by_name'].values()):
             raise SystemExit('A journey failed or was skipped')

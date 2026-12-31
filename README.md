@@ -87,14 +87,23 @@ repository root). The crates of one Cargo workspace share its `Cargo.lock`, whic
 | `qualification-gate/src/e2e/` | Black-box Go E2E suite against real Git repos and real Cargo. |
 | `qualification-gate/ARCHITECTURE.md` | Four-stage architecture, step lists, capacity, and what the gate writes. |
 | `qualification-gate/V06-EVIDENCE.md` | Old (`0.5.0`) vs. new (`0.6.3`) comparison, four-stage contract, and verification evidence ledger. |
-| `RELEASING.md` | How a release is made: the local release is the default. |
+| `RELEASING.md` | Hosted builds & qualification, followed by signing & publication. |
 | `right-direct.json` | RightKit Go direct-release packaging and bootstrap contract. |
-| `tools/release-local.py` | Local Gate release driver using the RightKit Go release tools. |
+| `tools/release-local.py` | Sign & package verified CI products using RightKit. |
 
-## Build & Test From Source
+## Working on Gate
+
+Gate itself builds, tests & replays only on GitHub-hosted runners. From the
+checkout, use the installed release for compile-free preflight, then dispatch
+the pushed commit. Do not run local self-builds, tests, benchmarks or replays.
 
 ```sh
-cd qualification-gate/src
-go build -trimpath -o gate .
-go vet ./... && go test -count=1 . ./internal/...
+gate preflight . --commit HEAD --workspace qualification-gate-src
+# After pushing the preflighted commit
+gate remote . --commit "$(git rev-parse HEAD)"
+python3 -B tools/qualification/hosted.py "$(git rev-parse HEAD)"
 ```
+
+The last command only verifies hosted evidence. Linux builds all five targets
+& test programs. Linux, macOS & Windows run the native suites with fixtures.
+See [RELEASING.md](RELEASING.md) for the retained binary comparison & handoff.

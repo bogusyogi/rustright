@@ -715,6 +715,10 @@ func TestMain(m *testing.M) {
 		time.Sleep(took)
 		os.Exit(0)
 	}
+	if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("GITHUB_REPOSITORY") != "bogusyogi/rustright" {
+		fmt.Fprintln(os.Stderr, "Gate unit tests require hosted CI. Use gate remote")
+		os.Exit(2)
+	}
 	// These tests may themselves run as a step of a gate (the gate builds itself through the gate): a compile a
 	// test has refused on purpose is not a refusal in that step, and its lease and lane are not these tests'.
 	for _, name := range []string{"GATE_REFUSAL_WITNESS", "GATE_TRIPWIRE", "GATE_LANE", "GATE_TOKENS", "GATE_JOBS", "GATE_TARGET_DIR"} {

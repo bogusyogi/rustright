@@ -935,10 +935,12 @@ func TestJourneyOneFolderToBuildIn(t *testing.T) {
 	j := newJourney(t)
 	version, root := goToolchain(t), filepath.Join(j.tmp, "workspace")
 	bin := filepath.Join(j.tmp, "gate-rooted"+exeExt)
-	c := fixtureCommand("go", "build", "-trimpath", "-ldflags", "-X main.reposRoot="+root, "-o", bin, ".")
-	c.Dir, c.Env = "..", append(os.Environ(), "GOFLAGS=-buildvcs=false")
-	if raw, err := c.CombinedOutput(); err != nil {
-		t.Fatalf("a gate with a workspace of its own: %v\n%s", err, raw)
+	helper, err := os.ReadFile(filepath.Join(filepath.Dir(gateBin), "gate-rooted"+exeExt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, helper, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	j.bin = bin
 	copyOf := func(dir, origin string) *envBox { // each is a repository of its own, as a clone is
