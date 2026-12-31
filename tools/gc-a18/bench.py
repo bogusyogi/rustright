@@ -1,5 +1,5 @@
 """GC-A18 measurements. Only a Gate executable launches the project toolchain."""
-import argparse, collections, datetime, hashlib, json, os, platform, re, subprocess, sys, time
+import argparse, collections, datetime, hashlib, json, os, platform, re, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
@@ -89,6 +89,8 @@ def main():
     a=ap.parse_args()
     repo=a.repo.resolve();gate=a.gate.resolve();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
     case=load(HERE/(a.case+'.json'));sha=case['commit'];ws=case['workspaces']
+    if 'rightkit-ownership' not in ws or not set(case.get('tests_per_member',{})) <= set(ws):
+        raise SystemExit('Wrong probe roster')
     assert len(ws)==len(set(ws))=={'A':19,'B':18,'C':94}[a.case]
     def rev(key):return subprocess.check_output(['git','rev-parse',key],cwd=repo,text=True).strip()
     if rev('HEAD')!=sha:raise SystemExit('RightKit revision differs')
@@ -117,7 +119,8 @@ def main():
         print(json.dumps({k:v for k,v in x.items() if k not in ('steps','test_outcomes','verdicts','step_seconds')}),flush=True)
         with (out/'summary.md').open('a',encoding='utf8') as f:
             f.write('- '+x['name']+' '+x['status']+' · '+str(x['wall_s'])+'s wall · '+str(x.get('work_s','—'))+'s work · '+str(x.get('queue_s','—'))+'s queued\n')
-    def call(name,op,selectors):
+    def call(name,op,selectors,home=home):
+        env=dict(os.environ,GATE_HOME=str(home))
         prior=set((home/'runs').glob('*.json'))
         ledger=home/'logs'/'builds.jsonl';position=ledger.stat().st_size if ledger.exists() else 0
         args=[str(gate),op,str(repo),'--commit',sha]
@@ -126,7 +129,7 @@ def main():
         else:args+=['--json']
         print('Starting',name,len(selectors),flush=True)
         t=time.monotonic()
-        proc=subprocess.Popen(args,cwd=repo,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        proc=subprocess.Popen(args,cwd=repo,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         # Gate owns the 600 s work cap. Preserve cleanup & receipt time, plus
         # independent timing for prerequisite downloads and host provisioning.
         try:
@@ -134,14 +137,14 @@ def main():
         except subprocess.TimeoutExpired:
             for receipt in set((home/'runs').glob('*.json'))-prior:
                 if re.fullmatch(r'[0-9]+-[0-9a-f]+',receipt.stem):
-                    subprocess.run([str(gate),'cancel',receipt.stem],capture_output=True,timeout=15)
+                    subprocess.run([str(gate),'cancel',receipt.stem],env=env,capture_output=True,timeout=15)
             try:stdout,stderr=proc.communicate(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill(); stdout,stderr=proc.communicate()
         wall=round(time.monotonic()-t,3)
         try: doc=json.loads(stdout)
         except Exception: doc={}
-        x=dict(name=name,wall_s=wall,exit=proc.returncode,status=safe(doc.get('status','absent')))
+        x=dict(name=name,requested=selectors,wall_s=wall,exit=proc.returncode,status=safe(doc.get('status','absent')))
         if proc.returncode:
             for txt in [stderr.decode(errors='replace'),str(doc.get('reason','')),str(doc.get('error',''))]:
                 # Emit short diagnostic categories only.
@@ -189,6 +192,11 @@ def main():
             x['test_counts']=dict(collections.Counter(safe(r.get('status')) for r in (doc.get('test') or {}).get('outcomes',[])))
             x['failed_steps']={safe(k):[[safe(s.get('name')),safe(s.get('status'))] for s in v.get('steps',[]) if s.get('status') in ('fail','cancelled','timeout')] for k,v in spaces.items() if v.get('status')!='pass'}
             x['complete']=proc.returncode==0 and verified(doc,sha,origin,selectors,len(rs),x['matching_rows'],x.get('ledger'),case.get('tests_per_member'))
+            x['outside_work_s']=round(wall-x.get('work_s',wall)-x.get('queue_s',0),3)
+            if len(rs)!=1 or x['matching_rows']!=1:
+                x['receipt_error']='missing or ambiguous run or ledger row'
+            elif not x['complete'] and proc.returncode == 0:
+                x['receipt_error']='workspace, commit, tree, result or test key mismatch'
             x['test_receipt']=(doc.get('test') or {}).get('status')
             x['test_keys']=sum(bool(r.get('key')) for r in (doc.get('test') or {}).get('outcomes',[]))
             x['wall_under_600']=x['complete'] and wall<600
@@ -217,6 +225,9 @@ def main():
     if call('stored','stored',ws):return 1
     for i in range(a.repeat):
         if call('repeat-'+str(i+1),'build',ws):return 1
-    small=call('small','build',['rightkit-ownership'])
+    # keepEarlier joins prior workspaces for the same tree. Use a fresh
+    # receipt home for the subset, retaining only compiler intermediates.
+    small_home=Path(tempfile.mkdtemp(prefix='small-',dir=home.parent))
+    small=call('small','build',['rightkit-ownership'],small_home)
     return failure or small
 if __name__=='__main__':sys.exit(main())
