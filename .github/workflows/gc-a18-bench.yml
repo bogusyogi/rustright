@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · d72685e1 · first failed production & test compile, ownership, preflight costs"
+run-name: "GC-A18 · 224865ae · prove 4 production, test compile, selection & attribute failures"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -18,7 +18,7 @@ jobs:
       run:
         shell: bash
     env:
-      GATE_SOURCE: d72685e149d091a38d72fc248e6528356311e841
+      GATE_SOURCE: 224865ae2e8015d6ffa690d648337f60e7f9d8c8
       GATE_BEFORE: 7423bcac5e5bb35a787f53ade3825066ac92e1d5
       CASE: ${{ matrix.suite }}
       RK_GATE_VERSION: 0.6.44
