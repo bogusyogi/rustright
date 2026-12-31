@@ -104,14 +104,22 @@ func TestProfile129(t *testing.T) {
 	}
 	phase("planChecks", func() error { _, err := planChecks(root, head, run.cfg, run.asked, false); return err })
 	phase("planLint", func() error { _, err := planChecks(root, head, run.cfg, run.asked, true); return err })
-	phase("workspacePlans", func() error {
+	phase("workspaceContexts", func() error {
+		for _, w := range selected {
+			_ = run.cfg.workspaceContext(w)
+		}
+		return nil
+	})
+	planAll := func() error {
 		for _, w := range selected {
 			if _, err := workspacePlan(root, head, run.cfg, w, "build", true); err != nil {
 				return err
 			}
 		}
 		return nil
-	})
+	}
+	phase("workspacePlans", planAll)
+	phase("workspacePlansWarm", planAll)
 	phase("digest", func() error { _ = run.cfg.digest(); return nil })
 	phase("reread", func() error { _, _, err = readOnce(root, head)(); return err })
 }

@@ -9,7 +9,7 @@ SRC='qualification-gate/src'
 CASE=os.environ['CASE']
 GATE=os.environ['PUBLISHED_GATE']
 expected=['commitFiles','discoverPlan','parseConfig','openRun','select','planChecks',
-          'planLint','workspacePlans','digest','reread']
+          'planLint','workspaceContexts','workspacePlans','workspacePlansWarm','digest','reread']
 def git(*args):
     return subprocess.check_output(['git',*args],cwd=ROOT,text=True).strip()
 if os.environ.get('GITHUB_ACTIONS')!='true' or git('rev-parse','HEAD')!=os.environ['GITHUB_SHA'] or git('status','--porcelain'):
