@@ -57,6 +57,8 @@ def collect(role):
     samples = re.findall(r'(?m)\b((?:inventory lookups|plain-rust bytes|standard mode|workspace paths)=[\w= .-]+)', logs)
     diagnostics = re.findall(r'(?m)(?:[a-z_0-9]+\.go:\d+: (?:GC-A18: (?:failed [\w ]+|lint did not run once|failure was not retained)|workspace selection allocated \d+ times for \d+ files|nested tests attributed to the wrong owner)|[A-Za-z_]+\.go:\d+:\d+: (?:undefined: [\w.]+|declared and not used: \w+|cannot use \w+))', logs)
     diagnostics += re.findall(r'(?m)GC-A18: test compile diagnostic=\w+ blocked=\w+ member=[\w-]+ build=[\w-]+ aggregate=[\w-]+',logs)
+    diagnostics += re.findall(r'GC-A18 compile evidence: [a-z0-9 =]+',logs)
+    diagnostics += re.findall(r'GC-A18 stage: (?:error: |\$ cargo test )[A-Za-z0-9_ :.(),`=\\-]+',logs)
     evidence = dict(diagnostics=diagnostics, run=rid, bootstrap=version['commit'], commit=head, tree=git('rev-parse', 'HEAD:'+SRC), role=role,
                     source=os.environ['GATE_BEFORE' if role=='before' else 'GATE_SOURCE'],
                     results=results, samples=samples, wall_s=elapsed, exit=done.returncode,
