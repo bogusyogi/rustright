@@ -43,9 +43,20 @@ def main():
     if run.returncode:
         print(run.stderr.decode(errors='replace')[-1000:])
         print(logs[-1800:])
+        # A failed fixture can print a pretty-printed Gate answer. A source
+        # location ending in "{" alone loses the refusal that explains it.
+        # Limit continuation to diagnostic fields, never the entire object.
+        remaining = 0
         for line in logs.splitlines():
             if re.search(r'--- FAIL:|\.go:\d+:|panic:|timed out|^FAIL\b|^# \S+', line):
                 print(line.strip()[:350])
+                remaining = 12 if line.rstrip().endswith('{') else 0
+            elif remaining:
+                remaining -= 1
+                if line.strip() == '}':
+                    remaining = 0
+                elif re.match(r'\s*"(?:error|reason|status|conclusion)"\s*:', line):
+                    print('  ' + line.strip()[:350])
         raise SystemExit(run.returncode)
     if doc.get('build', {}).get('workspaces', {}).get(workspace, {}).get('status') != 'pass':
         raise SystemExit('Gate did not report a passing workspace')
