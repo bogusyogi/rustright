@@ -48,8 +48,8 @@ func TestJourneyGCA18FourMemberLint(t *testing.T) {
 				t.Errorf("H347: broken member %s got %q", name, status)
 			}
 		case "many_top":
-			log, _ := at(steps[0], "log").(string)
-			if status != "fail" || log == "" || !strings.Contains(readText(t, log), "blocked") || !strings.Contains(readText(t, log), j.ownCrate("many_bad")) {
+			tail, _ := at(steps[0], "tail").(string)
+			if status != "fail" || !strings.Contains(tail, "blocked") || !strings.Contains(tail, j.ownCrate("many_bad")) {
 				t.Errorf("H347: dependent lacks a blocked verdict: %v", steps)
 			}
 		default:
