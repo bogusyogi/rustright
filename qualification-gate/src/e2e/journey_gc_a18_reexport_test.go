@@ -9,6 +9,14 @@ import (
 // asked for by a crate that only names the re-exporting facade. The bad crate
 // therefore remains a test-compile failure even beside a good direct asker.
 func TestJourneyGCA18TransitiveReexportFeatureBoundary(t *testing.T) {
+	checkTransitiveAPI(t, false)
+}
+
+func TestJourneyGCA18RenamedReexport(t *testing.T) {
+	checkTransitiveAPI(t, true)
+}
+
+func checkTransitiveAPI(t *testing.T, rename bool) {
 	requireCargo(t)
 	j := newJourney(t)
 	base, facade := j.ownCrate("reexport_base"), j.ownCrate("reexport_facade")
@@ -16,8 +24,12 @@ func TestJourneyGCA18TransitiveReexportFeatureBoundary(t *testing.T) {
 
 	j.write("reexport_base/Cargo.toml", crate(base)+"\n[features]\nextra = []\n")
 	j.write("reexport_base/src/lib.rs", "pub fn regular() -> u32 {\n    1\n}\n#[cfg(feature = \"extra\")]\npub fn extra() -> u32 {\n    7\n}\n")
-	j.write("reexport_facade/Cargo.toml", crate(facade, base+" = { path = \"../reexport_base\" }\n"))
-	j.write("reexport_facade/src/lib.rs", "pub use "+base+"::*;\n")
+	importName, pkg := base, ""
+	if rename {
+		importName, pkg = "via_alias", "package = \""+base+"\", "
+	}
+	j.write("reexport_facade/Cargo.toml", crate(facade, importName+" = { "+pkg+"path = \"../reexport_base\" }"))
+	j.write("reexport_facade/src/lib.rs", "pub use "+importName+"::*;\n")
 	testUsing := func(pkg, id, dependency string) {
 		j.write(pkg+"/Cargo.toml", crate(id, dependency))
 		j.write(pkg+"/src/lib.rs", "#[test]\nfn sees_reexport() {\n    assert_eq!("+facade+"::extra(), 7);\n}\n")

@@ -23,6 +23,9 @@ func TestJourneyGCA18CfgAttrIgnoreRunsInIsolationAndJointly(t *testing.T) {
 	sha := j.commit("exercise cfg_attr ignored test in resolver-3 joint cohort")
 	check := func(t *testing.T, members ...string) {
 		t.Helper()
+		// A previously compiled isolated test binary would mask a bad joint
+		// selection. Share only the real machine's compiler cache.
+		j.env["GATE_HOME"] = t.TempDir()
 		args := []string{"build", "--commit", sha}
 		for _, name := range members {
 			args = append(args, "--workspace", name)
