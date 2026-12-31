@@ -123,7 +123,7 @@ func TestHostedRecoveryKeepsFirstReceiptRepairsSlotAndFollowsWatch(t *testing.T)
 func TestLatestSlotDistinguishesRequestsWithEqualProviderID(t *testing.T) {
 	t.Setenv("GATE_HOME", t.TempDir())
 	ensureHome()
-	ids := []string{newID(), newID()}
+	ids := []string{"00000000000000000001-eeeeee", "00000000000000000002-aaaaaa"}
 	for _, i := range []int{0, 1, 0} {
 		ci := M{"request_id": ids[i], "repo_key": "repo", "tree": "tree", "commit": "sha", "workflow_run_id": float64(42), "status": "completed", "conclusion": []string{"failure", "success"}[i]}
 		if err := restoreCISlot(ci); err != nil {
@@ -141,7 +141,7 @@ func TestDispatchRejectionIsDistinctFromLostAnswer(t *testing.T) {
 			t.Fatal("ambiguous response treated as terminal", ambiguous)
 		}
 	}
-	if !dispatchRejected("gh: Validation Failed (HTTP 422)") {
+	if !dispatchRejected("gh: Validation Failed (HTTP 422)") || !dispatchRejected(`{"message":"Invalid"}gh: Validation Failed (HTTP 422)`) {
 		t.Fatal("explicit refusal lost")
 	}
 	t.Setenv("GATE_HOME", t.TempDir())

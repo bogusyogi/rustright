@@ -106,7 +106,7 @@ func publishCompletionEvent(receiptPath string, receipt M) error {
 	}
 	path := completionEventFile(str(event, "request_id"))
 	lock := &OsLock{path: path + ".lock"}
-	if !lock.acquire() {
+	if !acquireSoon(lock) {
 		return fmt.Errorf("completion publication busy for %s", str(event, "request_id"))
 	}
 	defer lock.release()
@@ -150,7 +150,7 @@ func writeCompletionPending(requestID string, values M) error {
 	}
 	path := completionPendingFile(requestID)
 	lock := &OsLock{path: path + ".lock"}
-	if !lock.acquire() {
+	if !acquireSoon(lock) {
 		return fmt.Errorf("pending state busy for %s", requestID)
 	}
 	defer lock.release()
@@ -211,7 +211,7 @@ func retainHosted(ci M) error {
 	id := str(ci, "request_id")
 	path := p("events", "receipts", id+".json")
 	lock := &OsLock{path: path + ".lock"}
-	if !lock.acquire() {
+	if !acquireSoon(lock) {
 		return fmt.Errorf("receipt busy for %s", id)
 	}
 	defer lock.release()
@@ -240,7 +240,7 @@ func restoreCISlot(ci M) error {
 	}
 	slot := resultFile(repo, tree, "ci-"+commit)
 	lock := &OsLock{path: slot + ".lock"}
-	if !lock.acquire() {
+	if !acquireSoon(lock) {
 		return fmt.Errorf("CI slot busy")
 	}
 	defer lock.release()
@@ -263,7 +263,7 @@ type notificationError struct{ error }
 // Only an explicit client rejection from gh proves this dispatch was refused.
 // An interrupted command, server error or malformed reply remains unresolved.
 func dispatchRejected(answer string) bool {
-	return regexp.MustCompile(`(?m)^gh: (?:[^\r\n]*\(HTTP (?:400|401|403|404|405|422|429)\)|HTTP (?:400|401|403|404|405|422|429))\s*$`).MatchString(answer)
+	return regexp.MustCompile(`(?m)(?:^|\})gh: (?:[^\r\n]*\(HTTP (?:400|401|403|404|405|422|429)\)|HTTP (?:400|401|403|404|405|422|429))\s*$`).MatchString(answer)
 }
 
 func refusedDispatch(sent, pending M, why string) (int, M) {
