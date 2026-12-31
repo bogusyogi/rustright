@@ -790,7 +790,8 @@ func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit f
 		testing := strings.Contains(joint, " --no-run")
 		parent, staging := filepath.Dir(env["CARGO_TARGET_DIR"]), ""
 		if testing {
-			joint += " --keep-going"
+			// A shared failure needs plain JSON diagnostics mapped to its package.
+			joint = strings.Replace(joint, messageFormat, "--message-format=json", 1) + " --keep-going"
 		} else if strings.HasPrefix(joint, "cargo build ") {
 			joint += " --message-format=json --keep-going"
 			var err error
