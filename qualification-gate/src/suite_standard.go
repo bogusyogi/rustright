@@ -331,7 +331,7 @@ func suiteRetired(files map[string]bool, read func(string) string, say func(stri
 		}
 		re := either(path.Ext(file) == ".rs", suiteOldRust, suiteOldCommand)
 		if (base == ".gate.toml" || re == suiteOldRust || suiteScript(file)) && stdCode(read(file), re) {
-			for _, line := range strings.Split(read(file), "\n") {
+			for line := range strings.SplitSeq(codeSource(read(file), re), "\n") {
 				if stdCode(line, re) {
 					commands = append(commands, strings.TrimSpace(line))
 				}

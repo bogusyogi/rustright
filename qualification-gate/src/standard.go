@@ -71,7 +71,7 @@ func ownedStep(node any) string {
 }
 
 // standardRulesID is in the row's cache key: raise it when a rule changes what passes.
-const standardRulesID = "gate-standard/8"
+const standardRulesID = "gate-standard/9"
 
 var stdIncludeCall = regexp.MustCompile(`\binclude!\s*\(([^)]*)\)`)
 
@@ -385,6 +385,37 @@ func stdProfiles(text string) map[string][]string {
 	return found
 }
 
+// Keep evidence for existing lines byte-for-byte. A Rust attribute on its own
+// line in a raw example is data, even when another line in the file is live.
+var rustQuoted = regexp.MustCompile(`(?s)//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\b(?:b|c)?r(#*)"`)
+var exampleAttr = regexp.MustCompile(`\n[ \t]*#!?\[[^\n]*`)
+
+func codeSource(text string, re *regexp.Regexp) string {
+	if re != suiteOldRust || !strings.Contains(text, "\n") || !strings.Contains(text, "#[") && !strings.Contains(text, "#![") {
+		return text
+	}
+	var out strings.Builder
+	for start := 0; ; {
+		m := rustQuoted.FindStringSubmatchIndex(text[start:])
+		if m == nil {
+			return out.String() + text
+		}
+		hash := start + m[2]
+		start += m[1]
+		if m[2] < 0 {
+			continue
+		}
+		body, rest, ok := strings.Cut(text[start:], `"`+text[hash:start-1])
+		if !ok {
+			return out.String() + text
+		}
+		out.WriteString(text[:start])
+		out.WriteString(exampleAttr.ReplaceAllString(body, "\n"))
+		out.WriteString(text[start+len(body) : len(text)-len(rest)])
+		text, start = rest, 0
+	}
+}
+
 // stdCode says whether a line of code, not a comment, matches: a comment or a detector's message is no lookup.
 func stdCode(text string, re *regexp.Regexp) bool {
 	// Removing the stock diagnostic below can join two partial tokens.
@@ -393,7 +424,7 @@ func stdCode(text string, re *regexp.Regexp) bool {
 		return false
 	}
 	inBlock := false
-	for line := range strings.SplitSeq(text, "\n") {
+	for line := range strings.SplitSeq(codeSource(text, re), "\n") {
 		code := strings.TrimSpace(line)
 		for inBlock || strings.HasPrefix(code, "/*") {
 			if !inBlock {
@@ -932,26 +963,15 @@ func keptQ1File(rel string) bool {
 	return false
 }
 
-// q1LinesAt returns the set of Q1 finding lines (from suiteStandard, which calls suiteRetired
-// internally) present in the given files. It returns all Q1 lines regardless of whether their key
-// is in suiteLegacyBaseline — that check is done per-commit at the tip in standardRulesOnPlan.
-// Returns nil when the commit has the retired gate.json (fail-closed, same as standardRules).
+// History asks which Q1 lines existed. Only the tip checks their exact evidence.
 func q1LinesAt(read func(string) string, repoSlug string, files map[string]bool) map[string]bool {
-	if repoSlug == "" || repoSlug == "." {
+	if repoSlug == "" || repoSlug == "." || files[retiredConfig] {
 		return nil
 	}
-	if files[retiredConfig] { // retired gate.json: standardRules refuses this commit entirely
-		return nil
-	}
-	said := map[string]bool{}
 	result := map[string]bool{}
 	say := func(rule, format string, args ...any) {
-		line := rule + " " + fmt.Sprintf(format, args...)
-		if !said[line] {
-			said[line] = true
-			if strings.HasPrefix(line, "Q1 ") {
-				result[line] = true
-			}
+		if rule == "Q1" {
+			result["Q1 "+fmt.Sprintf(format, args...)] = true
 		}
 	}
 	var steps stdSteps
@@ -967,19 +987,18 @@ func q1LinesAt(read func(string) string, repoSlug string, files map[string]bool)
 	return result
 }
 
-// keptProcessCache memoizes standardKept results within one process invocation.
-// Key: repo + "|" + sha. Value: map[string]bool (may be nil for the fail-closed case).
-var keptProcessCache sync.Map
+var keptProcessCache, historyProcessCache sync.Map
 
-// historyProcessCache memoizes standardHistory results within one process invocation.
-// Key: repo + "|" + sha. Value: string.
-var historyProcessCache sync.Map
-
-func standardProcessKey(repo, sha string) string {
+func standardTrunk(repo string) string {
 	trunk := trunkOf(repo)
 	if trunk == "" {
 		trunk, _ = gitLine(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master^{commit}")
 	}
+	return trunk
+}
+
+func standardProcessKey(repo, sha string) string {
+	trunk := standardTrunk(repo)
 	head := ""
 	if !commitExists(repo, sha) {
 		head, _ = headOf(repo, 0)
@@ -987,14 +1006,7 @@ func standardProcessKey(repo, sha string) string {
 	return repo + "|" + trunk + "|" + head + "|" + sha
 }
 
-// standardKept is the Q1 findings, whatever their bytes, that origin/main and every commit after
-// it up to the asked one hold (the commit before, when nothing is after it). It is empty when
-// that history cannot be read whole: fail closed.
-//
-// Fast path: runs only suiteStandard+suiteRetired (the Q1 checks), never stdCode or P7-P9.
-// Memoizes by a digest of the blob hashes of Q1-relevant files so commits that touch no Q1 file
-// cost ~0 ms. Distinct digests are evaluated concurrently with a bounded worker pool.
-// Results are also cached at process level so repeated calls for the same (repo, trunk, sha) are O(0).
+// Only Q1 findings kept throughout the full history qualify. An unreadable commit fails closed.
 func standardKept(repo, sha string) map[string]bool {
 	key := standardProcessKey(repo, sha)
 	if v, ok := keptProcessCache.Load(key); ok {
@@ -1011,10 +1023,7 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 	if !commitExists(repo, sha) {
 		tip = "HEAD" // a tree of the files on disk lies on it
 	}
-	trunk := trunkOf(repo)
-	if trunk == "" {
-		trunk, _ = gitLine(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master^{commit}")
-	}
+	trunk := standardTrunk(repo)
 	shallow, err := gitLine(repo, "rev-parse", "--is-shallow-repository")
 	if trunk == "" || err != nil || shallow != "false" {
 		return nil
