@@ -63,10 +63,18 @@ def main():
     home = Path(os.environ['RUNNER_TEMP']) / 'history-home'
     revision = git('rev-parse', 'HEAD')
     env = dict(os.environ, GATE_HOME=str(home), GATE_QUALIFICATION_PATTERN='^('+'|'.join(selected)+')$')
+    options = {}
+    if sys.platform == 'win32':
+        # The native Git path uses long names. The runner can hand Go an
+        # 8.3 user alias instead. Keep aliases under test in H144 & H152.
+        temp = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+        env.update(TMP=str(temp), TEMP=str(temp))
+        # Priority witnesses start from a normal caller, as on the Dell.
+        options['creationflags'] = subprocess.NORMAL_PRIORITY_CLASS
     workspace = 'qualification-gate-history'
     start = time.monotonic()
     result = subprocess.run([gate, 'build', '.', '--commit', revision, '--workspace', workspace, '--json'],
-                            env=env, capture_output=True)
+                            env=env, capture_output=True, **options)
     wall = round(time.monotonic() - start, 3)
     logs = '\n'.join(p.read_text(encoding='utf8', errors='replace') for p in sorted((home/'jobs').glob('*/*.log')))
     rows = re.findall(r'(?m)^--- (PASS|FAIL|SKIP): (TestH\w+) \(', logs)

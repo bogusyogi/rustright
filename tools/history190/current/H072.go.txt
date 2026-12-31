@@ -1,0 +1,38 @@
+package e2e_test
+
+import (
+	"strings"
+	"testing"
+)
+
+// A missing plan used to trigger a refusal before either lint started.
+// Observe both failed lint commands & the absence of build commands.
+func TestH072(t *testing.T) {
+	for _, mode := range []string{"false", "true"} {
+		t.Run(mode, func(t *testing.T) {
+			j := newBox(t)
+			j.env["GITHUB_ACTIONS"] = mode
+			standardStub(j.write)
+			j.write("src.txt", "input\n")
+			member := func(id string) map[string]any {
+				return space(id, map[string]any{
+					"kind":  "cargo",
+					"b":     []string{j.note("lint-"+id) + " && " + stepCmd("fail", "1")},
+					"build": []string{j.note("build-" + id)},
+					"tests": []string{stepCmd("pass")},
+				})
+			}
+			j.writeConfig(planOf([]map[string]any{check("ok", stepCmd("pass"), "reads", []string{"src.txt"})}, member("a"), member("b")))
+			j.commit("two broken lint steps")
+			said := j.say(1, "build", "--workspace", "a", "--workspace", "b")
+			want, other := "nothing was compiled", "the failing workspaces were not built"
+			if mode == "true" {
+				want, other = other, want
+			}
+			if !strings.Contains(said, "lint errors in a, b: "+want) || strings.Contains(said, other) ||
+				strings.Contains(said, "went on after") || j.noted() != "lint-a,lint-b" {
+				t.Fatalf("H072: unexpected lint execution %q & result %s", j.noted(), said)
+			}
+		})
+	}
+}

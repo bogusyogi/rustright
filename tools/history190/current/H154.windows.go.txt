@@ -1,0 +1,41 @@
+//go:build windows
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// Keep the shell & Gate's compile launcher. Query the native class directly
+// so starting a PowerShell profile cannot consume the probe's full deadline.
+func TestH154(t *testing.T) {
+	if os.Getenv("RR_H154_CHILD") == "1" {
+		h, err := syscall.GetCurrentProcess()
+		if err != nil {
+			t.Fatal(err)
+		}
+		class, _, err := syscall.NewLazyDLL("kernel32.dll").NewProc("GetPriorityClass").Call(uintptr(h))
+		if class == 0 {
+			t.Fatal(err)
+		}
+		fmt.Printf("compile-priority=%x!\n", class)
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "priority.log")
+	env := stepEnv(nil).with("RR_H154_CHILD", "1", "GATE_LANE", "build", "GATE_KIND", "cargo")
+	code, _, late := runLogged("\""+exe+"\" -test.run=TestH154 -test.v", false, dir, env, log, 30)
+	raw := readText(log)
+	if code != 0 || late || !strings.Contains(raw, "compile-priority=20!") || strings.Contains(raw, "compile-priority=4000!") {
+		t.Fatalf("H154: want normal compile priority at launch, got %d timeout=%v %q", code, late, raw)
+	}
+}

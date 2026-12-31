@@ -113,11 +113,36 @@ def stage(cases, clean):
         if c['mode'] != 'go' or c['platform'] not in ('any',sys.platform):
             continue
         path = probe_file(FOLDER,c,'current')
-        # The removed cohort splitter is now tested at the boundary
-        # between a joint request and independent feature verification.
-        if c['id'] in {'H030', 'H031'}:
+        # Current adapters keep the historical inputs & digests immutable.
+        if c['id'] in {'H030', 'H031', 'H072', 'H076b'}:
             path = HERE / 'current' / (c['id'] + '.go.txt')
+        if c['id'] == 'H154' and sys.platform == 'win32':
+            path = HERE / 'current' / 'H154.windows.go.txt'
         content = path.read_bytes()
+        if c['id'] == 'H188a':
+            # The Windows native Path witness intentionally replaces the
+            # process path. Let testing restore it before the next witness.
+            marker = b'_ = os.Unsetenv("PATH")'
+            require(content.count(marker) == 1, 'H188a lost its environment reset')
+            content = content.replace(marker, b't.Setenv("PATH", os.Getenv("PATH"))\n\t' + marker)
+        if c['id'] == 'H152':
+            # Gate stores canonical directories. A hosted Windows temporary
+            # directory may use its 8.3 alias. Match the same directory and
+            # the exact process, including the second request for D.
+            old = b"""	aa, _ := filepath.Abs(a)
+	bb, _ := filepath.Abs(b)
+	return strings.EqualFold(filepath.Clean(aa), filepath.Clean(bb))"""
+            new = b"""	aa, errA := os.Stat(a)
+	bb, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(aa, bb)"""
+            require(content.count(old) == 1 and content.count(b'waitAsked(peers[') == 4,
+                    'H152 no longer contains the Windows queue observer')
+            content = content.replace(old, new).replace(
+                b'waitAsked := func(dir string)', b'waitAsked := func(dir string, cmd *exec.Cmd)').replace(
+                b'if same152(folder, dir) {', b'if rec["pid"] == float64(cmd.Process.Pid) && same152(folder, dir) {')
+            for peer in ['B', 'C', 'D']:
+                content = content.replace(f'waitAsked(peers["{peer}"])'.encode(),
+                                          f'waitAsked(peers["{peer}"], {peer.lower()}cmd)'.encode())
         if c['id'] == 'H074':
             # This witness simulates the LOCAL queue. Hosted jobs finish
             # independent work by design. Both paths run in journey_queue.

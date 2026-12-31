@@ -1,0 +1,75 @@
+package main
+
+import (
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func init() {
+	if filepath.Base(os.Args[0]) != "pulse.exe" && filepath.Base(os.Args[0]) != "pulse" {
+		return
+	}
+	if os.Getenv("H076B_CAPTURE") == "" {
+		return
+	}
+	data, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		os.Exit(2)
+	}
+	if os.WriteFile(os.Getenv("H076B_CAPTURE"), append([]byte(strings.Join(os.Args[1:], " ")+"\n"), data...), 0600) != nil {
+		os.Exit(3)
+	}
+	os.Exit(0)
+}
+
+func TestH076b(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	// Hosted Gate deliberately suppresses external Pulse calls. This witness
+	// exercises the helper routing with the local, non-hosted contract.
+	t.Setenv("GITHUB_ACTIONS", "")
+	ensureHome()
+	dir := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(dir, "pulse")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if err := os.WriteFile(binary, data, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("LOCALAPPDATA", dir)
+	if path, err := exec.LookPath("pulse"); err != nil || !strings.EqualFold(path, binary) {
+		t.Fatal("isolated helper not found")
+	}
+	trace := filepath.Join(dir, "capture")
+	t.Setenv("H076B_CAPTURE", trace)
+	cmd := exec.Command(binary, "control")
+	cmd.Stdin = strings.NewReader("control")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(trace); err != nil {
+		t.Fatal(err)
+	}
+	tellAdrian("H076b watchdog flag")
+	got, err := os.ReadFile(trace)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if string(got) != "chat send watchdog --stdin\nH076b watchdog flag" {
+		t.Fatalf("H076b: notification missing or misrouted %q", got)
+	}
+}
