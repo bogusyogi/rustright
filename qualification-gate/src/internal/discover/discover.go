@@ -281,10 +281,18 @@ func relative(from, to string) string {
 func collapse(reads []string) []string {
 	slices.Sort(reads)
 	var out []string
-	for _, r := range slices.Compact(reads) {
-		if r == "" || r == "." || slices.ContainsFunc(out, func(o string) bool { return strings.HasPrefix(r, o+"/") }) {
+	seen := make(map[string]bool, len(reads))
+next:
+	for _, r := range reads {
+		if r == "" || r == "." || seen[r] {
 			continue
 		}
+		for i := range r {
+			if r[i] == '/' && seen[r[:i]] {
+				continue next
+			}
+		}
+		seen[r] = true
 		out = append(out, r)
 	}
 	return out

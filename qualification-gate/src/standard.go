@@ -391,7 +391,7 @@ var rustQuoted = regexp.MustCompile(`(?s)//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\b
 var exampleAttr = regexp.MustCompile(`\n[ \t]*#!?\[[^\n]*`)
 
 func codeSource(text string, re *regexp.Regexp) string {
-	if re != suiteOldRust || !strings.Contains(text, "\n") || !strings.Contains(text, "#[") && !strings.Contains(text, "#![") {
+	if re != suiteOldRust || !strings.Contains(text, "\n") || !strings.Contains(text, "r#") && !strings.Contains(text, "r\"") || !strings.Contains(text, "#[") && !strings.Contains(text, "#![") {
 		return text
 	}
 	var out strings.Builder
@@ -419,8 +419,8 @@ func codeSource(text string, re *regexp.Regexp) string {
 // stdCode says whether a line of code, not a comment, matches: a comment or a detector's message is no lookup.
 func stdCode(text string, re *regexp.Regexp) bool {
 	// Removing the stock diagnostic below can join two partial tokens.
-	if re == stdTarget && !strings.Contains(text, "target") ||
-		re == suiteOldRust && !strings.Contains(text, "rightkit_") && !strings.Contains(text, "qa-native") && !strings.Contains(text, "hardcodes target/release") {
+	if re == stdTarget && !strings.Contains(text, "target/") && !strings.Contains(text, "target\\") ||
+		re == suiteOldRust && !strings.Contains(text, "rightkit_qa::") && !strings.Contains(text, "rightkit_control::pass") && !strings.Contains(text, "qa-native") && !strings.Contains(text, "hardcodes target/release") {
 		return false
 	}
 	inBlock := false
@@ -437,7 +437,7 @@ func stdCode(text string, re *regexp.Regexp) bool {
 			}
 		}
 		rustAttribute := re == suiteOldRust && (strings.HasPrefix(code, "#[") || strings.HasPrefix(code, "#!["))
-		if inBlock || strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") && !rustAttribute || strings.HasPrefix(code, "::") || strings.HasPrefix(strings.ToLower(code), "rem ") {
+		if inBlock || strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") && !rustAttribute || strings.HasPrefix(code, "::") || len(code) >= 4 && strings.EqualFold(code[:4], "rem ") {
 			continue
 		}
 		for _, name := range []string{"CARGO_TARGET_DIR", "GATE_TARGET_DIR"} {
@@ -1040,19 +1040,19 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 
 	// Limit both history walks. Each worker writes only its own index.
 	parallel := func(n int, visit func(int)) {
-		work := make(chan int)
+		var next atomic.Int64
 		var wg sync.WaitGroup
 		for range min(n, runtime.NumCPU(), 8) {
 			wg.Go(func() {
-				for i := range work {
+				for {
+					i := int(next.Add(1)) - 1
+					if i >= n {
+						break
+					}
 					visit(i)
 				}
 			})
 		}
-		for i := range n {
-			work <- i
-		}
-		close(work)
 		wg.Wait()
 	}
 	type commitInfo struct {
@@ -1112,9 +1112,7 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 
 var historyHasBranchKeys atomic.Bool
 
-// standardHistory is what of the history the standard's answer rests on, for its key: nothing unless a finding
-// claims the baseline, so the same files committed again keep their pass.
-// Results are cached at process level so repeated calls for the same (repo, sha) cost ~0 ms.
+// Only findings that rely on the baseline make history part of a pass key.
 func standardHistory(repo, sha string) string {
 	pureKey := ""
 	if isFixedObjectID(repo, sha) {
