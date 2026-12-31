@@ -91,6 +91,7 @@ type finder struct {
 	cfg     *gateConfig
 	used    map[string]bool
 	all     []string            // every committed file, sorted
+	paths   map[string][]string // Cargo path dependencies by manifest directory
 	sources map[string][]string // Rust files by owning manifest
 	names   map[string][]string // a crate's named files (named), once
 	apps    map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
@@ -122,7 +123,7 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		return texts[rel]
 	}
 	f := &finder{files: files, read: cached, cfg: cfg, dirs: map[string]bool{}, used: map[string]bool{}, all: sortedKeys(files),
-		names: map[string][]string{}}
+		names: map[string][]string{}, paths: map[string][]string{}}
 	for name := range files {
 		for d := path.Dir(name); d != "."; d = path.Dir(d) {
 			f.dirs[d] = true

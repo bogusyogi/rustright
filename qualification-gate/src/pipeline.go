@@ -343,18 +343,11 @@ func fileEvidence(root string, artifactRoots []string, outputs ...string) (M, er
 		}
 	}
 	// Read side by side: one by one an app's node_modules took 35 seconds on the Dell, before and after its lint (23 December 2026).
-	var next atomic.Int64
-	var readers sync.WaitGroup
-	for range min(runtime.NumCPU(), len(found)) {
-		readers.Go(func() {
-			for n := next.Add(1) - 1; n < int64(len(found)); n = next.Add(1) - 1 {
-				if one := found[n]; one.value == "" {
-					one.value = fileDigest(one.path)
-				}
-			}
-		})
-	}
-	readers.Wait()
+	parallelIndices(len(found), runtime.NumCPU(), func(i int) {
+		if one := found[i]; one.value == "" {
+			one.value = fileDigest(one.path)
+		}
+	})
 	files := M{}
 	for _, one := range found {
 		if one.value == "" {
@@ -363,6 +356,20 @@ func fileEvidence(root string, artifactRoots []string, outputs ...string) (M, er
 		files[one.rel] = one.value + either(one.mode.IsRegular(), ":"+one.mode.String(), "")
 	}
 	return files, nil
+}
+
+// Each index has one owner. The caller supplies the existing CPU or I/O limit.
+func parallelIndices(n, limit int, visit func(int)) {
+	var next atomic.Int64
+	var workers sync.WaitGroup
+	for range min(n, limit) {
+		workers.Go(func() {
+			for i := next.Add(1) - 1; i < int64(n); i = next.Add(1) - 1 {
+				visit(int(i))
+			}
+		})
+	}
+	workers.Wait()
 }
 
 func fileDigest(path string) string {

@@ -12,6 +12,23 @@ import (
 
 var toolConfigs = []string{"rust-toolchain.toml", "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml"}
 
+// Resolve a manifest once, including manifests shared transitively by many members.
+func (f *finder) cargoPaths(dir string) []string {
+	if paths, ok := f.paths[dir]; ok {
+		return paths
+	}
+	var paths []string
+	body := tomlText(f.read(path.Join(dir, "Cargo.toml")))
+	for _, m := range pathValue.FindAllStringSubmatch(body, -1) {
+		target := path.Join(dir, m[1])
+		if !strings.HasSuffix(m[1], ".rs") && target != ".." && !strings.HasPrefix(target, "../") && f.files[path.Join(target, "Cargo.toml")] {
+			paths = append(paths, target)
+		}
+	}
+	f.paths[dir] = paths
+	return paths
+}
+
 // cargoWorkspace fills one crate of the Cargo workspace at ws.Dir: what it compiles (the crate and what it reaches by path, the workspace manifest's [patch] and dependency paths too), what each
 // reads, and its Tauri frontend. Its steps name the crate (-p), so a change to one crate builds and tests it alone. It returns what fmt and the lock check read. fmtReads is what `cargo fmt -p` reads
 // for the crate: its own files and the format and Cargo configuration, not its path dependencies, which their own check formats; pkg is the crate's package name, "" for a crate-less folder.
@@ -39,7 +56,6 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		queue = queue[1:]
 		visited = append(visited, cur)
 		manifest := path.Join(cur, "Cargo.toml")
-		body := tomlText(f.read(manifest))
 		lock = append(lock, manifest)
 		if cur != "." {
 			reads = append(reads, cur)
@@ -50,21 +66,19 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 					reads = append(reads, name)
 				}
 			}
-			for _, m := range pathValue.FindAllStringSubmatch(body, -1) { // a target's source, outside src/
+			for _, m := range pathValue.FindAllStringSubmatch(tomlText(f.read(manifest)), -1) { // a target's source, outside src/
 				if p := path.Clean(m[1]); strings.HasSuffix(p, ".rs") && !strings.HasPrefix(p, "../") && f.committed(p) {
 					reads = append(reads, strings.SplitN(p, "/", 2)[0])
 				}
 			}
 		}
-		follow := []string{body}
+		follow := []string{cur}
 		if cur == crate && crate != dir {
-			follow = append(follow, tomlText(f.read(path.Join(dir, "Cargo.toml"))))
+			follow = append(follow, dir)
 		}
-		for i, text := range follow {
-			for _, m := range pathValue.FindAllStringSubmatch(text, -1) {
-				target := path.Join(either(i == 0, cur, dir), m[1])
-				if !strings.HasSuffix(m[1], ".rs") && target != ".." && !strings.HasPrefix(target, "../") &&
-					f.files[path.Join(target, "Cargo.toml")] && !seen[target] {
+		for _, root := range follow {
+			for _, target := range f.cargoPaths(root) {
+				if !seen[target] {
 					seen[target] = true
 					queue = append(queue, target)
 				}
