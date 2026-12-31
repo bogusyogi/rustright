@@ -32,8 +32,8 @@ func TestJourneyGCA18NoRecompileAfterFeatureError(t *testing.T) {
 	found := false
 	for _, step := range badSteps {
 		if at(step, "name") == "build:1" && at(step, "status") == "fail" {
-			log, _ := at(step, "log").(string)
-			found = log != "" && strings.Contains(readText(t, log), "E0425")
+			tail, _ := at(step, "tail").(string)
+			found = strings.Contains(tail, "E0425")
 		}
 	}
 	if !found || at(doc, "build", "workspaces", good, "status") != "pass" {
