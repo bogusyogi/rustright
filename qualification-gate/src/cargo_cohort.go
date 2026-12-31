@@ -116,12 +116,16 @@ func readDepthFeatureTree(raw, mode string) map[string]string {
 		if digits == 0 {
 			return nil
 		}
-		if _, err := strconv.Atoi(line[:digits]); err != nil {
+		depth, err := strconv.Atoi(line[:digits])
+		if err != nil {
 			return nil
 		}
 		id, features, ok := strings.Cut(strings.TrimSuffix(line[digits:], " (*)"), "|")
 		if !ok || !strings.Contains(id, " v") {
 			return nil
+		}
+		if depth == 1 { // the package's own manifest names it
+			out[either(strings.Contains(mode, "dev"), "direct,dev:", "direct:")+id] = ""
 		}
 		if !slices.Contains(sets[id], features) {
 			sets[id] = append(sets[id], features)
@@ -204,7 +208,7 @@ func cargoGraphInputDigest(files map[string]bool, blobs map[string]string) strin
 // Graphs are planning inputs, never cached execution verdicts. Don't accept
 // a partial write, a different target or an older command template.
 func (r *stageRun) resolveCohort(f cargoFeatures, env Env, names []string, dir string, deadline float64, context, graphInputs string) map[string]string {
-	key := digestOf([]any{"cargo-tree/5", r.rkey, graphInputs, r.repo, context, f.selection(names), env["CARGO_BUILD_TARGET"], env["CARGO_HOME"]})
+	key := digestOf([]any{"cargo-tree/6", r.rkey, graphInputs, r.repo, context, f.selection(names), env["CARGO_BUILD_TARGET"], env["CARGO_HOME"]})
 	file := sharedPath("cargo-graphs", key+".json")
 	proof := readState[featureProof](file)
 	if proof.Key == key && len(proof.Graph) > 0 && proof.Digest == digestOf(proof.Graph) {
@@ -369,11 +373,13 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 		trees := make([]map[string]string, len(selected))
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, max(1, budgetNow()))
+		asked := make([]map[string]string, len(selected))
 		for _, i := range members {
 			slots <- struct{}{}
 			wg.Go(func() {
 				defer func() { <-slots }()
 				trees[i] = r.resolveCohort(features, env, []string{selected[i].ID}, p("jobs", str(jobs[i], "id")), deadline, key, graphInputs)
+				asked[i] = askedTree(trees[i], selected[i].ID)
 			})
 		}
 		wg.Wait()
@@ -388,30 +394,30 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 			}
 			libraries, testers, widened := []int(nil), []int(nil), []int(nil)
 			for _, name := range names {
-				hides, own, any := jointDiffers(trees[ids[name]], joint, name)
-				for list, on := range map[*[]int]bool{&libraries: hides, &testers: any, &widened: own} {
+				hides, own, any := jointDiffers(asked[ids[name]], joint, name)
+				for list, on := range map[*[]int]bool{&libraries: hides, &testers: any, &widened: own && switchedOff(trees[ids[name]], joint, name)} {
 					if on {
 						*list = append(*list, ids[name])
 					}
 				}
 				jobs[ids[name]]["exact"] = !any
 			}
-			alike := func(members []int, trees []map[string]string) (groups [][]string) {
-				for _, g := range packCohorts(members, selected, trees) {
-					both := r.resolveCohort(features, env, g.names, p("jobs", str(lead, "id")), deadline, key, graphInputs)
-					if slices.ContainsFunc(g.names, func(name string) bool { _, _, any := jointDiffers(trees[ids[name]], both, name); return any }) {
-						for _, name := range g.names { // together they still hide something: each by itself
+			alike := func(members []int, asked []map[string]string) (groups [][]string) {
+				for _, names := range packAsked(members, selected, asked, trees) {
+					both := r.resolveCohort(features, env, names, p("jobs", str(lead, "id")), deadline, key, graphInputs)
+					if slices.ContainsFunc(names, func(name string) bool { _, _, any := jointDiffers(asked[ids[name]], both, name); return any }) {
+						for _, name := range names { // together they still hide something: each by itself
 							groups = append(groups, []string{name})
 						}
 						continue
 					}
-					groups = append(groups, g.names)
+					groups = append(groups, names)
 				}
 				return groups
 			}
 			// The library is asked with what production code asks for, the tests with that and what tests ask for.
-			library := &aloneCheck{features: features, target: "--lib", groups: alike(libraries, productionTrees(trees)), passed: map[string]bool{}}
-			testing := &aloneCheck{features: features, target: "--tests", groups: alike(testers, trees), passed: map[string]bool{}}
+			library := &aloneCheck{features: features, target: "--lib", groups: alike(libraries, productionTrees(asked)), passed: map[string]bool{}}
+			testing := &aloneCheck{features: features, target: "--tests", groups: alike(testers, asked), passed: map[string]bool{}}
 			scope, steps := digestOf(names), map[string]*jointCargo{}
 			share := func(steps map[string]*jointCargo, name, cmd string, guard *aloneCheck) *jointCargo {
 				if steps[cmd] == nil {
@@ -421,11 +427,12 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 				steps[cmd].names = append(steps[cmd].names, name)
 				return steps[cmd]
 			}
-			// A crate whose own features the others widen could lose a test of its own: its tests are compiled with those that agree with it.
+			// A crate that leaves out code of its own when a feature is on, which another crate turns on here, could lose a test: its tests
+			// are compiled with those that agree with it.
 			apart := map[string]map[string]*jointCargo{}
-			for _, g := range packCohorts(widened, selected, trees) {
+			for _, names := range packAsked(widened, selected, asked, trees) {
 				tests := map[string]*jointCargo{}
-				for _, name := range g.names {
+				for _, name := range names {
 					apart[name] = tests
 				}
 			}
@@ -466,6 +473,89 @@ func jointGroups(members []int, selected []*Workspace, features cargoFeatures, t
 		groups = append(groups, names)
 	}
 	return slices.DeleteFunc(groups, func(names []string) bool { return len(names) < 2 })
+}
+
+// askedTree keeps the crate itself and the libraries its own manifest names. Rust lets a crate use no other library, so only these can
+// hide a feature it never asked for. The libraries behind them differed for nearly every one of 18 crates (zeroize, std, alloc), and
+// checking each such crate alone took 180 s of a build's ten minutes (rustright#129).
+func askedTree(tree map[string]string, name string) map[string]string {
+	out := map[string]string{}
+	for key, features := range tree {
+		mode, id, _ := strings.Cut(key, ":")
+		_, direct := tree["direct:"+id]
+		_, tests := tree["direct,dev:"+id]
+		if !strings.HasPrefix(mode, "direct") && (strings.HasPrefix(id, name+" v") || direct || tests && strings.Contains(mode, "dev")) {
+			out[key] = features
+		}
+	}
+	return out
+}
+
+// packAsked groups the crates in which none gives another's asked libraries other features.
+func packAsked(members []int, selected []*Workspace, asked, trees []map[string]string) (groups [][]string) {
+	var held [][]int
+	agree := func(a, b int) bool { return !differs(asked[a], trees[b]) && !differs(asked[b], trees[a]) }
+	for _, i := range members {
+		at := slices.IndexFunc(held, func(group []int) bool { return !slices.ContainsFunc(group, func(j int) bool { return !agree(i, j) }) })
+		if at < 0 {
+			held, groups, at = append(held, nil), append(groups, nil), len(held)
+		}
+		held[at], groups[at] = append(held[at], i), append(groups[at], selected[i].ID)
+	}
+	return groups
+}
+
+func differs(asked, tree map[string]string) bool {
+	for key, features := range asked {
+		if other, ok := tree[key]; ok && other != features {
+			return true
+		}
+	}
+	return false
+}
+
+// switchedOff: does the crate have code that a feature it gains in the joint build leaves out? A feature that only adds loses no test.
+func switchedOff(alone, joint map[string]string, name string) bool {
+	split := func(s string) []string {
+		return strings.FieldsFunc(s, func(c rune) bool { return c == ',' || c == '|' })
+	}
+	for key, features := range alone {
+		_, id, _ := strings.Cut(key, ":")
+		_, dir, ok := strings.Cut(id, " (")
+		if !strings.HasPrefix(id, name+" v") || joint[key] == features {
+			continue
+		}
+		dir, _, _ = strings.Cut(dir, ")")
+		had := split(features)
+		gained := slices.DeleteFunc(split(joint[key]), func(f string) bool { return slices.Contains(had, f) })
+		if !ok || featureLeavesOut(dir, gained) {
+			return true
+		}
+	}
+	return false
+}
+
+var leavesOut = regexp.MustCompile(`(?:\bnot|\bcfg!)\s*\([^\]{};]*`)
+
+func featureLeavesOut(dir string, gained []string) bool {
+	found := false
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || found {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "target" || d.Name() == ".git") {
+			return filepath.SkipDir
+		}
+		if filepath.Ext(path) != ".rs" {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		for _, part := range leavesOut.FindAllString(string(raw), -1) {
+			found = found || slices.ContainsFunc(gained, func(f string) bool { return strings.Contains(part, `"`+f+`"`) })
+		}
+		return err
+	})
+	return found || err != nil // what cannot be read is not known to lose nothing
 }
 
 // jointDiffers compares what Cargo resolves for a crate alone with what it resolves beside the others. hides: a library of its
