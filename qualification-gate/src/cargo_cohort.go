@@ -180,6 +180,7 @@ type jointCargo struct {
 	ran      bool
 	logs     map[string]string
 	docs     []string
+	alone    *aloneCheck
 }
 
 type featureProof struct {
@@ -376,39 +377,152 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 			})
 		}
 		wg.Wait()
-		groups := packCohorts(members, selected, trees)
-		for _, g := range groups {
-			for _, names := range cohortChunks(g.names, 8000, "cargo clippy", " --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings") {
-				if len(names) < 2 || len(features.selection(names)) > 7800 {
+		// GC-A18 (Adrian, 4 & 29 November 2026): one request per workspace, stage and declared feature configuration. How Cargo
+		// resolves a shared library for one crate alone never splits it: 19 crates of two configurations became ten groups, and
+		// 121 libraries were compiled 436 times in 57 minutes (rustright#129).
+		for _, names := range declaredGroups(members, selected, features, trees) {
+			lead := jobs[ids[names[0]]]
+			joint := r.resolveCohort(features, env, names, p("jobs", str(lead, "id")), deadline, key, graphInputs)
+			if len(joint) == 0 {
+				continue
+			}
+			suspects, widened := []int(nil), []int(nil)
+			for _, name := range names {
+				hides, own := jointDiffers(trees[ids[name]], joint, name)
+				if hides {
+					suspects = append(suspects, ids[name])
+				}
+				if own {
+					widened = append(widened, ids[name])
+				}
+			}
+			alone := &aloneCheck{features: features, passed: map[string]bool{}}
+			production := productionTrees(trees)
+			for _, g := range packCohorts(suspects, selected, production) {
+				both := r.resolveCohort(features, env, g.names, p("jobs", str(lead, "id")), deadline, key, graphInputs)
+				if slices.ContainsFunc(g.names, func(name string) bool { hides, _ := jointDiffers(production[ids[name]], both, name); return hides }) {
+					for _, name := range g.names { // together they still hide something: each by itself
+						alone.groups = append(alone.groups, []string{name})
+					}
 					continue
 				}
-				dir := p("jobs", str(jobs[ids[names[0]]], "id"))
-				expected := map[string]string{}
-				for _, name := range names {
-					maps.Copy(expected, trees[ids[name]])
+				alone.groups = append(alone.groups, g.names)
+			}
+			scope, steps := digestOf(names), map[string]*jointCargo{}
+			share := func(steps map[string]*jointCargo, name, cmd string, guard *aloneCheck) *jointCargo {
+				if steps[cmd] == nil {
+					steps[cmd] = &jointCargo{features: features, graphs: map[string]map[string]string{}, alone: guard}
 				}
-				if !maps.Equal(expected, r.resolveCohort(features, env, names, dir, deadline, key, graphInputs)) {
-					continue
+				steps[cmd].graphs[name] = trees[ids[name]]
+				steps[cmd].names = append(steps[cmd].names, name)
+				return steps[cmd]
+			}
+			// A crate whose own features the others widen could lose a test of its own: its tests are compiled with those that agree with it.
+			apart := map[string]map[string]*jointCargo{}
+			for _, g := range packCohorts(widened, selected, trees) {
+				tests := map[string]*jointCargo{}
+				for _, name := range g.names {
+					apart[name] = tests
 				}
-				scope := digestOf(names)
-				steps := map[string]*jointCargo{}
-				for _, name := range names {
-					job := jobs[ids[name]]
-					job["lint_scope"], job["cargo_steps"], job["cargo_features"] = scope, steps, features
-					for _, cmd := range pending[name] {
-						if isLint.MatchString(cmd) {
-							continue
-						}
-						if steps[cmd] == nil {
-							steps[cmd] = &jointCargo{features: features, graphs: map[string]map[string]string{}}
-						}
-						steps[cmd].graphs[name] = trees[ids[name]]
-						steps[cmd].names = append(steps[cmd].names, name)
+			}
+			for _, name := range names {
+				job, mine := jobs[ids[name]], map[string]*jointCargo{}
+				job["lint_scope"], job["cargo_steps"], job["cargo_features"] = scope, mine, features
+				for _, cmd := range pending[name] {
+					if isLint.MatchString(cmd) {
+						continue
+					}
+					if tests := apart[name]; tests != nil && compilesTests.MatchString(cmd) {
+						mine[cmd] = share(tests, name, cmd, nil)
+						continue
+					}
+					mine[cmd] = share(steps, name, cmd, alone)
+				}
+			}
+		}
+	}
+}
+
+// declaredGroups puts the crates that declare the same features together, in the order they were asked for.
+func declaredGroups(members []int, selected []*Workspace, features cargoFeatures, trees []map[string]string) (groups [][]string) {
+	var declared []string
+	same := map[string][]string{}
+	for _, i := range members {
+		if id := selected[i].ID; len(trees[i]) > 0 {
+			if same[features[id]] == nil {
+				declared = append(declared, features[id])
+			}
+			same[features[id]] = append(same[features[id]], id)
+		}
+	}
+	for _, d := range declared {
+		for _, names := range cohortChunks(same[d], 8000, "cargo clippy", " --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings") {
+			if len(names) > 1 && len(features.selection(names)) <= 7800 {
+				groups = append(groups, names)
+			}
+		}
+	}
+	return groups
+}
+
+// jointDiffers compares what Cargo resolves for a crate alone with what it resolves beside the others: hides is a library of its
+// production code with other features, which could hide one the crate never asked for; own is the crate itself with other features.
+func jointDiffers(alone, joint map[string]string, name string) (hides, own bool) {
+	for key, features := range alone {
+		if joint[key] == features {
+			continue
+		}
+		mode, id, _ := strings.Cut(key, ":")
+		hides = hides || !strings.Contains(mode, "dev")
+		own = own || strings.HasPrefix(id, name+" v")
+	}
+	return hides, own
+}
+
+// productionTrees leaves out what only tests ask for.
+func productionTrees(trees []map[string]string) []map[string]string {
+	out := make([]map[string]string, len(trees))
+	for i, tree := range trees {
+		out[i] = maps.Clone(tree)
+		maps.DeleteFunc(out[i], func(key, _ string) bool { mode, _, _ := strings.Cut(key, ":"); return strings.Contains(mode, "dev") })
+	}
+	return out
+}
+
+// aloneCheck asks of the crates whose libraries the joint build gave other features whether each compiles with its own: a type
+// check of the library, which generates no code. Only what passes takes the joint result; the others run their own commands (L349).
+type aloneCheck struct {
+	features cargoFeatures
+	groups   [][]string
+	ran      bool
+	passed   map[string]bool
+}
+
+func (a *aloneCheck) allows(name, cwd string, env Env, dir string, limit float64) (ok bool, seconds float64) {
+	if a == nil || !slices.ContainsFunc(a.groups, func(names []string) bool { return slices.Contains(names, name) }) {
+		return true, 0
+	}
+	if !a.ran {
+		a.ran = true
+		for i, names := range a.groups {
+			log := filepath.Join(dir, "alone-"+strconv.Itoa(i+1)+".log")
+			cmd := "cargo check --lib --locked --release --keep-going --message-format=json" + a.features.selection(names)
+			_, took, late := runLogged(cmd, true, cwd, env, log, limit-seconds, strings.Fields(cmd)...)
+			if seconds += took; late {
+				break
+			}
+			// Only a library that Cargo names as made has passed: one behind a broken library is never reached, and has no error.
+			for _, line := range splitLines(readText(log)) {
+				var m cargoMessage
+				if json.Unmarshal([]byte(line), &m) == nil && m.Reason == "compiler-artifact" {
+					if pkg, _ := packageOf(m.PackageID, m.ManifestPath); slices.Contains(names, pkg) && validateBatchManifest(cwd, m) == nil {
+						a.passed[pkg] = true
 					}
 				}
 			}
 		}
 	}
+	return a.passed[name], seconds
 }
 
 // The existing workspace runner still owns each cache key, target marker,
@@ -501,6 +615,10 @@ func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit f
 		}
 	}
 	if src := b.logs[name]; src != "" {
+		ok, took := b.alone.allows(name, cwd, env, filepath.Dir(logPath), limit-seconds)
+		if seconds += took; !ok {
+			return 0, seconds, false, false, false
+		}
 		if strings.Contains(cmd, " --no-run") {
 			if err := copyFile(src, logPath); err != nil {
 				return 0, seconds, false, false, false

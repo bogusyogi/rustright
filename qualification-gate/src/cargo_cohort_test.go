@@ -201,3 +201,64 @@ func TestCargoCohortBestFitPackingAndOwnWidened(t *testing.T) {
 		t.Fatal("missed sibling widening selected local proc-macro's own features")
 	}
 }
+
+// GC-A18: 19 crates of two declared configurations were ten Cargo requests on 31 December 2026 (rustright#129), for ten of them
+// resolved some library otherwise than each other one. What a crate declares makes a group; what Cargo resolves does not.
+func TestOneRequestForEachDeclaredConfiguration(t *testing.T) {
+	var selected []*Workspace
+	var trees []map[string]string
+	var members []int
+	features := cargoFeatures{}
+	for i, id := range []string{"a", "b", "c", "d", "bench", "bench-too", "unknown"} {
+		selected, members = append(selected, &Workspace{ID: id}), append(members, i)
+		trees = append(trees, map[string]string{"target:shared v1.0.0": "set-" + id})
+		features[id] = ""
+		if strings.HasPrefix(id, "bench") {
+			features[id] = " --features benchmarks"
+		}
+	}
+	trees[6] = nil // no graph, so nothing says what a joint build would do to it
+	groups := declaredGroups(members, selected, features, trees)
+	if len(groups) != 2 || strings.Join(groups[0], " ") != "a b c d" || strings.Join(groups[1], " ") != "bench bench-too" {
+		t.Fatalf("groups: %v", groups)
+	}
+}
+
+func TestJointDiffersNamesWhatCouldHideAFault(t *testing.T) {
+	alone := map[string]string{"target:one v0.1.0 (/r/one)": "", "target:serde v1.0.0": "std", "target,dev:tempfile v3.0.0": ""}
+	for _, c := range []struct {
+		name, key, features string
+		hides, own          bool
+	}{
+		{"nothing", "", "", false, false},
+		{"a library with a feature it never asked for", "target:serde v1.0.0", "derive,std", true, false},
+		{"a library of its tests alone", "target,dev:tempfile v3.0.0", "nightly", false, false},
+		{"its own features", "target:one v0.1.0 (/r/one)", "extra", true, true},
+	} {
+		joint := map[string]string{"target:other v1.0.0": "x"}
+		for k, v := range alone {
+			joint[k] = v
+		}
+		if c.key != "" {
+			joint[c.key] = c.features
+		}
+		if hides, own := jointDiffers(alone, joint, "one"); hides != c.hides || own != c.own {
+			t.Errorf("%s: hides %v, own %v", c.name, hides, own)
+		}
+	}
+	if kept := productionTrees([]map[string]string{alone})[0]; len(kept) != 2 || len(alone) != 3 {
+		t.Errorf("production tree %v of %v", kept, alone)
+	}
+}
+
+func TestACrateThatIsNotProvenAloneTakesNoJointResult(t *testing.T) {
+	check := &aloneCheck{groups: [][]string{{"suspect", "sound"}}, ran: true, passed: map[string]bool{"sound": true}}
+	for name, want := range map[string]bool{"suspect": false, "sound": true, "never-suspected": true} {
+		if ok, _ := check.allows(name, "", nil, "", 1); ok != want {
+			t.Errorf("%s: %v", name, ok)
+		}
+	}
+	if ok, _ := (*aloneCheck)(nil).allows("any", "", nil, "", 1); !ok {
+		t.Error("a build with nothing to check was refused")
+	}
+}
