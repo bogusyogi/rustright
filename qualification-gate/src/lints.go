@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,16 +12,16 @@ import (
 	"strings"
 )
 
-// jointLint is one Clippy command for the crates of a build that are linted alike. Linted one by one, each crate chose the features of
-// its libraries alone, and Cargo made 177 libraries 451 times in one build (23 December 2026). It answers for lints alone, and only for a
-// crate that is clean: one with an error is judged by its own command, so what another crate's features do to it is never its error. Resolver 3
-// batches also require equivalent standalone feature graphs before sharing a lint.
+// jointLint shares one Clippy command. A resolved GC-A18 group records diagnostics
+// for the package Cargo named and blocks members whose outcome was never established.
+// Legacy lints without a planned feature group retain their independent checks.
 type jointLint struct {
 	features cargoFeatures
 	names    []string
 	reads    map[string][]string
 	flags    string // after the crates
 	ran      bool
+	expired  bool
 	clean    map[string]bool
 	exact    map[string]bool   // resolved beside the others as alone, so its error here is its own
 	errors   map[string]string // of those
@@ -58,8 +60,7 @@ func (l *jointLint) command(names []string) string {
 	return "cargo clippy" + l.features.selection(names) + strings.Replace(l.flags, " -- ", " --keep-going --message-format=json -- ", 1)
 }
 
-// run lints them all for the first crate that asks, and answers for each that is clean. While some have errors it asks again for the others,
-// for Clippy may not have reached them: first without the crates that have one, then, where one does not compile at all, without what reads it.
+// One caller runs the group. The rest consume its individual results.
 func (l *jointLint) run(cmd, cwd string, env Env, logPath string, limit float64) (code int, seconds float64, timedOut, handled bool) {
 	if l == nil {
 		return
@@ -70,15 +71,16 @@ func (l *jointLint) run(cmd, cwd string, env Env, logPath string, limit float64)
 		}
 	}
 	m := crateLint.FindStringSubmatch(cmd)
-	if l == nil || m == nil {
+	if m == nil {
 		return 0, 0, false, false
 	}
 	first := !l.ran
-	l.ran = true // also when it runs out of time: the crates after this one then run their own commands
+	l.ran = true
 	for names, round := l.names, 1; first && len(names) > 1; round++ {
 		log := filepath.Join(filepath.Dir(logPath), fmt.Sprintf("lints-%d.log", round))
 		code, took, late := runLogged(l.command(names), false, cwd, env, log, limit-seconds)
 		if seconds += took; late {
+			l.expired = l.features != nil
 			_ = os.Rename(log, logPath)
 			return code, seconds, true, true
 		}
@@ -105,9 +107,20 @@ func (l *jointLint) run(cmd, cwd string, env Env, logPath string, limit float64)
 		}
 		// What Cargo made without an error is clean: asking again for it would only cost the time.
 		rest := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
-			l.clean[name] = l.clean[name] || made[name] && !broken[name] && l.exact[name]
+			l.clean[name] = l.clean[name] || len(broken) > 0 && made[name] && !broken[name] && l.exact[name]
 			return broken[name] || l.clean[name]
 		})
+		if l.features != nil {
+			// No retry or bisection. A dependency error can leave a member
+			// unreached even under --keep-going. Lack of a diagnostic is no pass.
+			cause := strings.Join(slices.Sorted(maps.Keys(broken)), ", ")
+			for _, name := range names {
+				if !l.clean[name] && l.errors[name] == "" {
+					l.errors[name] = "blocked: no verified Clippy result for " + name + " after errors in " + cmp.Or(cause, "joint command") + " (" + log + ")" + "\n"
+				}
+			}
+			break
+		}
 		if len(rest) == len(names) {
 			rest = slices.DeleteFunc(rest, func(name string) bool {
 				return slices.ContainsFunc(l.reads[name], func(read string) bool {
@@ -119,6 +132,9 @@ func (l *jointLint) run(cmd, cwd string, env Env, logPath string, limit float64)
 			break
 		}
 		names = rest
+	}
+	if l.expired {
+		return 1, seconds, true, true
 	}
 	if said := l.errors[m[1]]; said != "" {
 		_ = os.WriteFile(logPath, []byte("$ "+cmd+"\nlinted with "+strings.Join(l.names, ", ")+"\n"+said), 0o644)

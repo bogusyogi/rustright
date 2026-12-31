@@ -455,16 +455,22 @@ var (
 )
 
 func summarizeRSBlob(body string) rsBlobSummary {
-	stub := ""
-	if stdCode(body, suiteOldRust) {
-		stub = body
-	} else if matches := rsStubKeep.FindAllString(body, -1); len(matches) > 0 {
-		stub = strings.Join(matches, "\n")
+	// A detector can only fire when one of its literal tokens occurs.
+	// stdCode also removes a stock diagnostic, which can join two tokens.
+	has := func(token string) bool { return strings.Contains(body, token) }
+	s := rsBlobSummary{Lines: stdLineCount(body), Target: has("target") && stdCode(body, stdTarget)}
+	if has("include!") {
+		s.Includes = stdRustIncludes(body)
 	}
-	if rsMayBeTest.MatchString(body) && !rsMayBeTest.MatchString(stub) {
-		stub += "\n#[test]\n"
+	if (has("rightkit_") || has("qa-native") || has("hardcodes target/release")) && stdCode(body, suiteOldRust) {
+		s.Stub = body
+	} else if has("path") || has("include") {
+		s.Stub = strings.Join(rsStubKeep.FindAllString(body, -1), "\n")
 	}
-	return rsBlobSummary{Lines: stdLineCount(body), Includes: stdRustIncludes(body), Target: stdCode(body, stdTarget), Stub: stub}
+	if (has("test") || has("quickcheck") || has("include!")) && rsMayBeTest.MatchString(body) && !rsMayBeTest.MatchString(s.Stub) {
+		s.Stub += "\n#[test]\n"
+	}
+	return s
 }
 
 // stdHooks is what a caller takes from a run: seen gets every Q1 finding, keep refuses a baseline finding it
@@ -1182,42 +1188,46 @@ func writeRatchet(repo string) error {
 	return os.WriteFile(filepath.Join(repo, ".gate-ratchet.json"), append(raw, '\n'), 0o644)
 }
 
-// parallelFetch pre-warms blobTexts (the global blob cache) for every file that need reports
-// true, using a bounded pool of blobReader goroutines. Each goroutine owns its own blobReader
-// instance so the non-thread-safe subprocess is never shared. Files already cached are skipped.
-func parallelFetch(repo string, blobs map[string]string, need func(rel string) bool) {
-	var rels []string
+func cacheableRS(rel string) bool {
+	return path.Ext(rel) == ".rs" && path.Base(rel) != "build.rs" && !isFixturePath(rel)
+}
+
+// Each worker owns its Git reader. Schedule each object once, preferring
+// the source path when the same bytes also appear in a script or fixture.
+func parallelFetch(repo string, blobs map[string]string, summaries map[string]rsBlobSummary, need func(string) bool) {
+	pending := map[string]string{}
 	for rel, id := range blobs {
-		if need(rel) {
-			if _, ok := blobTexts.Load(id); !ok {
-				rels = append(rels, rel)
-			}
+		if !need(rel) {
+			continue
+		}
+		if _, warm := blobTexts.Load(id); cacheableRS(rel) || (!warm && pending[id] == "") {
+			pending[id] = rel
 		}
 	}
-	if len(rels) == 0 {
-		return
-	}
-	workers := min(runtime.NumCPU(), 8)
-	if workers > len(rels) {
-		workers = len(rels)
-	}
-	work := make(chan string, len(rels))
-	for _, rel := range rels {
+	work := make(chan string, len(pending))
+	for _, rel := range pending {
 		work <- rel
 	}
 	close(work)
-	blobsCopy := maps.Clone(blobs)
 	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			reader := &blobReader{repo: repo, blobs: blobsCopy}
+	var mu sync.Mutex
+	for range min(runtime.NumCPU(), 8, len(pending)) {
+		wg.Go(func() {
+			reader := &blobReader{repo: repo, blobs: blobs}
 			defer reader.close()
 			for rel := range work {
-				reader.read(rel)
+				text := reader.read(rel)
+				if reader.err != nil {
+					return // standardAt retries any missing input and checks the error
+				}
+				if cacheableRS(rel) {
+					summary := summarizeRSBlob(text)
+					mu.Lock()
+					summaries[blobs[rel]] = summary
+					mu.Unlock()
+				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -1226,9 +1236,6 @@ func standardAt(repo, sha string, hooks stdHooks) ([]string, error) {
 	files, blobs, err := commitFiles(repo, sha)
 	if err != nil {
 		return nil, err
-	}
-	cacheableRS := func(rel string) bool {
-		return path.Ext(rel) == ".rs" && path.Base(rel) != "build.rs" && !isFixturePath(rel)
 	}
 	hasRS := false
 	for rel := range blobs {
@@ -1245,7 +1252,8 @@ func standardAt(repo, sha string, hooks stdHooks) ([]string, error) {
 			rsCache = loaded
 		}
 	}
-	parallelFetch(repo, blobs, func(rel string) bool {
+	before := len(rsCache.Blobs)
+	parallelFetch(repo, blobs, rsCache.Blobs, func(rel string) bool {
 		base, ext := path.Base(rel), path.Ext(rel)
 		if cacheableRS(rel) {
 			_, ok := rsCache.Blobs[blobs[rel]]
@@ -1258,7 +1266,7 @@ func standardAt(repo, sha string, hooks stdHooks) ([]string, error) {
 	})
 	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
-	dirtyCache := false
+	dirtyCache := len(rsCache.Blobs) != before
 	for rel, id := range blobs {
 		if cacheableRS(rel) {
 			if _, ok := rsCache.Blobs[id]; !ok {
