@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -94,6 +95,22 @@ func TestJourneyGCA18FailedTestCompileStaysOneRequest(t *testing.T) {
 	diagnostic := strings.Contains(steps, "GC-A18 test compile sentinel")
 	status := at(doc, "build", "workspaces", bad, "status")
 	if !diagnostic || status != "fail" || at(doc, "build", "status") == "pass" || at(doc, "status") == "pass" {
+		logs, _ := filepath.Glob(filepath.Join(j.home, "jobs", "*", "cohort-*.log"))
+		for _, file := range logs {
+			raw := readText(t, file)
+			if !strings.Contains(raw, " --no-run") {
+				continue
+			}
+			t.Logf("GC-A18 compile evidence: json=%t bad=%t sentinel=%t diagnostic=%t messages=%d blocked=%t",
+				strings.Contains(raw, "--message-format=json"), strings.Contains(raw, bad),
+				strings.Contains(raw, "GC-A18 test compile sentinel"), strings.Contains(raw, "compiler-message"),
+				strings.Count(raw, "compiler-message"), strings.Contains(steps, "dependency failed"))
+			for _, line := range strings.Split(raw, "\n") {
+				if strings.HasPrefix(line, "error:") || strings.HasPrefix(line, "$ cargo test ") {
+					t.Logf("GC-A18 stage: %s", line)
+				}
+			}
+		}
 		t.Fatalf("GC-A18: test compile diagnostic=%t blocked=%t member=%v build=%v aggregate=%v steps=%s",
 			diagnostic, strings.Contains(steps, "blocked"), status, at(doc, "build", "status"), at(doc, "status"), steps)
 	}
