@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · 23ec3077 · cfg_attr & transitive re-export vs 264f935d"
+run-name: "GC-A18 · 23ec3077 · exact 19/18, rerun Windows & Mac with saved compiler intermediates"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -10,10 +10,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        suite: [controls, historical]
+        os: [windows-latest, macos-latest]
+        suite: [A, B]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    # Runner allocation includes checkout, downloads, preflight, multiple independent
+    # Gate requests capped at 600 s work each, evidence upload & cache compression.
+    timeout-minutes: 35
     defaults:
       run:
         shell: bash
@@ -31,10 +33,8 @@ jobs:
         run: |
           git -C rustright diff --exit-code 23ec30775c79a3aafd72e363d0c143f55d252eb4 HEAD -- 'qualification-gate/src/*.go' ':(exclude)*_test.go'
           echo "GATE_HOME=$RUNNER_TEMP/pilot-home" >> "$GITHUB_ENV"
-          if [ "$CASE" = historical ]; then
-            git -C rustright restore --source 264f935dc96dc819db3641d68cc8d4b642a0f69a --staged --worktree -- qualification-gate/src/cargo_cohort.go qualification-gate/src/cargo_cohort_test.go qualification-gate/src/scope_test.go qualification-gate/src/v0645_loop_regressions_test.go
-            git -C rustright -c user.name=GC-A18 -c user.email=benchmark@localhost commit -m 'Replay identical probes on 264f935d'
-            git -C rustright diff --exit-code 264f935dc96dc819db3641d68cc8d4b642a0f69a HEAD -- 'qualification-gate/src/*.go' ':(exclude)*_test.go'
+          if [ "$CASE" != controls ]; then
+            echo "RK_SHA=$(python -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"])' "rustright/tools/gc-a18/$CASE.json")" >> "$GITHUB_ENV"
           fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
@@ -55,11 +55,78 @@ jobs:
       - name: Install pinned Rust components
         run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt --no-self-update
       - name: Run resolver 2 and 3 controls via published Gate
+        if: matrix.suite == 'controls'
         run: python rustright/tools/gc-a18/qualify.py controls
+      - name: Obtain the candidate through Gate without installation
+        if: matrix.suite != 'controls'
+        run: python rustright/tools/gc-a18/qualify.py pilot
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.suite != 'controls'
+        with:
+          repository: bogusyogi/rightkit
+          ref: ${{ env.RK_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: rightkit
+      - name: Frozen workspace dependencies
+        if: matrix.suite != 'controls'
+        working-directory: rightkit
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Shared build folder, never stored verdicts
+        if: matrix.suite != 'controls'
+        id: cache
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          key: gc129-${{ runner.os }}-${{ runner.arch }}-${{ env.RK_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            gc129-${{ runner.os }}-${{ runner.arch }}-${{ env.RK_SHA }}-
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/RustRight/cargo-build
+            ~/.cache/RustRight/cargo-graphs
+            ~/.cache/RustRight/cargo-unfinished
+            ~/.cache/RustRight/cargo-compiling
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-build' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-graphs' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-unfinished' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-compiling' || '' }}
+      - name: Require the matching compiler cache
+        env:
+          RESTORED: ${{ steps.cache.outputs.cache-matched-key }}
+        run: |
+          [[ "$RESTORED" = gc129-*-"$RK_SHA"-* ]] || { echo "No matching compiler cache"; exit 1; }
+      - name: Locked fetch, preflight, build, stored, no-change repeat & small crate
+        if: matrix.suite != 'controls'
+        env:
+          GATE_HOME: ${{ runner.temp }}/gate-rk-home
+          INTERMEDIATE_KEY: ${{ steps.cache.outputs.cache-matched-key }}
+        run: python rustright/tools/gc-a18/bench.py --gate "$CANDIDATE" --repo rightkit --output evidence --case "$CASE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: gc129-${{ matrix.os }}-${{ matrix.suite }}
           path: evidence/
           retention-days: 14
-          if-no-files-found: error
+          if-no-files-found: warn
+      - name: Summary
+        if: always()
+        run: test ! -f evidence/summary.md || cat evidence/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Save compiler intermediates & interruption markers, never passes
+        if: always() && !cancelled() && steps.cache.outcome == 'success' && steps.cache.outputs.cache-matched-key != ''
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/RustRight/cargo-build
+            ~/.cache/RustRight/cargo-graphs
+            ~/.cache/RustRight/cargo-unfinished
+            ~/.cache/RustRight/cargo-compiling
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-build' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-graphs' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-unfinished' || '' }}
+            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-compiling' || '' }}
