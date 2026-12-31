@@ -119,3 +119,18 @@ func TestHostedRecoveryKeepsFirstReceiptRepairsSlotAndFollowsWatch(t *testing.T)
 		t.Fatal("conflicting verdict replaced first receipt")
 	}
 }
+
+func TestLatestSlotDistinguishesRequestsWithEqualProviderID(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	ids := []string{newID(), newID()}
+	for _, i := range []int{0, 1, 0} {
+		ci := M{"request_id": ids[i], "repo_key": "repo", "tree": "tree", "commit": "sha", "workflow_run_id": float64(42), "status": "completed", "conclusion": []string{"failure", "success"}[i]}
+		if err := restoreCISlot(ci); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if result := readJSON(resultFile("repo", "tree", "ci-sha")); result["request_id"] != ids[1] || result["conclusion"] != "success" {
+		t.Fatal(result)
+	}
+}

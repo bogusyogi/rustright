@@ -251,7 +251,7 @@ func restoreCISlot(ci M) error {
 		if !valid || !ok {
 			return fmt.Errorf("CI slot lacks provider identity")
 		}
-		if previous >= current {
+		if previous > current || previous == current && completionRequestID(old) >= completionRequestID(ci) {
 			return nil
 		}
 	}
