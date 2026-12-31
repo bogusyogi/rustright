@@ -261,3 +261,25 @@ func TestACrateThatIsNotProvenAloneTakesNoJointResult(t *testing.T) {
 		t.Error("a build with nothing to check was refused")
 	}
 }
+
+// A crate with one more test of its own compiled everything by itself: twelve of RightKit's heaviest did (rustright#129).
+func TestAnExtraStepLeavesTheCrateInTheJointCompile(t *testing.T) {
+	lint, tests := "cargo clippy -p a --all-targets --no-deps --locked --release -- -D warnings", "cargo test -p a --locked --release --no-run --lib --bins --tests"
+	extra := "cargo test -p a --locked --release --features more --lib --no-run"
+	ws := &Workspace{ID: "a", Dir: ".", B: []Step{{Cmd: lint}, {Cmd: tests}, {Cmd: extra}},
+		Build: []Step{{Cmd: "cargo build -p a --locked --release"}, {Cmd: "cargo build -p a --locked --release --features demo", Outputs: []string{"release/a"}}},
+		Tests: []Step{{Cmd: "cargo test -p a --locked --release --no-fail-fast --lib --bins --tests"}, {Cmd: "cargo test -p a --locked --release --features more --lib"}}}
+	if jointName(ws) != "a" || libraryName(ws) != "" {
+		t.Errorf("joint %q, independent %q", jointName(ws), libraryName(ws))
+	}
+	if !ownRecipe(ws, tests) || !ownRecipe(ws, ws.Build[0].Cmd) || ownRecipe(ws, extra) || ownRecipe(ws, ws.Build[1].Cmd) {
+		t.Error("only the native recipe is shared")
+	}
+	if len(ws.B) != 3 || len(ws.Build) != 2 || len(ws.Tests) != 2 {
+		t.Error("the workspace lost its own steps")
+	}
+	ws.B = []Step{{Cmd: lint}, {Cmd: extra}}
+	if jointName(ws) != "" {
+		t.Error("another recipe in place of the native one was shared")
+	}
+}

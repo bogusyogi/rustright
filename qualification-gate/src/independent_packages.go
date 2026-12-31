@@ -200,6 +200,22 @@ func libraryName(ws *Workspace) string {
 	return ws.ID
 }
 
+// recipeOnly is the workspace without the steps its .gate.toml adds after the native recipe.
+func recipeOnly(ws *Workspace) *Workspace {
+	own := *ws
+	own.B, own.Build, own.Tests = ws.B[:min(2, len(ws.B))], ws.Build[:min(1, len(ws.Build))], ws.Tests[:min(1, len(ws.Tests))]
+	return &own
+}
+
+// jointName names a crate that may share the joint compile. A step of its own after the recipe (extra_b, extra_build, extra_tests)
+// keeps only that step out, not the crate: it still runs by itself, behind the repository lock (GC-A18, rustright#129).
+func jointName(ws *Workspace) string { return libraryName(recipeOnly(ws)) }
+
+func ownRecipe(ws *Workspace, cmd string) bool {
+	own := recipeOnly(ws)
+	return slices.ContainsFunc(slices.Concat(own.B, own.Build), func(s Step) bool { return s.Cmd == cmd })
+}
+
 func (r *stageRun) buildLockPaths(selected []*Workspace) []string {
 	var paths []string
 	shared := false
