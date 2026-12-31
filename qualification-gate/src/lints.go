@@ -21,6 +21,8 @@ type jointLint struct {
 	flags    string // after the crates
 	ran      bool
 	clean    map[string]bool
+	exact    map[string]bool   // resolved beside the others as alone, so its error here is its own
+	errors   map[string]string // of those
 }
 
 // A crate whose command names features is linted alone, for beside the others its features would be theirs.
@@ -43,10 +45,11 @@ func (r *stageRun) lintTogether(to string, selected []*Workspace, jobs []M) {
 		}
 		key := digestOf([]any{ws.Dir, ws.Setup, r.cfg.workspaceContext(ws), m[2], jobs[i]["lint_scope"]})
 		if alike[key] == nil {
-			alike[key] = &jointLint{features: features, flags: m[2], reads: map[string][]string{}, clean: map[string]bool{}}
+			alike[key] = &jointLint{features: features, flags: m[2], reads: map[string][]string{}, clean: map[string]bool{}, exact: map[string]bool{}, errors: map[string]string{}}
 		}
 		l := alike[key]
 		l.names, l.reads[m[1]], jobs[i]["lint_with"] = append(l.names, m[1]), ws.Reads, l
+		l.exact[m[1]] = jobs[i]["exact"] == true
 	}
 }
 
@@ -86,17 +89,25 @@ func (l *jointLint) run(cmd, cwd string, env Env, logPath string, limit float64)
 			break
 		}
 		broken, folders := map[string]bool{}, []string{}
+		made, _ := cargoMade(readText(log), cwd, false)
 		for _, line := range splitLines(readText(log)) {
 			var said cargoMessage
 			if json.Unmarshal([]byte(line), &said) == nil && strings.HasPrefix(said.Message.Level, "error") {
 				name, _ := packageOf(said.PackageID, said.ManifestPath)
 				broken[name] = true
+				if l.exact[name] {
+					l.errors[name] += said.Message.Rendered + "\n"
+				}
 				if dir, err := filepath.Rel(cwd, filepath.Dir(said.ManifestPath)); err == nil {
 					folders = append(folders, filepath.ToSlash(dir))
 				}
 			}
 		}
-		rest := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return broken[name] })
+		// What Cargo made without an error is clean: asking again for it would only cost the time.
+		rest := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+			l.clean[name] = l.clean[name] || made[name] && !broken[name] && l.exact[name]
+			return broken[name] || l.clean[name]
+		})
 		if len(rest) == len(names) {
 			rest = slices.DeleteFunc(rest, func(name string) bool {
 				return slices.ContainsFunc(l.reads[name], func(read string) bool {
@@ -108,6 +119,10 @@ func (l *jointLint) run(cmd, cwd string, env Env, logPath string, limit float64)
 			break
 		}
 		names = rest
+	}
+	if said := l.errors[m[1]]; said != "" {
+		_ = os.WriteFile(logPath, []byte("$ "+cmd+"\nlinted with "+strings.Join(l.names, ", ")+"\n"+said), 0o644)
+		return 101, seconds, false, true
 	}
 	if !l.clean[m[1]] {
 		return 0, seconds, false, false

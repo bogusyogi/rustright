@@ -380,34 +380,38 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 		// GC-A18 (Adrian, 4 & 29 November 2026): one request per workspace, stage and declared feature configuration. How Cargo
 		// resolves a shared library for one crate alone never splits it: 19 crates of two configurations became ten groups, and
 		// 121 libraries were compiled 436 times in 57 minutes (rustright#129).
-		for _, names := range declaredGroups(members, selected, features, trees) {
+		for _, names := range jointGroups(members, selected, features, trees) {
 			lead := jobs[ids[names[0]]]
 			joint := r.resolveCohort(features, env, names, p("jobs", str(lead, "id")), deadline, key, graphInputs)
 			if len(joint) == 0 {
 				continue
 			}
-			suspects, widened := []int(nil), []int(nil)
+			libraries, testers, widened := []int(nil), []int(nil), []int(nil)
 			for _, name := range names {
-				hides, own := jointDiffers(trees[ids[name]], joint, name)
-				if hides {
-					suspects = append(suspects, ids[name])
-				}
-				if own {
-					widened = append(widened, ids[name])
-				}
-			}
-			alone := &aloneCheck{features: features, passed: map[string]bool{}}
-			production := productionTrees(trees)
-			for _, g := range packCohorts(suspects, selected, production) {
-				both := r.resolveCohort(features, env, g.names, p("jobs", str(lead, "id")), deadline, key, graphInputs)
-				if slices.ContainsFunc(g.names, func(name string) bool { hides, _ := jointDiffers(production[ids[name]], both, name); return hides }) {
-					for _, name := range g.names { // together they still hide something: each by itself
-						alone.groups = append(alone.groups, []string{name})
+				hides, own, any := jointDiffers(trees[ids[name]], joint, name)
+				for list, on := range map[*[]int]bool{&libraries: hides, &testers: any, &widened: own} {
+					if on {
+						*list = append(*list, ids[name])
 					}
-					continue
 				}
-				alone.groups = append(alone.groups, g.names)
+				jobs[ids[name]]["exact"] = !any
 			}
+			alike := func(members []int, trees []map[string]string) (groups [][]string) {
+				for _, g := range packCohorts(members, selected, trees) {
+					both := r.resolveCohort(features, env, g.names, p("jobs", str(lead, "id")), deadline, key, graphInputs)
+					if slices.ContainsFunc(g.names, func(name string) bool { _, _, any := jointDiffers(trees[ids[name]], both, name); return any }) {
+						for _, name := range g.names { // together they still hide something: each by itself
+							groups = append(groups, []string{name})
+						}
+						continue
+					}
+					groups = append(groups, g.names)
+				}
+				return groups
+			}
+			// The library is asked with what production code asks for, the tests with that and what tests ask for.
+			library := &aloneCheck{features: features, target: "--lib", groups: alike(libraries, productionTrees(trees)), passed: map[string]bool{}}
+			testing := &aloneCheck{features: features, target: "--tests", groups: alike(testers, trees), passed: map[string]bool{}}
 			scope, steps := digestOf(names), map[string]*jointCargo{}
 			share := func(steps map[string]*jointCargo, name, cmd string, guard *aloneCheck) *jointCargo {
 				if steps[cmd] == nil {
@@ -432,42 +436,42 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 					if isLint.MatchString(cmd) {
 						continue
 					}
-					if tests := apart[name]; tests != nil && compilesTests.MatchString(cmd) {
-						mine[cmd] = share(tests, name, cmd, nil)
-						continue
+					switch tests := apart[name]; {
+					case !compilesTests.MatchString(cmd):
+						mine[cmd] = share(steps, name, cmd, library)
+					case tests != nil:
+						mine[cmd] = share(tests, name, cmd, testing)
+					default:
+						mine[cmd] = share(steps, name, cmd, testing)
 					}
-					mine[cmd] = share(steps, name, cmd, alone)
 				}
 			}
 		}
 	}
 }
 
-// declaredGroups puts the crates that declare the same features together, in the order they were asked for.
-func declaredGroups(members []int, selected []*Workspace, features cargoFeatures, trees []map[string]string) (groups [][]string) {
-	var declared []string
-	same := map[string][]string{}
+// jointGroups puts every crate Cargo can resolve into one request, in the order asked for: a declared feature is named with its
+// package, so it stays that package's own. Only the length of a command line makes another group.
+func jointGroups(members []int, selected []*Workspace, features cargoFeatures, trees []map[string]string) (groups [][]string) {
+	var all []string
 	for _, i := range members {
-		if id := selected[i].ID; len(trees[i]) > 0 {
-			if same[features[id]] == nil {
-				declared = append(declared, features[id])
-			}
-			same[features[id]] = append(same[features[id]], id)
+		if len(trees[i]) > 0 {
+			all = append(all, selected[i].ID)
 		}
 	}
-	for _, d := range declared {
-		for _, names := range cohortChunks(same[d], 8000, "cargo clippy", " --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings") {
-			if len(names) > 1 && len(features.selection(names)) <= 7800 {
-				groups = append(groups, names)
-			}
+	for _, names := range cohortChunks(all, 7000, "cargo clippy", " --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings") {
+		for len(names) > 1 && len(features.selection(names)) > 7800 {
+			groups, names = append(groups, names[:len(names)/2]), names[len(names)/2:]
 		}
+		groups = append(groups, names)
 	}
-	return groups
+	return slices.DeleteFunc(groups, func(names []string) bool { return len(names) < 2 })
 }
 
-// jointDiffers compares what Cargo resolves for a crate alone with what it resolves beside the others: hides is a library of its
-// production code with other features, which could hide one the crate never asked for; own is the crate itself with other features.
-func jointDiffers(alone, joint map[string]string, name string) (hides, own bool) {
+// jointDiffers compares what Cargo resolves for a crate alone with what it resolves beside the others. hides: a library of its
+// production code has other features, which could hide one the crate never asked for. own: the crate itself has. any: any of the
+// two, or a library of its tests.
+func jointDiffers(alone, joint map[string]string, name string) (hides, own, any bool) {
 	for key, features := range alone {
 		if joint[key] == features {
 			continue
@@ -475,8 +479,9 @@ func jointDiffers(alone, joint map[string]string, name string) (hides, own bool)
 		mode, id, _ := strings.Cut(key, ":")
 		hides = hides || !strings.Contains(mode, "dev")
 		own = own || strings.HasPrefix(id, name+" v")
+		any = true
 	}
-	return hides, own
+	return hides, own, any
 }
 
 // productionTrees leaves out what only tests ask for.
@@ -489,10 +494,11 @@ func productionTrees(trees []map[string]string) []map[string]string {
 	return out
 }
 
-// aloneCheck asks of the crates whose libraries the joint build gave other features whether each compiles with its own: a type
-// check of the library, which generates no code. Only what passes takes the joint result; the others run their own commands (L349).
+// aloneCheck asks of the crates that the joint build gives other features whether each compiles with its own: a type check of the
+// library, or of the tests, which generates no code. Only what passes takes the joint result; the others run their own command (L349).
 type aloneCheck struct {
 	features cargoFeatures
+	target   string
 	groups   [][]string
 	ran      bool
 	passed   map[string]bool
@@ -502,27 +508,40 @@ func (a *aloneCheck) allows(name, cwd string, env Env, dir string, limit float64
 	if a == nil || !slices.ContainsFunc(a.groups, func(names []string) bool { return slices.Contains(names, name) }) {
 		return true, 0
 	}
-	if !a.ran {
-		a.ran = true
-		for i, names := range a.groups {
-			log := filepath.Join(dir, "alone-"+strconv.Itoa(i+1)+".log")
-			cmd := "cargo check --lib --locked --release --keep-going --message-format=json" + a.features.selection(names)
-			_, took, late := runLogged(cmd, true, cwd, env, log, limit-seconds, strings.Fields(cmd)...)
-			if seconds += took; late {
-				break
-			}
-			// Only a library that Cargo names as made has passed: one behind a broken library is never reached, and has no error.
-			for _, line := range splitLines(readText(log)) {
-				var m cargoMessage
-				if json.Unmarshal([]byte(line), &m) == nil && m.Reason == "compiler-artifact" {
-					if pkg, _ := packageOf(m.PackageID, m.ManifestPath); slices.Contains(names, pkg) && validateBatchManifest(cwd, m) == nil {
-						a.passed[pkg] = true
-					}
-				}
-			}
+	for i := 0; !a.ran && i < len(a.groups); i++ {
+		names := a.groups[i]
+		log := filepath.Join(dir, "alone"+a.target+"-"+strconv.Itoa(i+1)+".log")
+		cmd := "cargo check " + a.target + " --locked --release --keep-going --message-format=json" + a.features.selection(names)
+		code, took, late := runLogged(cmd, true, cwd, env, log, limit-seconds, strings.Fields(cmd)...)
+		if seconds += took; late {
+			break
+		}
+		made, broken := cargoMade(readText(log), cwd, a.target == "--tests")
+		for _, one := range names {
+			a.passed[one] = code == 0 || made[one] && !broken[one]
 		}
 	}
+	a.ran = true
 	return a.passed[name], seconds
+}
+
+// cargoMade reads which packages of this folder Cargo made and which had an error. One behind a broken library is never reached:
+// it is in neither.
+func cargoMade(raw, cwd string, tests bool) (made, broken map[string]bool) {
+	made, broken = map[string]bool{}, map[string]bool{}
+	for _, line := range splitLines(raw) {
+		var m cargoMessage
+		if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &m) != nil {
+			continue
+		}
+		switch pkg, _ := packageOf(m.PackageID, m.ManifestPath); {
+		case strings.HasPrefix(m.Message.Level, "error"):
+			broken[pkg] = true
+		case m.Reason == "compiler-artifact" && (m.Profile.Test || !tests) && validateBatchManifest(cwd, m) == nil:
+			made[pkg] = true
+		}
+	}
+	return made, broken
 }
 
 // The existing workspace runner still owns each cache key, target marker,
