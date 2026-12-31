@@ -13,11 +13,17 @@ SRC = 'qualification-gate/src'
 OUT = Path('evidence')
 OUT.mkdir(exist_ok=True)
 NEGATIVE = {
+    'TestRustAttributeInExampleDoesNotChangeEvidence': 'raw Rust example changed active evidence',
     'TestResolvedPlanWorkDoesNotRescanSources': 'fixed commit reprocessed managed source files',
     'TestStdCodeCandidatePreservesDetectorDecisions': 'qa-native',
     'TestWorkspaceReadCost': 'workspace selection allocated',
     'TestJourneyGCA18FailedProductionCompileStaysOneRequest': 'failed production compile was retried or split',
     'TestJourneyGCA18FailedTestCompileStaysOneRequest': 'failed test compile was retried or split',
+}
+INTERMEDIATE = {
+    'TestRustAttributeInExampleDoesNotChangeEvidence': 'Rust example produced an active finding',
+    'TestResolvedPlanWorkDoesNotRescanSources': 'fixed commit reprocessed managed source files',
+    'TestJourneyGCA18FailedTestCompileStaysOneRequest': 'test compile diagnostic=false',
 }
 STABLE = {
     'TestResolvedPlansStayPrivateAndFollowTheCommit',
@@ -61,19 +67,20 @@ def collect(role):
     diagnostics += re.findall(r'(?m)GC-A18: test compile diagnostic=\w+ blocked=\w+ member=[\w-]+ build=[\w-]+ aggregate=[\w-]+',logs)
     diagnostics += re.findall(r'GC-A18 compile evidence: [a-z0-9 =]+',logs)
     diagnostics += re.findall(r'GC-A18 stage: (?:error: |\$ cargo test )[A-Za-z0-9_ :.(),`=\\-]+',logs)
+    diagnostics += re.findall(r'Rust example produced an active finding|raw Rust example changed active evidence|fixed commit reprocessed managed source files|lost a retired QA command',logs)
     evidence = dict(diagnostics=diagnostics, run=rid, bootstrap=version['commit'], commit=head, tree=git('rev-parse', 'HEAD:'+SRC), role=role,
-                    source=os.environ['GATE_BEFORE' if role=='before' else 'GATE_SOURCE'],
+                    source=os.environ['GATE_SOURCE' if role=='after' else 'GATE_'+role.upper()],
                     results=results, samples=samples, wall_s=elapsed, exit=done.returncode,
                     status=doc.get('status'))
     (OUT/(role+'.json')).write_text(json.dumps(evidence, indent=2), encoding='utf8')
     print(json.dumps(evidence), flush=True)
     if collections.Counter(test for _, test in results) != collections.Counter(PROBES):
         raise ValueError('Missing, repeated or unselected witness')
-    expected = set(NEGATIVE) if role=='before' else set()
+    expected = {'before': NEGATIVE, 'intermediate': INTERMEDIATE, 'after': {}}[role]
     for status, test in results:
         if status != ('FAIL' if test in expected else 'PASS'):
             raise ValueError('Unexpected result for '+test)
-        if test in expected and NEGATIVE[test] not in logs:
+        if test in expected and expected[test] not in logs:
             raise ValueError('Wrong historical failure for '+test)
     if collections.Counter(s.split('=')[0] for s in samples) != {
             'inventory lookups': 3, 'standard mode': 3, 'plain-rust bytes': 1, 'workspace paths': 1, 'discovery fresh': 1}:
@@ -88,12 +95,19 @@ before = os.environ['GATE_BEFORE']
 git('diff','--exit-code',os.environ['GATE_SOURCE'],'HEAD','--',SRC)
 changed = git('diff','--name-only',before,'HEAD','--',SRC).splitlines()
 prod = [f for f in changed if not f.endswith('_test.go')]
-assert {Path(f).name for f in prod} == {'cargo_cohort.go','commit.go','standard.go','cargo.go','discover.go','lints.go','config.go'}
-git('restore','--staged','--worktree','--source',before,'--',*prod)
-git('-c','user.name=Measurement','-c','user.email=measurement@localhost','commit','-qm','Replay the same new witnesses on the frozen Gate sources')
-assert all(f.endswith('_test.go') for f in git('diff','--name-only',before,'HEAD','--',SRC).splitlines())
-try:
-    collect('before')
-finally:
-    git('switch','--detach',start)
-    collect('after')
+assert {Path(f).name for f in prod} == {'cargo_cohort.go','commit.go','standard.go','cargo.go','discover.go','lints.go','config.go','suite_standard.go'}
+errors=[]
+for role in ('before', 'intermediate', 'after'):
+    source = os.environ['GATE_SOURCE' if role=='after' else 'GATE_'+role.upper()]
+    if role!='after':
+        git('restore','--staged','--worktree','--source',source,'--',*prod)
+        git('-c','user.name=Measurement','-c','user.email=measurement@localhost','commit','-qm','Replay the same new witnesses on '+source)
+    assert all(f.endswith('_test.go') for f in git('diff','--name-only',source,'HEAD','--',SRC).splitlines())
+    try:
+        collect(role)
+    except ValueError as e:
+        errors.append([role,str(e)])
+    finally:
+        git('switch','--detach',start)
+if errors:
+    raise ValueError(errors)

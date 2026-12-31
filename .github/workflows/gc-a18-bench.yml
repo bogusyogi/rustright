@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · 855214f7 · replay five failures & eleven controls on all hosts"
+run-name: "GC-A18 · 43fb141b · 17 probes on three Gate revisions on three platforms"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -18,7 +18,8 @@ jobs:
       run:
         shell: bash
     env:
-      GATE_SOURCE: 855214f73b10b50abb31538f9d86e3e11edfe85f
+      GATE_SOURCE: 43fb141bf3753b3e1715bddeb07f74ea7ac0905d
+      GATE_INTERMEDIATE: 224865ae2e8015d6ffa690d648337f60e7f9d8c8
       GATE_BEFORE: 7423bcac5e5bb35a787f53ade3825066ac92e1d5
       CASE: ${{ matrix.suite }}
       RK_GATE_VERSION: 0.6.44
