@@ -97,6 +97,9 @@ func inspectRoot(files map[string]bool, read func(string) string) *rootInputs {
 				dir = path.Dir(dir)
 			}
 			if dir != "." && !root.members[dir] {
+				// Another member can point directly at this source without
+				// reading the excluded package's own manifest.
+				root.opaque = append(root.opaque, file)
 				continue
 			}
 			// A source can include a manifest verbatim, even through concat!.
@@ -183,7 +186,7 @@ func (root *rootInputs) localSources(dir string, table map[string]any) bool {
 }
 
 func (root *rootInputs) memberKey(ws *Workspace) string {
-	if root == nil || !slices.Contains(ws.Reads, "Cargo.toml") || usesPrivateInput(ws, root.opaque) {
+	if root == nil || !root.members["crates/"+ws.ID] || !slices.Contains(ws.Reads, "Cargo.toml") || usesPrivateInput(ws, root.opaque) {
 		return ""
 	}
 	own := false

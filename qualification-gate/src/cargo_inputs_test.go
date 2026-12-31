@@ -62,6 +62,18 @@ func TestScopedCargoKeys(t *testing.T) {
 	}
 	ws.Reads = ws.Reads[:len(ws.Reads)-1]
 	delete(files, "shared/main.rs")
+	files["crates/x/Cargo.toml"] = inputMember
+	files["crates/x/build.rs"] = "fn main(){}"
+	files["crates/x/src/shared.rs"] = `const ROOT: &str = include_str!("../../../Cargo.toml");`
+	files["crates/b/Cargo.toml"] = inputMember + "[[bin]]\nname='shared'\npath='../x/src/shared.rs'"
+	ws.Reads = append(ws.Reads, "crates/x/src")
+	if key() != "" {
+		t.Fatal("narrowed a source read below an opaque package")
+	}
+	ws.Reads = ws.Reads[:len(ws.Reads)-1]
+	delete(files, "crates/x/Cargo.toml")
+	delete(files, "crates/x/build.rs")
+	delete(files, "crates/x/src/shared.rs")
 	files["crates/b/Cargo.toml"] = inputMember
 	ws.Reads = append(ws.Reads, "crates")
 	if key() != "" {

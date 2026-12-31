@@ -103,11 +103,27 @@ func TestJourneyCampaign(t *testing.T) {
 		}
 		before := readText(t, history)
 		found := map[string]bool{}
+		hasTiming := false
 		for _, line := range strings.Split(before, "\n") {
 			var row map[string]any
 			if json.Unmarshal([]byte(line), &row) == nil && row["status"] == "pass" && row["commit"] == sha && row["repo"] == filepath.FromSlash(j.git("rev-parse", "--show-toplevel")) {
-				found[row["workspaces"].(string)] = true
+				id, _ := row["workspaces"].(string)
+				found[id] = true
+				if id == "campaign-a" {
+					for _, field := range []string{"crate_seconds", "test_binary_seconds", "test_seconds"} {
+						times, _ := row[field].(map[string]any)
+						for label, raw := range times {
+							cost, _ := raw.(float64)
+							if (label == id || strings.HasPrefix(label, id+"/") || strings.HasPrefix(label, id+" ")) && cost > 0 {
+								hasTiming = true
+							}
+						}
+					}
+				}
 			}
+		}
+		if !hasTiming {
+			t.Fatal("no usable campaign-a timing in child ledger")
 		}
 		if !found["ui"] || !found["campaign-a"] || !found["campaign-b"] {
 			t.Fatal("missing child history", found)
