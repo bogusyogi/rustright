@@ -16,8 +16,11 @@ func TestRetainedProgramFindsNativeSibling(t *testing.T) {
 	}
 	if os.Getenv("CARGO_PKG_NAME") == "fixture-layout-probe" {
 		peer := filepath.Join(filepath.Dir(self), "shell_engine_fixture-26bd87ca"+filepath.Ext(self))
-		if readText(peer) != "engine" {
+		if filepath.Ext(self) != exeSuffix {
 			t.Fatal("retained launch lost sibling extension")
+		}
+		if readText(peer) != "engine" {
+			t.Fatal("retained launch missed native peer")
 		}
 		if err := os.WriteFile(filepath.Join(filepath.Dir(self), "invoked"), []byte(self), 0600); err != nil {
 			t.Fatal(err)
@@ -46,14 +49,14 @@ func TestRetainedProgramFindsNativeSibling(t *testing.T) {
 	}
 	log := filepath.Join(root, "test.log")
 	launch := func() int {
-		code, _, late, handled := runTestExes("cargo test --release --tests -- -test.run=^TestRetainedProgramFindsNativeSibling$", root, root, Env{}, log, 30)
+		code, _, late, handled := runTestExes("cargo test --release --tests -- -test.run=TestRetainedProgramFindsNativeSibling", root, root, Env{}, log, 30)
 		if !handled || late {
 			t.Fatalf("unexpected retained launch result: %d %t %t", code, late, handled)
 		}
 		return code
 	}
 	if code := launch(); code != 0 {
-		t.Fatalf("retained launch lost sibling extension: %d: %s", code, readText(log))
+		t.Fatalf("retained program failed with exit %d: %s", code, readText(log))
 	}
 	ran := strings.TrimSpace(readText(filepath.Join(root, "invoked")))
 	if realPath(filepath.Dir(ran)) != realPath(root) || filepath.Ext(ran) != exeSuffix || ran != retained && isFile(ran) || fileDigest(retained) != hash {
