@@ -1,0 +1,131 @@
+"""GC-A18 measurements. Only a Gate executable launches the project toolchain."""
+import argparse, collections, datetime, hashlib, json, os, platform, re, subprocess, sys, time
+from pathlib import Path
+
+HERE=Path(__file__).resolve().parent
+def load(f):
+    return json.loads(f.read_text(encoding='utf8'))
+def save(f, data):
+    f.write_text(json.dumps(data,indent=2)+'\n',encoding='utf8')
+def phase_logs(home, run):
+    records=[]
+    for d in (home/'jobs').glob('*'):
+        if not (d/'run').is_file() or (d/'run').read_text().strip()!=run: continue
+        for f in sorted(d.glob('*.log')):
+            st=f.stat()
+            with f.open('rb') as stream:
+                command=stream.readline(32768).decode(errors='replace').rstrip()
+                if not command.startswith('$ cargo '): continue
+                sample=stream.read(1024)
+                if sample.startswith((b'shared Cargo log:',b'linted with ',b'shared test',b'compiled with ')): continue
+                stream.seek(0)
+                pkgs=re.findall(r' -p ([a-zA-Z0-9_-]+)',command)
+                kind=command.split()[2]
+                if kind=='test':
+                    kind='test-build' if '--no-run' in command else 'doc' if '--doc' in command else 'test'
+                if kind=='build':kind='release'
+                # The per-member split JSON contains no actual Cargo completion.
+                comp=[];duration=None;reused=0
+                for line in stream:
+                    m=re.search(rb'Finished [^\n]*? in (?:(\d+)m )?([.\d]+)s',line)
+                    if m: duration=int(m[1] or 0)*60+float(m[2])
+                    if line.lstrip().startswith(b'Fresh '):reused+=1
+                    m=re.match(rb'\s*Compiling (\S+) v(\S+)',line)
+                    if m:comp.append(b'@'.join(m.groups()).decode(errors='replace'))
+                records.append(dict(job=d.name,log=f.name,phase=kind,packages=pkgs,
+                    flags=re.findall(r' --features ([\w/,-]+)',command),
+                    seconds=duration,compiled=comp,fresh=reused,
+                    start_approx=getattr(st,'st_birthtime',None),end_approx=st.st_mtime))
+    return records
+
+def phase_summary(records):
+    out={}
+    for phase in sorted({r['phase'] for r in records}):
+        all_rows=[r for r in records if r['phase']==phase]
+        a=[r for r in all_rows if r['seconds'] is not None]
+        units=[name for r in a for name in r['compiled']]
+        out[phase]=dict(completions=len(a),logs=len(all_rows),
+           cargo_s=round(sum(r['seconds'] for r in a),3) if a else None,
+           compile_lines=len(units),distinct=len(set(units)),fresh=sum(r['fresh'] for r in a))
+    return out
+
+def safe(text):
+    # Never include environment values, arbitrary test output or command lines in artifacts.
+    return re.sub('[^A-Za-z0-9_.:-]','_',str(text))[:130]
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument('--gate',type=Path,required=True)
+    ap.add_argument('--repo',type=Path,required=True)
+    ap.add_argument('--case',choices=['A','B'],required=True)
+    ap.add_argument('--output',type=Path,required=True)
+    ap.add_argument('--repeat',type=int,default=1)
+    a=ap.parse_args()
+    repo=a.repo.resolve();gate=a.gate.resolve();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
+    case=load(HERE/(a.case+'.json'));sha=case['commit'];ws=case['workspaces']
+    assert len(ws)==len(set(ws))=={'A':19,'B':18}[a.case]
+    def rev(key):return subprocess.check_output(['git','rev-parse',key],cwd=repo,text=True).strip()
+    if rev('HEAD')!=sha:raise SystemExit('RightKit revision differs')
+    home=Path(os.environ['GATE_HOME']).resolve()
+    version=json.loads(subprocess.check_output([str(gate),'version','--json']))
+    summary=dict(case=a.case,commit=sha,tree=rev('HEAD^{tree}'),workspaces=ws,gate=version.get('commit'),
+      version=version.get('version'),binary_sha256=hashlib.sha256(gate.read_bytes()).hexdigest(),
+      platform=platform.system(),arch=platform.machine(),cores=os.cpu_count(),runner=os.environ.get('ImageVersion'),
+      run=os.environ.get('GITHUB_RUN_ID'),restored=os.environ.get('INTERMEDIATE_KEY',''),observations=[])
+    def record(x):
+        summary['observations'].append(x)
+        save(out/'measurements.json',summary)
+        print(json.dumps(x),flush=True)
+        with (out/'summary.md').open('a',encoding='utf8') as f:
+            f.write('- '+x['name']+' '+x['status']+' · '+str(x['wall_s'])+'s wall · '+str(x.get('work_s','—'))+'s work · '+str(x.get('queue_s','—'))+'s queued\n')
+    def call(name,op,selectors):
+        prior=set((home/'runs').glob('*.json'))
+        ledger=home/'logs'/'builds.jsonl';position=ledger.stat().st_size if ledger.exists() else 0
+        args=[str(gate),op,str(repo),'--commit',sha]
+        for p in selectors:args+=['--workspace',p]
+        if op!='stored':args+=['--json']
+        print('Starting',name,len(selectors),flush=True)
+        t=time.monotonic()
+        proc=subprocess.run(args,cwd=repo,capture_output=True)
+        wall=round(time.monotonic()-t,3)
+        try: doc=json.loads(proc.stdout)
+        except Exception: doc={}
+        x=dict(name=name,wall_s=wall,exit=proc.returncode,status=safe(doc.get('status','pass' if proc.returncode==0 else 'fail')))
+        if proc.returncode:
+            for txt in [proc.stderr.decode(errors='replace'),str(doc.get('reason','')),str(doc.get('error',''))]:
+                # Emit short diagnostic categories only.
+                print('diagnostic markers',sorted(set(re.findall(r'(?i)refused|failed|could not|cannot|unknown|missing|error(?:\[E\d+\])?|timeout|not found|stale|offline|invalid|dirty|toolchain|pinned|locked|expired|unavailable|unsupported|pnpm|preflight|architecture|mismatch|permission|denied|untracked|not a repository',txt))),flush=True)
+        for check in (doc.get('checks') or (doc.get('preflight') or {}).get('checks') or []):
+            if isinstance(check,dict) and check.get('status') not in ('pass','cached'):
+                x.setdefault('checks',[]).append([safe(check.get('id')),safe(check.get('status'))])
+        if op=='build':
+            runs=[load(p) for p in set((home/'runs').glob('*.json'))-prior]
+            rs=[r for r in runs if r.get('route')=='build' and r.get('commit')==sha]
+            rid=rs[0]['run_id'] if len(rs)==1 else (doc.get('build') or {}).get('run_id')
+            if rid:
+                x['run_id']=rid
+                logs=phase_logs(home,rid);save(out/(name+'-logs.json'),logs)
+                x['phases']=phase_summary(logs)
+            if ledger.exists():
+                with ledger.open('rb') as f:
+                    f.seek(position)
+                    rows=[json.loads(line) for line in f if line.strip()]
+                matched=[r for r in rows if r.get('commit')==sha and sorted(r.get('workspaces','').split())==sorted(selectors)]
+                if len(matched)==1:
+                    row=matched[0]
+                    x.update(work_s=row['worked_seconds'],queue_s=row['in_line_seconds'],built=row['crates_built'],reused=row['crates_reused'],
+                             test_step_s=round(sum((row.get('test_seconds') or {}).values()),3),ledger=row['status'])
+            spaces=(doc.get('build') or {}).get('workspaces') or {}
+            x['verdicts']={safe(k):safe(v.get('status')) for k,v in spaces.items()}
+            x['test_counts']=dict(collections.Counter(safe(r.get('status')) for r in (doc.get('test') or {}).get('outcomes',[])))
+            x['complete']=set(spaces)==set(selectors) and all(v.get('status')=='pass' for v in spaces.values()) and x.get('ledger')=='pass'
+            x['under_600']=x['complete'] and x['work_s']<600 and proc.returncode==0
+        record(x)
+        return proc.returncode or (1 if op=='build' and not x['complete'] else 0)
+    for name,op,selection in [('locked-fetch','fetch',ws[:1]),('preflight','preflight',ws),
+                              ('first','build',ws),('stored','stored',ws)]:
+        result=call(name,op,selection)
+        if result:return result
+    for i in range(a.repeat):
+        if call('repeat-'+str(i+1),'build',ws):return 1
+    return call('small','build',['rightkit-ownership'])
+if __name__=='__main__':sys.exit(main())

@@ -1,0 +1,24 @@
+{
+  "commit": "d4dbda6789fef3239c035724693c42bae9f8ea9a",
+  "workspaces": [
+    "rightkit-agent-server",
+    "rightkit-agent-server-cli",
+    "rightkit-agent-server-client",
+    "rightkit-agent-server-config",
+    "rightkit-agent-server-context",
+    "rightkit-agent-server-contract",
+    "rightkit-agent-server-driver",
+    "rightkit-agent-server-host",
+    "rightkit-agent-server-log",
+    "rightkit-agent-server-provider",
+    "rightkit-agent-server-run",
+    "rightkit-agent-server-session",
+    "rightkit-agent-server-stores",
+    "rightkit-agent-server-supervision",
+    "rightkit-agent-server-tools",
+    "rightkit-agent-server-tui",
+    "rightkit-agent-server-workflow",
+    "rightkit-agent-server-workspace",
+    "rightkit-ownership"
+  ]
+}

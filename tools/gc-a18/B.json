@@ -1,0 +1,23 @@
+{
+  "commit": "21186b0db969d2ae296108c40c92cc41b0bf7816",
+  "workspaces": [
+    "rightkit-agent-server",
+    "rightkit-agent-server-access",
+    "rightkit-agent-server-automation",
+    "rightkit-agent-server-collaboration",
+    "rightkit-agent-server-commands",
+    "rightkit-agent-server-console",
+    "rightkit-agent-server-extensions",
+    "rightkit-agent-server-host",
+    "rightkit-agent-server-launch",
+    "rightkit-agent-server-live",
+    "rightkit-agent-server-preferences",
+    "rightkit-agent-server-projects",
+    "rightkit-agent-server-runtime",
+    "rightkit-agent-server-services",
+    "rightkit-agent-server-session-routes",
+    "rightkit-agent-server-state",
+    "rightkit-agent-server-stdio",
+    "rightkit-ownership"
+  ]
+}
