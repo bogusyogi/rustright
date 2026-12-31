@@ -1,0 +1,212 @@
+name: Gate CI (shared)
+
+# Reusable hosted half of `gate ci` / `gate remote` for public repositories (OD-04).
+# Each public repository calls this file from a generated .github/workflows/ci.yml,
+# pinned by a full commit SHA. Runs start only when that caller is dispatched.
+# Nothing here compiles Gate: it installs a published, checksum-verified release.
+
+on:
+  workflow_call:
+    inputs:
+      expected_sha:
+        description: The commit the gate passed on the machine that asked
+        required: true
+        type: string
+      expected_tree:
+        description: That commit's tree; a job that checks out anything else stops
+        required: true
+        type: string
+      request_id:
+        description: The gate's own name for the run that asked
+        required: true
+        type: string
+      run_id:
+        description: The caller's run id, bound by the caller
+        required: true
+        type: string
+      run_attempt:
+        description: The caller's run attempt, bound by the caller
+        required: true
+        type: string
+      runners:
+        description: JSON array of runner labels; Linux unless a repository needs macOS or Windows
+        required: false
+        type: string
+        default: '["ubuntu-24.04"]'
+      units:
+        description: JSON array of workspace IDs (gate --workspace), one job each; Gate names every workspace it builds
+        required: true
+        type: string
+      gate_version:
+        description: The published RustRight Gate release to install
+        required: false
+        type: string
+        default: '0.6.44'
+
+permissions:
+  contents: read
+
+# An older run for the same ref is cancelled when a newer one starts.
+concurrency:
+  group: gate-ci-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bind:
+    name: Bind the requested commit and inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runners: ${{ steps.check.outputs.runners }}
+      units: ${{ steps.check.outputs.units }}
+    steps:
+      - name: Check the inputs
+        id: check
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_TREE: ${{ inputs.expected_tree }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          RUN_ID: ${{ inputs.run_id }}
+          RUN_ATTEMPT: ${{ inputs.run_attempt }}
+          RUNNERS: ${{ inputs.runners }}
+          UNITS: ${{ inputs.units }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ -n "$REQUEST_ID" ]]
+          [[ "$RUN_ID" = "$GITHUB_RUN_ID" ]]
+          [[ "$RUN_ATTEMPT" = "$GITHUB_RUN_ATTEMPT" ]]
+          echo "$RUNNERS" | jq -e 'type == "array" and length > 0 and all(type == "string" and test("^[A-Za-z0-9._-]+$"))' > /dev/null
+          echo "$UNITS" | jq -e 'type == "array" and length > 0 and all(type == "string" and test("^[A-Za-z0-9._-]+$"))' > /dev/null
+          echo "runners=$(echo "$RUNNERS" | jq -c .)" >> "$GITHUB_OUTPUT"
+          echo "units=$(echo "$UNITS" | jq -c .)" >> "$GITHUB_OUTPUT"
+
+  qualify:
+    name: Gate ${{ matrix.runner }} ${{ matrix.unit }}
+    needs: bind
+    runs-on: ${{ matrix.runner }}
+    # No job runs longer than 10 minutes; a slow one fails here and is seen.
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(needs.bind.outputs.runners) }}
+        unit: ${{ fromJSON(needs.bind.outputs.units) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the requested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: The commit and tree the gate passed
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          EXPECTED_TREE: ${{ inputs.expected_tree }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
+
+      - name: Restore the kept build
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: gate-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'rust-toolchain', '**/Cargo.lock', 'Cargo.lock') }}
+          restore-keys: |
+            gate-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install the published Gate release (Linux and macOS, checksum verified)
+        if: runner.os != 'Windows'
+        env:
+          GATE_VERSION: ${{ inputs.gate_version }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/bogusyogi/rustright/releases/download/v$GATE_VERSION"
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) target=linux-x86_64 ;;
+            Linux-ARM64) target=linux-arm64 ;;
+            macOS-ARM64) target=macos-arm64 ;;
+            macOS-X64) target=macos-x86_64 ;;
+            *) echo "no published Gate release for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          d="$RUNNER_TEMP/gate-release"
+          rm -rf "$d"; mkdir -p "$d"
+          archive="rustright-$GATE_VERSION-$target.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$d/checksums.json" "$base/checksums.json"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$d/$archive" "$base/$archive"
+          test "$(jq -r .algorithm "$d/checksums.json")" = sha256
+          want=$(jq -r --arg n "$archive" '.assets[$n] // empty' "$d/checksums.json")
+          test -n "$want"
+          if command -v sha256sum > /dev/null; then got=$(sha256sum "$d/$archive" | cut -d' ' -f1); else got=$(shasum -a 256 "$d/$archive" | cut -d' ' -f1); fi
+          test "$got" = "$want"
+          tar -xzf "$d/$archive" -C "$d"
+          test -x "$d/bin/gate"
+          echo "$d/bin" >> "$GITHUB_PATH"
+
+      - name: Install the published Gate release (Windows, checksum verified)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GATE_VERSION: ${{ inputs.gate_version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = "https://github.com/bogusyogi/rustright/releases/download/v$env:GATE_VERSION"
+          $d = Join-Path $env:RUNNER_TEMP 'gate-release'
+          New-Item -ItemType Directory -Force -Path $d | Out-Null
+          $archive = "rustright-$env:GATE_VERSION-windows-x86_64.zip"
+          Invoke-WebRequest -UseBasicParsing -Uri "$base/checksums.json" -OutFile (Join-Path $d 'checksums.json')
+          Invoke-WebRequest -UseBasicParsing -Uri "$base/$archive" -OutFile (Join-Path $d $archive)
+          $sums = Get-Content -Raw (Join-Path $d 'checksums.json') | ConvertFrom-Json
+          if ($sums.algorithm -ne 'sha256') { throw 'checksums.json is not sha256' }
+          $want = $sums.assets.$archive
+          if (-not $want) { throw "no checksum for $archive" }
+          $got = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $d $archive)).Hash.ToLowerInvariant()
+          if ($got -ne $want) { throw "checksum mismatch for $archive" }
+          Expand-Archive -Path (Join-Path $d $archive) -DestinationPath $d -Force
+          if (-not (Test-Path (Join-Path $d 'bin/gate.exe'))) { throw 'gate.exe missing from the release' }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $d 'bin')
+
+      - name: The gate's preflight on this commit
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          UNIT: ${{ matrix.unit }}
+        run: gate preflight . --commit "$EXPECTED_SHA" --workspace "$UNIT"
+
+      - name: The gate's build on this commit
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          UNIT: ${{ matrix.unit }}
+        run: gate build . --commit "$EXPECTED_SHA" --workspace "$UNIT"
+
+      - name: Size of the kept build
+        id: size
+        if: success() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.cache.outputs.cache-matched-key != steps.cache.outputs.cache-primary-key
+        run: |
+          set -uo pipefail
+          kib=$(du -sk ~/.cargo/registry/index ~/.cargo/registry/cache ~/.cargo/git/db target 2>/dev/null | awk '{s += $1} END {print s + 0}')
+          echo "kept build is $kib KiB"
+          # Ten gigabytes per repository in all; one kept build per system, toolchain and lock file stays well under it.
+          if [ "$kib" -lt 3145728 ]; then echo "fits=true" >> "$GITHUB_OUTPUT"; else echo "fits=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Save the kept build (default branch, after success)
+        if: success() && steps.size.outputs.fits == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
