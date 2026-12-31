@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · 0d4f8101 · all eight GC-A18 release controls"
+run-name: "GC-A18 · 0d4f8101 · cfg_attr & transitive re-export vs 264f935d"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -10,8 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        suite: [controls]
+        os: [ubuntu-latest]
+        suite: [controls, historical]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
