@@ -32,7 +32,7 @@ jobs:
           git -C rustright diff --exit-code a2beb3faf58e3465da874e9c75f0c4e017e42622 HEAD -- 'qualification-gate/src/*.go' ':(exclude)*_test.go'
           echo "GATE_HOME=$RUNNER_TEMP/pilot-home" >> "$GITHUB_ENV"
           if [ "$CASE" != controls ]; then
-            echo "RK_SHA=$(python -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"])' rustright/tools/gc-a18/$CASE.json)" >> "$GITHUB_ENV"
+            echo "RK_SHA=$(python -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"])' "rustright/tools/gc-a18/$CASE.json")" >> "$GITHUB_ENV"
           fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
