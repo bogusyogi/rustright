@@ -308,15 +308,15 @@ func TestScopeSize(t *testing.T) {
 	// 19,800, 31 December 2026 (v0.6.45): which libraries a crate can reach, renamed ones too, so only those ask for that check, and
 	// questions to Cargo that do not stand in line for one lock. The splitter
 	// that grouped crates by resolution is gone.
-	// 31 December 2026, Delivery V5 §5.2. Reserve 60 additional core
+	// 31 December 2026, Delivery V5 §5.2. Reserve 66 additional core
 	// lines for connecting local and hosted results to the outbox. Keep
 	// request recovery separately capped, like Suite QA below.
-	const limit = 19860
+	const limit = 19866
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}
 	files := sourceFiles(t)
-	const completionLimit = 266
+	const completionLimit = 334
 	if n := strings.Count(files["completion_event.go"], "\n"); n > completionLimit {
 		t.Fatalf("completion outbox is %d lines, over its limit of %d", n, completionLimit)
 	}

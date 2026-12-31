@@ -78,3 +78,44 @@ func TestRecoverEventAfterHostedReceiptBeforePublish(t *testing.T) {
 		}
 	}
 }
+
+func TestHostedRecoveryKeepsFirstReceiptRepairsSlotAndFollowsWatch(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	id, watch := newID(), newID()
+	ci := M{"schema": "rustright.ci/1", "request_id": id, "run_id": id, "repo_key": "fixture", "tree": "tree", "commit": "sha", "workflow_run_id": int64(12345678901), "workflow_run_attempt": 1, "status": "completed", "conclusion": "success", "url": "first"}
+	path := p("events", "receipts", id+".json")
+	if err := writeCompletionPending(id, M{"repo_key": "fixture", "tree": "tree", "commit": "sha"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(path, ci); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(p("events", "links", watch+".json"), M{"request_id": id}); err != nil {
+		t.Fatal(err)
+	}
+	if code := cmdStatus([]string{watch, "--json"}); code != exitOK {
+		t.Fatalf("status %d", code)
+	}
+	slot := resultFile("fixture", "tree", "ci-sha")
+	if str(readJSON(slot), "request_id") != id || !exists(completionEventFile(id)) {
+		t.Fatal("did not repair interrupted publication")
+	}
+	ci["url"] = "different"
+	if err := retainHosted(ci); err != nil || str(readJSON(path), "url") != "first" {
+		t.Fatal("immutable receipt replaced", err)
+	}
+	if err := writeJSON(slot, M{"request_id": "later", "workflow_run_id": int64(12345678902)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recoverHosted(id, readJSON(completionPendingFile(id))); err != nil || str(readJSON(slot), "request_id") != "later" {
+		t.Fatal("replaced newer result", err)
+	}
+	if err := writeCompletionPending(id, M{"status": "unobserved"}); err == nil {
+		t.Fatal("terminal request regressed")
+	}
+	ci["conclusion"] = "failure"
+	if err := retainHosted(ci); err == nil {
+		t.Fatal("conflicting verdict replaced first receipt")
+	}
+}

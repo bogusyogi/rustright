@@ -149,6 +149,11 @@ func writeCompletionPending(requestID string, values M) error {
 		return err
 	}
 	path := completionPendingFile(requestID)
+	lock := &OsLock{path: path + ".lock"}
+	if !lock.acquire() {
+		return fmt.Errorf("pending state busy for %s", requestID)
+	}
+	defer lock.release()
 	if exists(path) {
 		prior := readJSON(path)
 		if str(prior, "request_id") != requestID || str(prior, "schema") != completionPendingSchema {
@@ -200,19 +205,76 @@ func repairCompletion(id string, rec M) error {
 	return publishCompletionEvent(path, rec)
 }
 
+// Serialize watcher and recovery writers. Keep the first immutable receipt,
+// even if the provider later spells an otherwise equivalent URL differently.
+func retainHosted(ci M) error {
+	id := str(ci, "request_id")
+	path := p("events", "receipts", id+".json")
+	lock := &OsLock{path: path + ".lock"}
+	if !lock.acquire() {
+		return fmt.Errorf("receipt busy for %s", id)
+	}
+	defer lock.release()
+	if exists(path) {
+		old := readJSON(path)
+		for _, key := range []string{"request_id", "repo_key", "commit", "tree", "route", "workflow_run_id", "workflow_run_attempt", "status", "conclusion"} {
+			if string(encodeJSON(old[key])) != string(encodeJSON(ci[key])) {
+				return fmt.Errorf("conflicting hosted %s", key)
+			}
+		}
+	} else if err := writeJSON(path, ci); err != nil {
+		return err
+	}
+	return finishHostedCompletion(id)
+}
+
+func restoreCISlot(ci M) error {
+	repo, tree, commit := str(ci, "repo_key"), str(ci, "tree"), str(ci, "commit")
+	if repo == "" || tree == "" || str(ci, "status") != "completed" {
+		return nil
+	}
+	for _, v := range []string{repo, tree, commit} {
+		if v == "" || v == "." || v == ".." || strings.ContainsAny(v, `/\:`) {
+			return fmt.Errorf("invalid CI result key")
+		}
+	}
+	slot := resultFile(repo, tree, "ci-"+commit)
+	lock := &OsLock{path: slot + ".lock"}
+	if !lock.acquire() {
+		return fmt.Errorf("CI slot busy")
+	}
+	defer lock.release()
+	if exists(slot) {
+		old := readJSON(slot)
+		previous, valid := num(old, "workflow_run_id")
+		current, ok := num(ci, "workflow_run_id")
+		if !valid || !ok {
+			return fmt.Errorf("CI slot lacks provider identity")
+		}
+		if previous >= current {
+			return nil
+		}
+	}
+	return writeJSON(slot, ci)
+}
+
 func finishHostedCompletion(id string) error {
 	path := p("events", "receipts", id+".json")
 	ci := readJSON(path)
 	if ci == nil {
 		return fmt.Errorf("hosted request %s has no recorded terminal receipt", id)
 	}
-	if str(ci, "schema") != "rustright.ci/1" || str(ci, "request_id") != id || str(ci, "status") != "completed" {
+	if str(ci, "schema") != "rustright.ci/1" || str(ci, "request_id") != id || (str(ci, "status") != "completed" && str(ci, "status") != "refused") {
 		return fmt.Errorf("invalid hosted receipt")
 	}
+	slotErr := restoreCISlot(ci)
 	if err := publishCompletionEvent(path, ci); err != nil {
 		return err
 	}
-	return writeCompletionPending(id, M{"status": "completed", "terminal": true, "conclusion": ci["conclusion"], "receipt_ref": path})
+	if err := writeCompletionPending(id, M{"status": ci["status"], "terminal": true, "conclusion": ci["conclusion"], "receipt_ref": path}); err != nil {
+		return err
+	}
+	return slotErr
 }
 
 // recoverHosted performs read-back only. An empty or ambiguous match cannot
@@ -223,7 +285,16 @@ func recoverHosted(id string, pending M) (M, error) {
 	}
 	path := p("events", "receipts", id+".json")
 	if exists(path) {
-		return readJSON(path), finishHostedCompletion(id)
+		ci := readJSON(path)
+		if str(ci, "schema") != "rustright.ci/1" || str(ci, "request_id") != id {
+			return nil, fmt.Errorf("invalid hosted receipt")
+		}
+		for _, k := range []string{"commit", "tree", "repo_key", "workflow_run_id", "workflow_run_attempt", "route"} {
+			if pending[k] != nil && string(encodeJSON(pending[k])) != string(encodeJSON(ci[k])) {
+				return nil, fmt.Errorf("mismatched hosted %s", k)
+			}
+		}
+		return ci, finishHostedCompletion(id)
 	}
 	slug, wf, sha := str(pending, "slug"), str(pending, "workflow"), str(pending, "commit")
 	origin, _ := gitLine(str(pending, "repo"), "remote", "get-url", "origin")
@@ -251,7 +322,7 @@ func recoverHosted(id string, pending M) (M, error) {
 		return nil, fmt.Errorf("unverified hosted attempt for %s", id)
 	}
 	if data["status"] != "completed" || str(data, "conclusion") == "" {
-		return nil, fmt.Errorf("hosted attempt for %s is still pending", id)
+		return pending, nil
 	}
 	ci := M{"schema": "rustright.ci/1", "run_id": id, "request_id": id, "workflow_run_id": run, "workflow_run_attempt": 1, "url": data["html_url"], "status": "completed", "conclusion": data["conclusion"]}
 	for _, k := range []string{"commit", "tree", "repo", "repo_key", "route", "workflow", "source", "target", "origin", "preflight_digest", "build_digest", "test_digest"} {
@@ -259,8 +330,5 @@ func recoverHosted(id string, pending M) (M, error) {
 			ci[k] = v
 		}
 	}
-	if err := writeJSON(path, ci); err != nil {
-		return nil, err
-	}
-	return ci, finishHostedCompletion(id)
+	return ci, retainHosted(ci)
 }

@@ -1453,7 +1453,12 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 	}
 	if localID != "" {
 		if err := writeJSON(p("events", "links", localID+".json"), M{"request_id": sent["request_id"]}); err != nil {
-			return stop("cannot bind watch to request: %v", err)
+			pending["schema"], pending["request_id"], pending["status"], pending["conclusion"] = "rustright.ci/1", sent["request_id"], "refused", "refused"
+			if e := retainHosted(pending); e != nil {
+				eprint("gate: " + e.Error())
+			}
+			sent["status"], sent["error"] = "refused", fmt.Sprintf("cannot bind watch to request: %v", err)
+			return exitUsage, sent
 		}
 	}
 	answer, code, answered := ghCall(120*time.Second, "api", "-X", "POST", "-H", "X-GitHub-Api-Version: "+ghAPIVersion,
@@ -1502,14 +1507,7 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 				}
 				// A second request for the same commit can replace the latest slot,
 				// never the receipt referenced by an earlier completion event.
-				receiptPath := p("events", "receipts", str(sent, "request_id")+".json")
-				if err := writeJSON(receiptPath, ci); err != nil {
-					return stop("could not write the receipt: %v", err)
-				}
-				if err := writeJSON(resultFile(r.rkey, r.tree, "ci-"+r.sha), ci); err != nil {
-					return stop("could not update latest CI receipt: %v", err)
-				}
-				if err := finishHostedCompletion(str(sent, "request_id")); err != nil {
+				if err := retainHosted(ci); err != nil {
 					eprint("gate: completion notification pending: " + err.Error())
 				}
 				return either(f[2] == "success", exitOK, either(f[2] == "failure", exitFailed, exitUsage)), ci
