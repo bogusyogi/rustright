@@ -97,8 +97,8 @@ func (l *jointLint) run(cmd, cwd string, env Env, logPath string, limit float64)
 			if json.Unmarshal([]byte(line), &said) == nil && strings.HasPrefix(said.Message.Level, "error") {
 				name, _ := packageOf(said.PackageID, said.ManifestPath)
 				broken[name] = true
-				if l.exact[name] {
-					l.errors[name] += said.Message.Rendered + "\n"
+				if l.features != nil || l.exact[name] {
+					l.errors[name] += cmp.Or(said.Message.Rendered, "compiler error in "+name) + "\n"
 				}
 				if dir, err := filepath.Rel(cwd, filepath.Dir(said.ManifestPath)); err == nil {
 					folders = append(folders, filepath.ToSlash(dir))

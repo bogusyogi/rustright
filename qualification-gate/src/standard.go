@@ -387,8 +387,13 @@ func stdProfiles(text string) map[string][]string {
 
 // stdCode says whether a line of code, not a comment, matches: a comment or a detector's message is no lookup.
 func stdCode(text string, re *regexp.Regexp) bool {
+	// Removing the stock diagnostic below can join two partial tokens.
+	if re == stdTarget && !strings.Contains(text, "target") ||
+		re == suiteOldRust && !strings.Contains(text, "rightkit_") && !strings.Contains(text, "qa-native") && !strings.Contains(text, "hardcodes target/release") {
+		return false
+	}
 	inBlock := false
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		code := strings.TrimSpace(line)
 		for inBlock || strings.HasPrefix(code, "/*") {
 			if !inBlock {
@@ -458,11 +463,11 @@ func summarizeRSBlob(body string) rsBlobSummary {
 	// A detector can only fire when one of its literal tokens occurs.
 	// stdCode also removes a stock diagnostic, which can join two tokens.
 	has := func(token string) bool { return strings.Contains(body, token) }
-	s := rsBlobSummary{Lines: stdLineCount(body), Target: has("target") && stdCode(body, stdTarget)}
+	s := rsBlobSummary{Lines: stdLineCount(body), Target: stdCode(body, stdTarget)}
 	if has("include!") {
 		s.Includes = stdRustIncludes(body)
 	}
-	if (has("rightkit_") || has("qa-native") || has("hardcodes target/release")) && stdCode(body, suiteOldRust) {
+	if stdCode(body, suiteOldRust) {
 		s.Stub = body
 	} else if has("path") || has("include") {
 		s.Stub = strings.Join(rsStubKeep.FindAllString(body, -1), "\n")
@@ -948,9 +953,15 @@ func q1LinesAt(read func(string) string, repoSlug string, files map[string]bool)
 			}
 		}
 	}
-	plan, _, found, _ := discover.Discover(files, read)
 	var steps stdSteps
-	_ = json.Unmarshal([]byte(either(found, plan, "{}")), &steps)
+	for rel := range files {
+		if path.Base(rel) != "journeys.toml" || suiteFixture(rel) {
+			continue
+		}
+		plan, _, found, _ := discover.Discover(files, read)
+		_ = json.Unmarshal([]byte(either(found, plan, "{}")), &steps)
+		break
+	}
 	suiteStandard(files, read, steps, say)
 	return result
 }
@@ -1017,115 +1028,73 @@ func standardKeptImpl(repo, sha string) map[string]bool {
 	}
 	all := append(commits, trunk)
 
-	// Phase 1: for each commit compute a digest of Q1-relevant blob hashes concurrently.
+	// Limit both history walks. Each worker writes only its own index.
+	parallel := func(n int, visit func(int)) {
+		work := make(chan int)
+		var wg sync.WaitGroup
+		for range min(n, runtime.NumCPU(), 8) {
+			wg.Go(func() {
+				for i := range work {
+					visit(i)
+				}
+			})
+		}
+		for i := range n {
+			work <- i
+		}
+		close(work)
+		wg.Wait()
+	}
 	type commitInfo struct {
-		sha    string
 		digest string
 		files  map[string]bool
 		blobs  map[string]string
-		failed bool
 	}
 	infos := make([]commitInfo, len(all))
-	p1Workers := min(runtime.NumCPU(), 8, len(all))
-	p1Work := make(chan int, len(all))
-	for i := range all {
-		p1Work <- i
-	}
-	close(p1Work)
-	var p1WG sync.WaitGroup
-	for range p1Workers {
-		p1WG.Add(1)
-		go func() {
-			defer p1WG.Done()
-			for i := range p1Work {
-				commit := all[i]
-				files, blobs, err := commitFiles(repo, commit)
-				if err != nil {
-					infos[i].failed = true
-					continue
-				}
-				var parts []string
-				for rel, blobID := range blobs {
-					if keptQ1File(rel) {
-						parts = append(parts, rel+"\x00"+blobID)
-					}
-				}
-				slices.Sort(parts)
-				infos[i] = commitInfo{
-					sha:    commit,
-					digest: sha256Hex([]byte(strings.Join(parts, "\n"))),
-					files:  files,
-					blobs:  blobs,
-				}
+	parallel(len(all), func(i int) {
+		files, blobs, err := commitFiles(repo, all[i])
+		if err != nil {
+			return
+		}
+		var parts []string
+		for rel, blobID := range blobs {
+			if keptQ1File(rel) {
+				parts = append(parts, rel+"\x00"+blobID)
 			}
-		}()
-	}
-	p1WG.Wait()
+		}
+		slices.Sort(parts)
+		infos[i] = commitInfo{sha256Hex([]byte(strings.Join(parts, "\n"))), files, blobs}
+	})
+
+	// Repeating a digest cannot change the intersection. Keep its first
+	// representative so no second tree, map clone or lookup is needed.
+	seen := map[string]bool{}
+	distinct := infos[:0]
 	for _, ci := range infos {
-		if ci.failed {
+		if ci.digest == "" {
 			return nil
 		}
-	}
-
-	// Phase 2: collect distinct digests, evaluate Q1 findings concurrently.
-	seenDigest := map[string]bool{}
-	var distinct []commitInfo
-	for _, ci := range infos {
-		if !seenDigest[ci.digest] {
-			seenDigest[ci.digest] = true
+		if !seen[ci.digest] {
+			seen[ci.digest] = true
 			distinct = append(distinct, ci)
 		}
 	}
-
-	memo := make(map[string]map[string]bool, len(distinct))
 	repoSlug := standardRepoSlug(realPath(repo))
-
-	workers := min(runtime.NumCPU(), 8)
-	if workers > len(distinct) {
-		workers = len(distinct)
-	}
-	work := make(chan int, len(distinct))
-	for i := range distinct {
-		work <- i
-	}
-	close(work)
-
-	type memoEntry struct {
-		digest string
-		lines  map[string]bool
-	}
-	results := make([]memoEntry, len(distinct))
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for idx := range work {
-				ci := distinct[idx]
-				reader := &blobReader{repo: repo, blobs: ci.blobs}
-				lines := q1LinesAt(reader.read, repoSlug, ci.files)
-				reader.close()
-				if reader.err != nil {
-					lines = nil
-				}
-				results[idx] = memoEntry{digest: ci.digest, lines: lines}
-			}
-		}()
-	}
-	wg.Wait()
-
-	for _, r := range results {
-		memo[r.digest] = r.lines
-	}
-
-	// Phase 3: intersect kept set across all commits; short-circuit when empty.
-	var kept map[string]bool
-	for _, ci := range infos {
-		held := maps.Clone(memo[ci.digest])
-		maps.DeleteFunc(held, func(line string, _ bool) bool { return kept != nil && !kept[line] })
-		kept = held
+	results := make([]map[string]bool, len(distinct))
+	parallel(len(distinct), func(i int) {
+		ci := distinct[i]
+		reader := &blobReader{repo: repo, blobs: ci.blobs}
+		lines := q1LinesAt(reader.read, repoSlug, ci.files)
+		reader.close()
+		if reader.err == nil {
+			results[i] = lines
+		}
+	})
+	kept := results[0] // all always contains the verified trunk
+	for _, lines := range results[1:] {
+		maps.DeleteFunc(kept, func(line string, _ bool) bool { return !lines[line] })
 		if len(kept) == 0 {
-			return kept
+			break
 		}
 	}
 	return kept
