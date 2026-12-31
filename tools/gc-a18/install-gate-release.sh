@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version="${RK_GATE_VERSION:-0.6.44}"
+version="${RK_GATE_VERSION:-0.6.45}"
 export RK_GATE_VERSION="$version"
 case "${RUNNER_OS}/${RUNNER_ARCH:-X64}" in
   Linux/X64) archive="rustright-${version}-linux-x86_64.tar.gz"
-    digest=07f7416d43c452cf381df49741cb461e1d934e7259b24a722ea5134cb76597c0 ;;
+    digest=37495d7334211c64b276de79b3b6a99d697df081b88291e1d89626b62a500518 ;;
   Linux/ARM64) archive="rustright-${version}-linux-arm64.tar.gz"
-    digest=a10577724a15763b6aad17728dd5e910f3c58636f9e93cddfe7c812832a37f6a ;;
+    digest=00599b27abee7ca3f98e276321d68272eb3dfb90e9750639fcee6c46bcbb5788 ;;
   macOS/X64) archive="rustright-${version}-macos-x86_64.tar.gz"
-    digest=c3ee423a09d1918d6dde0826049a500d2bc9689cfae22dd225dfafda78569856 ;;
+    digest=892c4f5de200f20e0a3e224ce55b28b8c1ff2c05fe779dd4dddd2ef5b62603ba ;;
   macOS/ARM64) archive="rustright-${version}-macos-arm64.tar.gz"
-    digest=c200c3ce4c90d300eb2787b13924165bea8cba225dd8161e7c4a56532a94707c ;;
+    digest=7363728f757dac75ff960f4f1dfe5f81d1372152b1766a91d41daaed40815098 ;;
   Windows/X64) archive="rustright-${version}-windows-x86_64.zip"
-    digest=551af39b1b27bd87a1be3a94e1d6e334bb9b31aaee12f6fc9dcb15ea570a6e7b ;;
+    digest=2cb274a689b1dbe1e640d0a28c443c5472296401620aebfc57e68c96e258b695 ;;
   *) echo "unsupported runner: ${RUNNER_OS}/${RUNNER_ARCH:-X64}" >&2; exit 2 ;;
 esac
 
@@ -45,4 +45,4 @@ else
 fi
 exe=""; [[ "$RUNNER_OS" == Windows ]] && exe=".exe"
 test -x "$RUNNER_TEMP/gate-bin/gate$exe"
-"$RUNNER_TEMP/gate-bin/gate$exe" version --json | node -e 'let x="";process.stdin.on("data",d=>x+=d).on("end",()=>{let v=JSON.parse(x);if(v.commit!=="46e4f5056d5e81cba30ae46b96910313402ba613"||v.version!==process.env.RK_GATE_VERSION||v.status!=="complete")process.exit(1)})'
+"$RUNNER_TEMP/gate-bin/gate$exe" version --json | node -e 'let x="";process.stdin.on("data",d=>x+=d).on("end",()=>{let v=JSON.parse(x);if(v.commit!=="ff5401043fcacee0b5b898db087531a71f8eb11b"||v.version!==process.env.RK_GATE_VERSION||v.status!=="complete")process.exit(1)})'

@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · 43fb141b · cumulative CPU and allocation sources for 19 and 94"
+run-name: "GC-A18 · 48224ea5 · 20 probes, paired ancestry and Rust scan costs"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -11,16 +11,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        suite: [A, C]
+        suite: [paired]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
     env:
-      GATE_SOURCE: 43fb141bf3753b3e1715bddeb07f74ea7ac0905d
+      GATE_SOURCE: 48224ea54608d8d632703a13a2171fb6594487af
+      GATE_BEFORE: 43fb141bf3753b3e1715bddeb07f74ea7ac0905d
       CASE: ${{ matrix.suite }}
-      RK_GATE_VERSION: 0.6.44
+      RK_GATE_VERSION: 0.6.45
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -28,14 +29,6 @@ jobs:
           path: rustright
           fetch-depth: 0
           persist-credentials: false
-      - name: Pin source & measure a clean checkout
-        run: |
-          git -C rustright diff --exit-code 43fb141bf3753b3e1715bddeb07f74ea7ac0905d HEAD -- qualification-gate/src
-          python -B rustright/tools/gc-a18/test_bench.py
-          echo "GATE_HOME=$RUNNER_TEMP/pilot-home" >> "$GITHUB_ENV"
-          if [ "$CASE" != controls ]; then
-            echo "RK_SHA=$(python -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"])' "rustright/tools/gc-a18/$CASE.json")" >> "$GITHUB_ENV"
-          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: '1.27.5'
@@ -52,20 +45,14 @@ jobs:
           bash rustright/tools/gc-a18/install-gate-release.sh
           exe=""; if [[ "$RUNNER_OS" == Windows ]]; then exe=".exe"; fi
           echo "PUBLISHED_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: matrix.suite != 'controls'
-        with:
-          repository: bogusyogi/rightkit
-          ref: ${{ env.RK_SHA }}
-          fetch-depth: 0
-          persist-credentials: false
-          path: rightkit
-      - name: Measure only the pinned checkout's admission, discovery and planning
-        run: python -B rustright/tools/gc-a18/profile.py
+      - name: Install pinned Rust components
+        run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt --no-self-update
+      - name: Replay both errors & inventory probes through published Gate
+        run: python -B rustright/tools/gc-a18/paired.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: profile-${{ matrix.os }}-${{ matrix.suite }}
+          name: gc129-${{ matrix.os }}-${{ matrix.suite }}
           path: evidence/
           retention-days: 14
           if-no-files-found: error

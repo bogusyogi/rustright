@@ -13,26 +13,28 @@ SRC = 'qualification-gate/src'
 OUT = Path('evidence')
 OUT.mkdir(exist_ok=True)
 NEGATIVE = {
-    'TestRustAttributeInExampleDoesNotChangeEvidence': 'raw Rust example changed active evidence',
-    'TestResolvedPlanWorkDoesNotRescanSources': 'fixed commit reprocessed managed source files',
-    'TestStdCodeCandidatePreservesDetectorDecisions': 'qa-native',
-    'TestWorkspaceReadCost': 'workspace selection allocated',
-    'TestJourneyGCA18FailedProductionCompileStaysOneRequest': 'failed production compile was retried or split',
-    'TestJourneyGCA18FailedTestCompileStaysOneRequest': 'failed test compile was retried or split',
-}
-INTERMEDIATE = {
-    'TestRustAttributeInExampleDoesNotChangeEvidence': 'Rust example produced an active finding',
-    'TestResolvedPlanWorkDoesNotRescanSources': 'fixed commit reprocessed managed source files',
-    'TestJourneyGCA18FailedTestCompileStaysOneRequest': 'test compile diagnostic=false',
+    'TestCollapseReadsBoundedByInputs': 'ancestor comparison allocated',
+    'TestStandardMarkerScansDoNotAllocatePerLine': 'marker scan allocated',
 }
 STABLE = {
-    'TestResolvedPlansStayPrivateAndFollowTheCommit',
-    'TestIndexedWorkspaceReads', 'TestNamedIndexesSourcesWithoutChangingResults',
-    'TestRepeatedCommitInventory', 'TestPlainRSSummaryCost',
-    'TestJourneyGCA18FourMemberLint', 'TestJourneyGCA18NoRecompileAfterFeatureError',
-    'TestCommitDeploymentTarget', 'TestSummaryKeepsAllRustFindings',
-    'TestStandardScanColdRepeatedAndMissingBlob',
+    'TestCommitDeploymentTarget',
+    'TestDiscoveryPrefiltersPreserveImplicitInputs',
+    'TestIndexedWorkspaceReads',
+    'TestJourneyGCA18FailedProductionCompileStaysOneRequest',
+    'TestJourneyGCA18FailedTestCompileStaysOneRequest',
+    'TestJourneyGCA18FourMemberLint',
+    'TestJourneyGCA18NoRecompileAfterFeatureError',
     'TestLoop05_StandardCommitPersistsSourceBlobVerdictsAcrossProcesses',
+    'TestNamedIndexesSourcesWithoutChangingResults',
+    'TestPlainRSSummaryCost',
+    'TestRepeatedCommitInventory',
+    'TestResolvedPlanWorkDoesNotRescanSources',
+    'TestResolvedPlansStayPrivateAndFollowTheCommit',
+    'TestRustAttributeInExampleDoesNotChangeEvidence',
+    'TestStandardScanColdRepeatedAndMissingBlob',
+    'TestStdCodeCandidatePreservesDetectorDecisions',
+    'TestSummaryKeepsAllRustFindings',
+    'TestWorkspaceReadCost',
 }
 PROBES = set(NEGATIVE) | STABLE
 
@@ -44,7 +46,7 @@ def collect(role):
     home = Path(tempfile.mkdtemp(prefix='paired-'+role+'-', dir=os.environ['RUNNER_TEMP']))
     version = json.loads(subprocess.check_output([os.environ['PUBLISHED_GATE'], 'version', '--json']))
     if (version.get('status') != 'complete' or version.get('version') != os.environ['RK_GATE_VERSION'] or
-            version.get('commit') != '46e4f5056d5e81cba30ae46b96910313402ba613'):
+            version.get('commit') != 'ff5401043fcacee0b5b898db087531a71f8eb11b'):
         raise ValueError('Unexpected bootstrap Gate')
     args = [os.environ['PUBLISHED_GATE'], 'build', '.', '--commit', head,
             '--workspace', 'gc-a18-inventory', '--json']
@@ -62,12 +64,13 @@ def collect(role):
     if set(doc.get('build',{}).get('workspaces',{})) != {'gc-a18-inventory'}:
         raise ValueError('Unexpected workspace')
     results = re.findall(r'(?m)^--- (PASS|FAIL|SKIP): (Test\w+) \(', logs)
-    samples = re.findall(r'(?m)\b((?:inventory lookups|plain-rust bytes|standard mode|workspace paths|discovery fresh)=[\w= .-]+)', logs)
+    samples = re.findall(r'(?m)\b((?:inventory lookups|plain-rust bytes|standard mode|workspace paths|discovery fresh|marker lines|collapse reads)=[\w= .-]+)', logs)
     diagnostics = re.findall(r'(?m)(?:[a-z_0-9]+\.go:\d+: (?:GC-A18: (?:failed [\w ]+|lint did not run once|failure was not retained)|workspace selection allocated \d+ times for \d+ files|nested tests attributed to the wrong owner)|[A-Za-z_]+\.go:\d+:\d+: (?:undefined: [\w.]+|declared and not used: \w+|cannot use \w+))', logs)
     diagnostics += re.findall(r'(?m)GC-A18: test compile diagnostic=\w+ blocked=\w+ member=[\w-]+ build=[\w-]+ aggregate=[\w-]+',logs)
     diagnostics += re.findall(r'GC-A18 compile evidence: [a-z0-9 =]+',logs)
     diagnostics += re.findall(r'GC-A18 stage: (?:error: |\$ cargo test )[A-Za-z0-9_ :.(),`=\\-]+',logs)
     diagnostics += re.findall(r'Rust example produced an active finding|raw Rust example changed active evidence|fixed commit reprocessed managed source files|lost a retired QA command',logs)
+    diagnostics += re.findall(r'ancestor comparison allocated [0-9 ]+times for [0-9]+ paths|marker scan allocated [0-9 ]+times for [0-9]+ ordinary lines|lost inferred test|lost workspace input|detector skipped|rem comment was counted|lost a sibling or retained a child',logs)
     evidence = dict(diagnostics=diagnostics, run=rid, bootstrap=version['commit'], commit=head, tree=git('rev-parse', 'HEAD:'+SRC), role=role,
                     source=os.environ['GATE_SOURCE' if role=='after' else 'GATE_'+role.upper()],
                     results=results, samples=samples, wall_s=elapsed, exit=done.returncode,
@@ -76,14 +79,14 @@ def collect(role):
     print(json.dumps(evidence), flush=True)
     if collections.Counter(test for _, test in results) != collections.Counter(PROBES):
         raise ValueError('Missing, repeated or unselected witness')
-    expected = {'before': NEGATIVE, 'intermediate': INTERMEDIATE, 'after': {}}[role]
+    expected = {'before': NEGATIVE, 'after': {}}[role]
     for status, test in results:
         if status != ('FAIL' if test in expected else 'PASS'):
             raise ValueError('Unexpected result for '+test)
         if test in expected and expected[test] not in logs:
             raise ValueError('Wrong historical failure for '+test)
     if collections.Counter(s.split('=')[0] for s in samples) != {
-            'inventory lookups': 3, 'standard mode': 3, 'plain-rust bytes': 1, 'workspace paths': 1, 'discovery fresh': 1}:
+            'inventory lookups': 3, 'standard mode': 3, 'plain-rust bytes': 1, 'workspace paths': 1, 'discovery fresh': 1, 'marker lines': 1, 'collapse reads': 1}:
         raise ValueError('Expected three inventories, three scans, workspace & discovery samples')
     if doc.get('commit')!=head or doc.get('tree')!=git('rev-parse','HEAD^{tree}'):
         raise ValueError('Wrong checkout')
@@ -95,9 +98,9 @@ before = os.environ['GATE_BEFORE']
 git('diff','--exit-code',os.environ['GATE_SOURCE'],'HEAD','--',SRC)
 changed = git('diff','--name-only',before,'HEAD','--',SRC).splitlines()
 prod = [f for f in changed if not f.endswith('_test.go')]
-assert {Path(f).name for f in prod} == {'cargo_cohort.go','commit.go','standard.go','cargo.go','discover.go','lints.go','config.go','suite_standard.go'}
+assert {Path(f).name for f in prod} == {'standard.go','cargo.go','discover.go'}
 errors=[]
-for role in ('before', 'intermediate', 'after'):
+for role in ('before','after'):
     source = os.environ['GATE_SOURCE' if role=='after' else 'GATE_'+role.upper()]
     if role!='after':
         git('restore','--staged','--worktree','--source',source,'--',*prod)
