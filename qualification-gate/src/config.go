@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -878,6 +879,12 @@ func readOnce(repo, sha string) stepList {
 	return func() (*Config, string, error) { read(); return cfg, source, err }
 }
 
+// Retain one discovery result for this process, never a mutable Config, a
+// verdict or a moving ref. Every admission still reads the selected inventory.
+type discoveredPlan struct{ repo, sha, text, label string }
+
+var lastPlan atomic.Pointer[discoveredPlan]
+
 // resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard check is given the row.
 func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error) {
 	files, blobs, err := commitFiles(repo, sha, budget...)
@@ -887,14 +894,22 @@ func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error)
 	if files[retiredConfig] {
 		return nil, "", &ConfigError{[]string{retiredMessage}}
 	}
-	text, label, found, err := discoverPlan(repo, files, blobs, budget...)
-	if err != nil {
-		return nil, "", &ConfigError{[]string{err.Error()}}
+	plan := lastPlan.Load()
+	fixedID := isFixedObjectID(repo, sha)
+	if !fixedID || plan == nil || plan.repo != repo || plan.sha != sha {
+		text, label, found, err := discoverPlan(repo, files, blobs, budget...)
+		if err != nil {
+			return nil, "", &ConfigError{[]string{err.Error()}}
+		}
+		if !found {
+			return nil, "", fmt.Errorf("no step list in the commit: it has no native manifest and no .gate.toml")
+		}
+		plan = &discoveredPlan{repo, sha, text, label}
+		if fixedID {
+			lastPlan.Store(plan)
+		}
 	}
-	if !found {
-		return nil, "", fmt.Errorf("no step list in the commit: it has no native manifest and no .gate.toml")
-	}
-	cfg, err := parseConfig(text, label)
+	cfg, err := parseConfig(plan.text, plan.label)
 	if err == nil && !slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.Standard }) {
 		id := "standard"
 		for slices.ContainsFunc(cfg.Checks, func(c Check) bool { return c.ID == id }) {
@@ -906,7 +921,7 @@ func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error)
 		return nil, "", err
 	}
 	cfg.repo, cfg.sha, cfg.deadline, cfg.committed = repo, sha, now()+stepTimeoutS, files
-	return cfg, "commit: " + label, nil
+	return cfg, "commit: " + plan.label, nil
 }
 
 // floorKey marks the standard check among the ids seen; no id has a NUL.

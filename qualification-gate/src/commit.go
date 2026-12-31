@@ -398,12 +398,17 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 }
 
 func indexedFiles(entries map[string][3]string, paths []string, collect bool) ([][2]string, error) {
-	var names []string
+	names := make(map[string]bool, len(paths))
 	for _, path := range paths {
-		names = append(names, cleanOrDot(path))
+		names[cleanOrDot(path)] = true
 	}
 	under := func(path string) bool {
-		return slices.ContainsFunc(names, func(n string) bool { return n == "." || path == n || strings.HasPrefix(path, n+"/") })
+		for i := len(path); i >= 0; i = strings.LastIndexByte(path[:i], '/') {
+			if names[path[:i]] || names["."] {
+				return true
+			}
+		}
+		return false
 	}
 	var out [][2]string
 	for path, entry := range entries {

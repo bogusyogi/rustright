@@ -69,49 +69,34 @@ func (f cargoFeatures) normalized(cmd, name string) string {
 }
 
 func readFeatureTree(raw, mode string) map[string]string {
-	out := map[string]string{}
+	return parseFeatureTree(raw, mode, false)
+}
+
+// Keep distinct host resolutions. Target projections must be unambiguous.
+func readDepthFeatureTree(raw, mode string) map[string]string {
+	return parseFeatureTree(raw, mode, true)
+}
+
+func parseFeatureTree(raw, mode string, depth bool) map[string]string {
+	out, sets := map[string]string{}, map[string][]string{}
 	for _, line := range splitLines(raw) {
 		if line == "" || strings.HasPrefix(line, "$ ") || strings.TrimSpace(line) == "Blocking waiting for file lock on package cache" {
 			continue
+		}
+		level := 0
+		if depth {
+			rest := strings.TrimLeft(line, "0123456789")
+			n, err := strconv.Atoi(line[:len(line)-len(rest)])
+			if err != nil {
+				return nil
+			}
+			level, line = n, rest
 		}
 		id, features, ok := strings.Cut(strings.TrimSuffix(line, " (*)"), "|")
 		if !ok || !strings.Contains(id, " v") {
 			return nil
 		}
-		k := mode + ":" + id
-		if old, ok := out[k]; ok && old != features {
-			return nil
-		}
-		out[k] = features
-	}
-	return out
-}
-
-// Keep the complete host closure, including transitive registry dependencies.
-// The separate target projections below prevent a host feature from masking a target change.
-func readDepthFeatureTree(raw, mode string) map[string]string {
-	out := map[string]string{}
-	sets := map[string][]string{}
-	for _, line := range splitLines(raw) {
-		if line == "" || strings.HasPrefix(line, "$ ") || strings.TrimSpace(line) == "Blocking waiting for file lock on package cache" {
-			continue
-		}
-		digits := 0
-		for digits < len(line) && line[digits] >= '0' && line[digits] <= '9' {
-			digits++
-		}
-		if digits == 0 {
-			return nil
-		}
-		depth, err := strconv.Atoi(line[:digits])
-		if err != nil {
-			return nil
-		}
-		id, features, ok := strings.Cut(strings.TrimSuffix(line[digits:], " (*)"), "|")
-		if !ok || !strings.Contains(id, " v") {
-			return nil
-		}
-		if depth == 1 { // the package's own manifest names it
+		if level == 1 {
 			out[either(strings.Contains(mode, "dev"), "direct,dev:", "direct:")+id] = ""
 		}
 		if !slices.Contains(sets[id], features) {
@@ -119,6 +104,9 @@ func readDepthFeatureTree(raw, mode string) map[string]string {
 		}
 	}
 	for id, list := range sets {
+		if !depth && len(list) != 1 {
+			return nil
+		}
 		slices.Sort(list)
 		out[mode+":"+id] = strings.Join(list, "||")
 	}
@@ -147,12 +135,8 @@ func (f cargoFeatures) featureTree(cwd string, env Env, names []string, dir stri
 		if code != 0 || late {
 			return nil
 		}
-		var tree map[string]string
-		if q[1] == "depth" {
-			tree = readDepthFeatureTree(readText(log), q[2])
-		} else {
-			tree = readFeatureTree(readText(log), q[2])
-		}
+		parse := either(q[1] == "depth", readDepthFeatureTree, readFeatureTree)
+		tree := parse(readText(log), q[2])
 		if len(tree) == 0 {
 			return nil
 		}
@@ -207,6 +191,7 @@ func readingHome(home, dir string) (string, func()) {
 }
 
 type jointCargo struct {
+	failures map[string]string
 	timedOut []string
 	counts   string
 	features cargoFeatures
@@ -286,13 +271,13 @@ func privateCargoInputs(repo, sha string, deadline float64) ([]string, string, b
 	reader := &blobReader{repo: repo, blobs: blobs, deadline: deadline}
 	var paths, macros []string
 	for f := range files {
-		if path.Base(f) == "Cargo.toml" && strings.Contains(reader.read(f), "proc-macro") {
-			if doc, err := discover.ParseTOML(reader.read(f)); err == nil {
-				lib, _ := doc["lib"].(map[string]any)
-				if lib["proc-macro"] == true {
-					macros = append(macros, path.Dir(f))
-				}
-			}
+		if path.Base(f) != "Cargo.toml" || !strings.Contains(reader.read(f), "proc-macro") {
+			continue
+		}
+		doc, err := discover.ParseTOML(reader.read(f))
+		lib, _ := doc["lib"].(map[string]any)
+		if err == nil && lib["proc-macro"] == true {
+			macros = append(macros, path.Dir(f))
 		}
 	}
 	for f := range files {
@@ -787,8 +772,8 @@ func cargoMade(raw, cwd string, tests bool) (made, broken map[string]bool) {
 
 // The existing workspace runner still owns each cache key, target marker,
 // step result and test verdict. Only the underlying Cargo invocation is
-// shared. An unsuccessful batch proves nothing: retry each affected step
-// in its own workspace so errors and successes stay attributable.
+// shared. A failed command cannot certify missing artifacts or trigger a
+// second compilation. Keep its diagnostics for every affected member.
 func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit float64) (code int, seconds float64, late, handled, docs bool) {
 	if b == nil || len(b.names) < 2 || !slices.Contains(b.names, name) {
 		return
@@ -803,12 +788,12 @@ func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit f
 		names := b.names
 		joint := strings.Replace(cmd, b.features.selection([]string{name})+" ", b.features.selection(names)+" ", 1)
 		testing := strings.Contains(joint, " --no-run")
-		if strings.HasPrefix(joint, "cargo build ") {
+		parent, staging := filepath.Dir(env["CARGO_TARGET_DIR"]), ""
+		if testing {
+			// A shared failure needs plain JSON diagnostics mapped to its package.
+			joint = strings.Replace(joint, messageFormat, "--message-format=json", 1)
+		} else if strings.HasPrefix(joint, "cargo build ") {
 			joint += " --message-format=json --keep-going"
-		}
-		parent := filepath.Dir(env["CARGO_TARGET_DIR"])
-		staging := ""
-		if strings.HasPrefix(joint, "cargo build ") {
 			var err error
 			staging, err = os.MkdirTemp(parent, ".batch-")
 			if err != nil {
@@ -822,26 +807,24 @@ func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit f
 			b.timedOut = names
 			return code, seconds, true, true, false
 		}
-		if code != 0 && !stopping.Load() {
-			remaining := cleanCohort(readText(log), names, b.graphs)
-			if len(remaining) < 2 || len(remaining) == len(names) {
-				return 0, seconds, false, false, false
-			}
-			joint = strings.Replace(joint, b.features.selection(names)+" ", b.features.selection(remaining)+" ", 1)
-			names = remaining
-			log = filepath.Join(dir, "retry-"+filepath.Base(logPath))
-			var elapsed float64
-			code, elapsed, late = runLogged(joint, true, cwd, env, log, limit-seconds, strings.Fields(joint)...)
-			seconds += elapsed
-		}
-		if code != 0 || late {
-			if late {
-				b.timedOut = names
-			}
-			return code, seconds, late, late, false
-		}
 		b.logs = map[string]string{}
-		if testing {
+		if code != 0 {
+			b.failures = map[string]string{}
+			raw := readText(log)
+			unaffected := cleanCohort(raw, names, b.graphs, b.failures)
+			cause := strings.Join(slices.Sorted(maps.Keys(b.failures)), ", ")
+			if cause == "" {
+				cause = logTail(log)
+			}
+			b.counts = crateCount(raw)
+			for _, pkg := range names {
+				if slices.Contains(unaffected, pkg) {
+					b.failures[pkg] = "blocked: no verified artifact from failed joint command for " + pkg + " (" + log + "): " + cause
+				} else if b.failures[pkg] == "" {
+					b.failures[pkg] = "blocked: dependency failed for " + pkg + ": " + cause
+				}
+			}
+		} else if testing {
 			var documented []string
 			for _, pkg := range names {
 				dest := filepath.Join(dir, "tests-"+pkg+".jsonl")
@@ -874,6 +857,10 @@ func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit f
 			}
 		}
 	}
+	if failure := b.failures[name]; failure != "" {
+		_ = os.WriteFile(logPath, []byte("$ "+cmd+"\n"+failure+"\n"), 0o644)
+		return 101, seconds, false, true, false
+	}
 	if src := b.logs[name]; src != "" {
 		ok, took := b.alone.allows(name, cwd, env, filepath.Dir(logPath), limit-seconds)
 		if seconds += took; !ok {
@@ -897,23 +884,26 @@ func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit f
 	return 0, seconds, false, false, false
 }
 
-func cleanCohort(raw string, names []string, graphs map[string]map[string]string) []string {
-	failed := map[string]bool{}
+func cleanCohort(raw string, names []string, graphs map[string]map[string]string, diagnostics ...map[string]string) []string {
+	failed := map[string]string{}
+	if len(diagnostics) != 0 {
+		failed = diagnostics[0]
+	}
 	for _, line := range splitLines(raw) {
 		var m cargoMessage
 		if strings.HasPrefix(line, "{") && json.Unmarshal([]byte(line), &m) == nil && m.Reason == "compiler-message" && strings.HasPrefix(m.Message.Level, "error") {
 			pkg, _ := packageOf(m.PackageID, m.ManifestPath)
-			failed[pkg] = true
+			failed[pkg] += cmp.Or(m.Message.Rendered, "compiler error in "+pkg) + "\n"
 		}
 	}
 	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
 		for key := range graphs[name] {
 			_, id, ok := strings.Cut(key, ":")
 			pkg, _, _ := strings.Cut(id, " v")
-			if ok && failed[pkg] {
+			if ok && failed[pkg] != "" {
 				return true
 			}
 		}
-		return failed[name]
+		return failed[name] != ""
 	})
 }
