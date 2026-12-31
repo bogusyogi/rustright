@@ -6,9 +6,11 @@ import (
 	"gate/internal/discover"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,6 +127,9 @@ func readDepthFeatureTree(raw, mode string) map[string]string {
 
 func (f cargoFeatures) featureTree(cwd string, env Env, names []string, dir string, deadline float64) map[string]string {
 	out := map[string]string{}
+	home, done := readingHome(env["CARGO_HOME"], dir)
+	defer done()
+	env = env.with("CARGO_HOME", home)
 	queries := [][3]string{
 		{"normal,no-proc-macro", "none", "target"},
 		{"normal,dev,no-proc-macro", "none", "target,dev"},
@@ -154,6 +159,51 @@ func (f cargoFeatures) featureTree(cwd string, env Env, names []string, dir stri
 		maps.Copy(out, tree)
 	}
 	return out
+}
+
+// readingHome is a Cargo home of its own over the machine's registry, for questions that download nothing. Cargo holds one lock per
+// home while it resolves: 76 questions for 19 crates stood in that line for five minutes on the Dell, two seconds of work each, and
+// behind every other build's (rustright#129). No credentials go along. Where it cannot be made, the machine's own home answers.
+func readingHome(home, dir string) (string, func()) {
+	if home == "" || !filepath.IsAbs(dir) {
+		return home, func() {}
+	}
+	own, err := os.MkdirTemp(dir, "cargo-home-")
+	if err != nil {
+		return home, func() {}
+	}
+	var links []string
+	done := func() {
+		for _, link := range links { // the link alone, before anything is removed with what it holds
+			if os.Remove(link) != nil {
+				return
+			}
+		}
+		_ = os.RemoveAll(own)
+	}
+	for _, name := range []string{"registry", "git"} {
+		target, link := filepath.Join(home, name), filepath.Join(own, name)
+		if at, err := os.Stat(target); err != nil || !at.IsDir() {
+			continue
+		}
+		if runtime.GOOS == "windows" { // a junction: a symbolic link needs a right this account may not have
+			err = exec.Command("cmd", "/d", "/c", "mklink", "/J", link, target).Run()
+		} else {
+			err = os.Symlink(target, link)
+		}
+		if err != nil {
+			done()
+			return home, func() {}
+		}
+		links = append(links, link)
+	}
+	for _, name := range []string{"config.toml", "config"} {
+		if raw, err := os.ReadFile(filepath.Join(home, name)); err == nil && os.WriteFile(filepath.Join(own, name), raw, 0600) != nil {
+			done()
+			return home, func() {}
+		}
+	}
+	return own, done
 }
 
 type jointCargo struct {
@@ -314,7 +364,7 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 		env := stepEnv(r.cfg.Env).with("CARGO_TERM_COLOR", "never", "CARGO_BUILD_TARGET", hostTriple(r.cfg.workspaceContext(selected[members[0]]).Toolchain))
 		trees := make([]map[string]string, len(selected))
 		var wg sync.WaitGroup
-		slots := make(chan struct{}, max(1, budgetNow()))
+		slots := make(chan struct{}, max(8, budgetNow())) // questions, not compiles
 		asked := make([]map[string]string, len(selected))
 		for _, i := range members {
 			slots <- struct{}{}
@@ -345,9 +395,19 @@ func (r *stageRun) planCohorts(to string, selected []*Workspace, jobs []M, deadl
 				jobs[ids[name]]["exact"] = !any
 			}
 			alike := func(members []int, asked []map[string]string) (groups [][]string) {
-				for _, names := range packAsked(members, selected, asked, trees) {
-					both := r.resolveCohort(features, env, names, p("jobs", str(lead, "id")), deadline, key, graphInputs)
-					if slices.ContainsFunc(names, func(name string) bool { _, _, any := jointDiffers(asked[ids[name]], both, name); return any }) {
+				packed := packAsked(members, selected, asked, trees)
+				answers := make([]map[string]string, len(packed))
+				for i, names := range packed {
+					slots <- struct{}{}
+					wg.Go(func() {
+						defer func() { <-slots }()
+						answers[i] = r.resolveCohort(features, env, names, p("jobs", str(lead, "id")), deadline, key, graphInputs)
+					})
+				}
+				wg.Wait()
+				for i, names := range packed {
+					both := answers[i]
+					if slices.ContainsFunc(names, func(name string) bool { _, _, any := jointDiffers(asked[ids[name]], both, name); return any }) || len(both) == 0 {
 						for _, name := range names { // together they still hide something: each by itself
 							groups = append(groups, []string{name})
 						}
