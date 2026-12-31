@@ -1,5 +1,6 @@
 """Run a named regression against the revision supplied by Legion on macOS."""
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -35,6 +36,7 @@ tests = ['go test -v -count=1 -timeout=90s -run ^{test}$ .']
         "commit", "-qm", "Qualify historical module with one regression test")
     run = subprocess.run(["gate", "build", ".", "--workspace", "qualification-gate-src",
                           "--commit", git("rev-parse", "HEAD")], cwd=root,
+                         env=dict(os.environ, GATE_HOME=str(marker.parent / "gate-home")),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     # The Go assertion writes the result. A Gate failure alone is never evidence.
     if not marker.is_file():

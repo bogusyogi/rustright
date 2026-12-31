@@ -63,13 +63,13 @@ def probe_file(folder, case, role):
     raise FileNotFoundError(case['id'])
 
 
-def command(args, folder, timeout):
-    if args[:2] == ['gate', 'build']:
-        # Old and new journey harnesses sweep the same bin directory pattern.
-        # Scope cleanup to this invocation, retaining Gate's shared lane & cache.
-        with tempfile.TemporaryDirectory(prefix='rrj-') as tmp:
-            return invoke(args, folder, timeout, dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp))
-    return invoke(args, folder, timeout, None)
+def command(args, folder, timeout, *, home=None):
+    # A Python probe may itself start Gate. Give it the same isolation as a
+    # native probe. Never redirect the machine's fixed Cargo folder or lane.
+    with tempfile.TemporaryDirectory(prefix='rrj-') as tmp:
+        env = dict(os.environ, TMP=tmp, TEMP=tmp, TMPDIR=tmp,
+                   GATE_HOME=str(home or Path(tmp) / 'home'))
+        return invoke(args, folder, timeout, env)
 
 
 def invoke(args, folder, timeout, env):
@@ -78,13 +78,12 @@ def invoke(args, folder, timeout, env):
     return run.returncode, run.stdout
 
 
-# E2E fixtures already allow 50 minutes for machine-wide compile queue waits.
-# Match consolidated qualification, leaving Gate time for the fixture build.
-JOURNEY_SECONDS = 55 * 60
-UNIT_SECONDS = 550
+# Each Gate request gets its own ten-minute budget, including the build.
+TEST_SECONDS = 550
+BUILD_SECONDS = 600
 
 
-def gated_command(args, root, timeout):
+def gated_command(args, root, timeout, home):
     if WIN:
         import msvcrt
         while True:
@@ -95,10 +94,10 @@ def gated_command(args, root, timeout):
                         msvcrt.locking(slot.fileno(), msvcrt.LK_NBLCK, 1)
                     except OSError:
                         continue
-                    return command(args, root, timeout)
+                    return command(args, root, timeout, home=home)
             time.sleep(2)
     if sys.platform != "darwin":
-        return command(args, root, timeout)
+        return command(args, root, timeout, home=home)
     # Independent replay processes share the machine's build queue.
     import fcntl
     while True:
@@ -108,7 +107,7 @@ def gated_command(args, root, timeout):
                     fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     continue
-                return command(args, root, timeout)
+                return command(args, root, timeout, home=home)
         time.sleep(2)
 
 
@@ -208,26 +207,32 @@ def gate(root, probes, full=False):
         if "H345" in dict(probes):
             child += ("what_a_killed_build_had_started_is_ended_before_the_next_build_compiles",)
         pattern = regex(parent) if full else regex(parent)+"/"+regex(child)
-    seconds = JOURNEY_SECONDS if './e2e' in paths else UNIT_SECONDS
-    budget = 3600 if './e2e' in paths else 660
     (root / '.gate.toml').write_text(f"""[workspace.qualification-gate-src]
 toolchain = "go1.27.5"
-timeout_s = {budget}
+timeout_s = {BUILD_SECONDS}
 build = ['go build -trimpath -buildvcs=false -o "{target}" .']
-tests = ['go test -count=1 -timeout={seconds}s -v -run "{pattern}" {' '.join(sorted(paths))}']
+tests = ['go test -count=1 -timeout={TEST_SECONDS}s -v -run "{pattern}" {' '.join(sorted(paths))}']
 """, encoding='utf-8')
     git(root, 'init', '-q')
     git(root, 'remote', 'add', 'origin', root.as_uri())
     git(root, '-c', 'core.autocrlf=false', 'add', '-f', '.')
     git(root, '-c', 'user.name=Gate replay', '-c', 'user.email=gate@example.invalid',
         'commit', '-qm', 'Historical regression project')
-    code, output = gated_command(['gate','build','.', '--workspace','qualification-gate-src',
-                            '--commit', git(root,'rev-parse','HEAD')], root, budget + 60)
-    matches = re.findall(r'(?m)^qualification-gate-src test:1 runs, log (.+)$', output)
-    if not matches:
-        return code, output, '', ''
-    log = Path(matches[-1].strip())
-    return code, output, log.parent.name, log.read_text(encoding='utf-8',errors='replace')
+    return run_build(['gate', 'build', '.', '--workspace', 'qualification-gate-src',
+                      '--commit', git(root, 'rev-parse', 'HEAD')], root, BUILD_SECONDS + 30)
+
+
+def run_build(args, root, timeout):
+    # Save the named result before the private receipt directory is removed.
+    with tempfile.TemporaryDirectory(prefix='rrh-home-') as tmp:
+        code, output = gated_command(args, root, timeout, tmp)
+        matches = re.findall(r'(?m)^qualification-gate-src test:1 runs, log (.+)$', output)
+        if not matches:
+            return code, output, '', ''
+        log = Path(matches[-1].strip()).resolve()
+        if not log.is_relative_to(Path(tmp).resolve()):
+            raise RuntimeError('Gate test output escaped the replay home')
+        return code, output, log.parent.name, log.read_text(encoding='utf-8', errors='replace')
 
 
 def run_group(repo, out, sha, role, group, full=False):
