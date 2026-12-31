@@ -49,7 +49,7 @@ func TestJourneyGCA18FourMemberLint(t *testing.T) {
 			}
 		case "many_top":
 			log, _ := at(steps[0], "log").(string)
-			if status != "fail" || log == "" || !strings.Contains(readText(t, log), "blocked") {
+			if status != "fail" || log == "" || !strings.Contains(readText(t, log), "blocked") || !strings.Contains(readText(t, log), j.ownCrate("many_bad")) {
 				t.Errorf("H347: dependent lacks a blocked verdict: %v", steps)
 			}
 		default:
