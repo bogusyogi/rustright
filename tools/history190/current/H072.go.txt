@@ -5,33 +5,38 @@ import (
 	"testing"
 )
 
-// A missing plan used to trigger a refusal before either lint started.
-// Observe both failed lint commands & the absence of build commands.
+// Exercise the actual lint stage. Arbitrary B commands run in the build
+// stage and a missing plan can fail before a single command has run.
 func TestH072(t *testing.T) {
+	requireCargo(t)
 	for _, mode := range []string{"false", "true"} {
 		t.Run(mode, func(t *testing.T) {
-			j := newBox(t)
+			j := newJourney(t)
 			j.env["GITHUB_ACTIONS"] = mode
-			standardStub(j.write)
-			j.write("src.txt", "input\n")
-			member := func(id string) map[string]any {
-				return space(id, map[string]any{
-					"kind":  "cargo",
-					"b":     []string{j.note("lint-"+id) + " && " + stepCmd("fail", "1")},
-					"build": []string{j.note("build-" + id)},
-					"tests": []string{stepCmd("pass")},
-				})
+			a, b := j.ownCrate("lint_a"), j.ownCrate("lint_b")
+			for dir, id := range map[string]string{"a": a, "b": b} {
+				j.write(dir+"/Cargo.toml", crate(id))
+				j.write(dir+"/src/lib.rs", "pub fn one() -> u32 {\n    return 1;\n}\n")
 			}
-			j.writeConfig(planOf([]map[string]any{check("ok", stepCmd("pass"), "reads", []string{"src.txt"})}, member("a"), member("b")))
-			j.commit("two broken lint steps")
-			said := j.say(1, "build", "--workspace", "a", "--workspace", "b")
+			j.write("Cargo.toml", "[workspace]\nresolver = \"3\"\nmembers = [\"a\", \"b\"]\n"+release)
+			j.write("rust-toolchain.toml", pin)
+			j.write(".gate.toml", "parallel_tests = true\n")
+			j.write(".gitignore", "target/\n")
+			cargoIn(j.envBox, j.repo, "generate-lockfile", "--offline")
+			calls := cargoCalls(t, j.envBox)
+			said := j.say(1, "build", "--workspace", a, "--workspace", b)
 			want, other := "nothing was compiled", "the failing workspaces were not built"
 			if mode == "true" {
 				want, other = other, want
 			}
-			if !strings.Contains(said, "lint errors in a, b: "+want) || strings.Contains(said, other) ||
-				strings.Contains(said, "went on after") || j.noted() != "lint-a,lint-b" {
-				t.Fatalf("H072: unexpected lint execution %q & result %s", j.noted(), said)
+			if !strings.Contains(said, "lint errors in "+a+", "+b+": "+want) || strings.Contains(said, other) ||
+				strings.Contains(said, "went on after") {
+				t.Fatalf("H072: wrong lint report %q", said)
+			}
+			raw := readText(t, calls)
+			if strings.Count(raw, "|clippy ") != 1 || !strings.Contains(raw, "-p "+a+" ") ||
+				!strings.Contains(raw, "-p "+b+" ") || strings.Contains(raw, "|build ") || strings.Contains(raw, "|test ") {
+				t.Fatalf("H072: expected both lints & no subsequent build or test, got %s", raw)
 			}
 		})
 	}
