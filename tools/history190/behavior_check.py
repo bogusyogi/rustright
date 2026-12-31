@@ -113,6 +113,10 @@ def stage(cases, clean):
         if c['mode'] != 'go' or c['platform'] not in ('any',sys.platform):
             continue
         path = probe_file(FOLDER,c,'current')
+        # Preserve the frozen replay probe. Its demand for a second lint
+        # launch was superseded by GC-A18 on the candidate.
+        if c['id'] == 'H347':
+            path = HERE / 'current' / 'H347.go.txt'
         package = re.search(r'(?m)^package (\w+)', path.read_text(encoding='utf-8'))[1]
         folder = {'main':'.','discover':'internal/discover','e2e_test':'e2e'}[package]
         dest = ROOT / MODULE / folder / ('behavior_' + c['id'].lower() + '_test.go')

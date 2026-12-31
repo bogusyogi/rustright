@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 from replay import HERE, MODULE, probe_file
 
@@ -51,6 +52,24 @@ def validate(cases):
     print(f"{len(audit)} commits, {len(ids)} probes, {len(actual)} verified records")
 
 
+def check_source(case, path):
+    # These checks describe the older 58-minute suite and second lint pass.
+    # Replay the originals on the recorded baseline. Current CI separately
+    # exercises a 305-second wait and requires one attributed lint (GC-A18).
+    historical = {"H153": ".gate.toml", "H347": "qualification-gate/src/lints.go"}
+    if case not in historical:
+        subprocess.run([sys.executable, str(path)], cwd=ROOT, check=True)
+        return
+    revision = "050864f95b2eee1fe5cfbdbdf8d8485d9bb8b252"
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / historical[case]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(subprocess.check_output(
+            ["git", "show", revision + ":" + historical[case]], cwd=ROOT))
+        subprocess.run([sys.executable, str(path)], cwd=tmp, check=True)
+    print(f"{case} historical source at {revision}. Current behavior requires Test{case}.")
+
+
 def main():
     mode = sys.argv[1:]
     require(mode in ([], ["--stage"], ["--clean"]), "expected --stage or --clean")
@@ -62,7 +81,7 @@ def main():
             continue
         path = probe_file(PROBES, c, "current")
         if c["mode"] == "python" and mode != ["--clean"]:
-            subprocess.run([sys.executable, str(path)], cwd=ROOT, check=True)
+            check_source(c["id"], path)
             sources += 1
         elif c["mode"] == "go" and mode:
             pkg = "internal/discover" if "package discover" in path.read_text(encoding="utf-8") else "."
@@ -72,7 +91,7 @@ def main():
                     f.write(path.read_bytes())
             elif target.is_file() and target.read_bytes() == path.read_bytes():
                 target.unlink()
-    print(f"{sources} source contracts passed")
+    print(f"{sources} source contracts checked, including historical H153 & H347")
 
 
 if __name__ == "__main__":
