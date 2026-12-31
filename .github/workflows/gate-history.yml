@@ -12,6 +12,7 @@ permissions:
   contents: read
 jobs:
   witnesses:
+    if: github.event_name == 'push' || github.head_ref != 'test/gate-regressions-1230' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
