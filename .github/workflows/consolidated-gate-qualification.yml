@@ -1,7 +1,7 @@
 name: Consolidated Gate qualification
 # Started explicitly after preflight, with a local compile for --to ci or without it for --to ci-only, for the
-# commit on the machine that asked (gate.json at the repository's root). A push starts nothing. Each job checks the
-# commit and tree it was given and runs go vet, the unit tests and the end-to-end tests on Linux, macOS and Windows.
+# commit on the machine that asked (gate.json at the repository's root). A push starts nothing. Each hosted job checks the
+# commit and tree it was given and runs one Gate-managed scope. The matrix covers vet, units & all journeys on each platform.
 # No other repository is checked out.
 #
 # Versions, as of 11 December 2026: Go 1.27.5, actions/checkout v7.0.1 and actions/setup-go v7.1.0, and Rust 1.100.1.
@@ -26,14 +26,23 @@ env:
   EXPECTED_TREE: ${{ inputs.expected_tree }}
 jobs:
   qualify:
-    name: Qualify (${{ matrix.os }})
+    name: Qualify (${{ matrix.os }}, ${{ matrix.lane }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, lane: "unit", artifact: unit }
+          - { os: ubuntu-latest, lane: "1/1", artifact: 1-1 }
+          - { os: macos-latest, lane: "unit", artifact: unit }
+          - { os: macos-latest, lane: "1/2", artifact: 1-2 }
+          - { os: macos-latest, lane: "2/2", artifact: 2-2 }
+          - { os: windows-latest, lane: "unit", artifact: unit }
+          - { os: windows-latest, lane: "1/4", artifact: 1-4 }
+          - { os: windows-latest, lane: "2/4", artifact: 2-4 }
+          - { os: windows-latest, lane: "3/4", artifact: 3-4 }
+          - { os: windows-latest, lane: "4/4", artifact: 4-4 }
     runs-on: ${{ matrix.os }}
-    # G16 (Revision 3, RR-04): no job lives longer than 60 minutes.
-    timeout-minutes: 60
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
@@ -65,19 +74,21 @@ jobs:
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
-          git rev-parse HEAD; go version; rustc -vV; cargo -V; node --version; pnpm --version
-      - name: go vet and the gate's unit tests
-        run: cd qualification-gate/src && go vet ./... && go test -count=1 -timeout 20m . ./internal/...
-      # The end-to-end tests run real Cargo. They run here and not on the machine that asked (11 December 2026):
-      # there they held a developer's cores against the builds of other repositories.
-      # LR10-5's real-crate test builds the real tauri-build crate offline from this runner's own Cargo home, so the runner
-      # fetches it first (15 December 2026: macOS had never fetched it, and the test stopped at `cargo generate-lockfile`).
-      - name: Fetch the registry crate the real Tauri test builds offline
-        if: ${{ runner.os != 'Windows' }}
+          git rev-parse HEAD; go version; rustc -vV; node --version; pnpm --version
+      - name: Verify qualification partition
+        run: python -B tools/qualification/test_shard.py && python -B tools/qualification/test_hosted.py
+      - name: Verify published Gate & run the selected scope
+        env:
+          LANE: ${{ matrix.lane }}
+          PYTHONDONTWRITEBYTECODE: '1'
         run: |
           set -euo pipefail
-          d="$RUNNER_TEMP/tauri-fetch"; mkdir -p "$d/src"; : > "$d/src/lib.rs"
-          printf '[package]\nname = "tauri_fetch"\nversion = "0.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", default-features = false }\n' > "$d/Cargo.toml"
-          cargo fetch --manifest-path "$d/Cargo.toml"
-      - name: The end-to-end tests, with real Cargo
-        run: cd qualification-gate/src && go test -count=1 -timeout 55m ./e2e
+          bash tools/qualification/install-gate-release.sh
+          exe=""; if [[ "$RUNNER_OS" == Windows ]]; then exe=".exe"; fi
+          python tools/qualification/run.py "$RUNNER_TEMP/gate-bin/gate$exe" "$LANE"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qualification-${{ matrix.os }}-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/qualification.json
+          if-no-files-found: error
+          retention-days: 14
