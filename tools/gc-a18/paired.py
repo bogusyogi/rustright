@@ -12,8 +12,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = 'qualification-gate/src'
 OUT = Path('evidence')
 OUT.mkdir(exist_ok=True)
-NEGATIVE = {'TestSharedCargoPathsStayBounded': 'shared manifest added'}
+NEGATIVE = {'TestRetainedProgramFindsNativeSibling': 'retained launch lost sibling extension'} if os.name != 'nt' else {}
 STABLE = {
+    'TestSharedCargoPathsStayBounded',
     'TestCollapseReadsBoundedByInputs',
     'TestCommitDeploymentTarget',
     'TestDiscoveryPrefiltersPreserveImplicitInputs',
@@ -35,6 +36,8 @@ STABLE = {
     'TestSummaryKeepsAllRustFindings',
     'TestWorkspaceReadCost',
 }
+if os.name == 'nt':
+    STABLE.add('TestRetainedProgramFindsNativeSibling')
 PROBES = set(NEGATIVE) | STABLE
 
 def git(*args):
@@ -72,6 +75,7 @@ def collect(role):
     diagnostics += re.findall(r'ancestor comparison allocated [0-9 ]+times for [0-9]+ paths|marker scan allocated [0-9 ]+times for [0-9]+ ordinary lines|lost inferred test|lost workspace input|detector skipped|rem comment was counted|lost a sibling or retained a child',logs)
     diagnostics += re.findall(r'shared manifest added [0-9 ]+allocations for [0-9]+ paths|unselected inputs|transitive inputs|obsolete inputs|edited inputs',logs)
     diagnostics += re.findall(r'(?m)shared_paths_test\.go:\d+: [\w .,;:\[\]"/=-]{1,170}',logs)
+    diagnostics += re.findall(r'retained launch lost sibling extension|modified program was accepted|retained launch name|unexpected retained launch result|cannot prepare retained test executable',logs)
     evidence = dict(diagnostics=diagnostics, run=rid, bootstrap=version['commit'], commit=head, tree=git('rev-parse', 'HEAD:'+SRC), role=role,
                     source=os.environ['GATE_SOURCE' if role=='after' else 'GATE_'+role.upper()],
                     results=results, samples=samples, wall_s=elapsed, exit=done.returncode,
@@ -99,7 +103,7 @@ before = os.environ['GATE_BEFORE']
 git('diff','--exit-code',os.environ['GATE_SOURCE'],'HEAD','--',SRC)
 changed = git('diff','--name-only',before,'HEAD','--',SRC).splitlines()
 prod = [f for f in changed if not f.endswith('_test.go')]
-assert {Path(f).name for f in prod} == {'standard.go','cargo.go','discover.go','pipeline.go','cargo_cohort.go'}
+assert {Path(f).name for f in prod} == {'standard.go','classa.go','testexe.go'}
 errors=[]
 for role in ('before','after'):
     source = os.environ['GATE_SOURCE' if role=='after' else 'GATE_'+role.upper()]

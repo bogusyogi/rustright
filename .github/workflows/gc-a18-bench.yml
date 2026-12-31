@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · a401150e · 21 probes, shared manifest discovery"
+run-name: "GC-A18 · 59a54466 · 22 probes, retained test fixture lookup"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -18,8 +18,8 @@ jobs:
       run:
         shell: bash
     env:
-      GATE_SOURCE: a401150eb8b47acf0be69a619b7fac26a88facca
-      GATE_BEFORE: 48224ea54608d8d632703a13a2171fb6594487af
+      GATE_SOURCE: 59a544661c030f545228383f9939f7e6a6c61add
+      GATE_BEFORE: a401150eb8b47acf0be69a619b7fac26a88facca
       CASE: ${{ matrix.suite }}
       RK_GATE_VERSION: 0.6.45
       PYTHONDONTWRITEBYTECODE: '1'
