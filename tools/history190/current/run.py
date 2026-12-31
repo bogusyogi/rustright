@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 MODULE = Path('qualification-gate/src')
@@ -60,17 +61,23 @@ def main():
     selected = sorted(n for n, journey in stage().items() if lane(n, journey) == scope)
     if not selected:
         raise ValueError('Empty selection')
-    home = Path(os.environ['RUNNER_TEMP']) / 'history-home'
+    temp = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+    home = Path(tempfile.mkdtemp(prefix='history-', dir=temp))
     revision = git('rev-parse', 'HEAD')
     env = dict(os.environ, GATE_HOME=str(home), GATE_QUALIFICATION_PATTERN='^('+'|'.join(selected)+')$')
     options = {}
     if sys.platform == 'win32':
         # The native Git path uses long names. The runner can hand Go an
         # 8.3 user alias instead. Keep aliases under test in H144 & H152.
-        temp = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
         env.update(TMP=str(temp), TEMP=str(temp))
         # Priority witnesses start from a normal caller, as on the Dell.
         options['creationflags'] = subprocess.NORMAL_PRIORITY_CLASS
+    elif sys.platform == 'darwin':
+        # Git resolves /var to /private/var. Fixture records must use the
+        # same root. Hosted Apple runners also start at nice -10.
+        env['TMPDIR'] = str(temp)
+        if os.getpriority(os.PRIO_PROCESS, 0) < 0:
+            os.setpriority(os.PRIO_PROCESS, 0, 0)
     workspace = 'qualification-gate-history'
     start = time.monotonic()
     result = subprocess.run([gate, 'build', '.', '--commit', revision, '--workspace', workspace, '--json'],
