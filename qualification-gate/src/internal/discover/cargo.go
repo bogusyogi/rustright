@@ -336,7 +336,8 @@ func (f *finder) hasTests(crate, manifest string) bool {
 
 func (f *finder) testIn(crate, name string) bool {
 	text := f.read(name)
-	return mayBeTest.MatchString(text) || slices.ContainsFunc(pathOf.FindAllStringSubmatch(text, -1), func(m []string) bool {
+	candidate := strings.Contains(text, "test") || strings.Contains(text, "quickcheck") || strings.Contains(text, "include!")
+	return candidate && mayBeTest.MatchString(text) || strings.Contains(text, "path") && slices.ContainsFunc(pathOf.FindAllStringSubmatch(text, -1), func(m []string) bool {
 		to := path.Join(path.Dir(name), m[1])
 		return !f.files[to] || f.owner(to) != crate && (pathOf.MatchString(f.read(to)) || mayBeTest.MatchString(f.read(to)))
 	})
@@ -350,8 +351,10 @@ func (f *finder) named(crate string) []string {
 	out := []string{}
 	for _, name := range f.crateSources(crate) {
 		src := f.read(name)
-		for _, m := range included.FindAllStringSubmatch(src, -1) {
-			out = append(out, f.inside(path.Join(path.Dir(name), m[1]))...)
+		if strings.Contains(src, "include_str!") || strings.Contains(src, "include_bytes!") {
+			for _, m := range included.FindAllStringSubmatch(src, -1) {
+				out = append(out, f.inside(path.Join(path.Dir(name), m[1]))...)
+			}
 		}
 		if path.Base(name) == "build.rs" {
 			for _, m := range rerunPath.FindAllStringSubmatch(src, -1) {

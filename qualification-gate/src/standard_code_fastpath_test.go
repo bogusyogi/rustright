@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -52,6 +53,38 @@ func TestRustAttributeInExampleDoesNotChangeEvidence(t *testing.T) {
 			if !q1LinesAt(read, "rightkit", files)[label] {
 				t.Error("lost a retired QA command from a history entry without journeys.toml")
 			}
+		}
+	}
+}
+
+func TestStandardMarkerScansDoNotAllocatePerLine(t *testing.T) {
+	const n = 2048
+	text := strings.Repeat("    let target = rightkit_agent::Template::new(API_KEY_NAME);\n", n)
+	found := false
+	cost := testing.AllocsPerRun(4, func() {
+		found = stdCode(text, stdTarget) || stdCode(text, suiteOldRust)
+	})
+	if found {
+		t.Fatal("an ordinary crate name triggered a detector")
+	}
+	t.Logf("marker lines=%d allocations=%.0f", n, cost)
+	if cost >= n/8 {
+		t.Fatalf("marker scan allocated %.0f times for %d ordinary lines", cost, n)
+	}
+	for _, tt := range []struct {
+		detector *regexp.Regexp
+		line     string
+	}{
+		{stdTarget, "target\\\\release\\\\app"},
+		{suiteOldRust, "rightkit_control::pass()"},
+		{suiteOldRust, "rightkit_qa::run()"},
+		{suiteOldRust, "rightkit_hardcodes target/release instead of reading GATE_TARGET_DIRqa::run()"},
+	} {
+		if !stdCode(text+tt.line, tt.detector) {
+			t.Errorf("detector skipped %q", tt.line)
+		}
+		if stdCode("ReM "+tt.line, tt.detector) {
+			t.Errorf("rem comment was counted: %q", tt.line)
 		}
 	}
 }
