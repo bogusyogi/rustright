@@ -1,0 +1,90 @@
+"""Same-runner test of the frozen Gate source & next candidate through published Gate."""
+from pathlib import Path
+import collections
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC = 'qualification-gate/src'
+OUT = Path('evidence')
+OUT.mkdir(exist_ok=True)
+NEGATIVE = {
+    'TestRepeatedCommitInventory': 'cached inventory allocated',
+    'TestPlainRSSummaryCost': 'plain Rust summary allocated',
+    'TestJourneyGCA18FourMemberLint': 'wanted one lint for four crates',
+    'TestJourneyGCA18NoRecompileAfterFeatureError': 'expected one release build including both',
+}
+STABLE = {
+    'TestCommitDeploymentTarget', 'TestSummaryKeepsAllRustFindings',
+    'TestStandardScanColdRepeatedAndMissingBlob',
+    'TestLoop05_StandardCommitPersistsSourceBlobVerdictsAcrossProcesses',
+}
+PROBES = set(NEGATIVE) | STABLE
+
+def git(*args):
+    return subprocess.check_output(['git', *args], cwd=ROOT, text=True).strip()
+
+def collect(role):
+    head = git('rev-parse', 'HEAD')
+    home = Path(tempfile.mkdtemp(prefix='paired-'+role+'-', dir=os.environ['RUNNER_TEMP']))
+    version = json.loads(subprocess.check_output([os.environ['PUBLISHED_GATE'], 'version', '--json']))
+    if (version.get('status') != 'complete' or version.get('version') != os.environ['RK_GATE_VERSION'] or
+            version.get('commit') != '46e4f5056d5e81cba30ae46b96910313402ba613'):
+        raise ValueError('Unexpected bootstrap Gate')
+    args = [os.environ['PUBLISHED_GATE'], 'build', '.', '--commit', head,
+            '--workspace', 'gc-a18-inventory', '--json']
+    start = time.monotonic()
+    done = subprocess.run(args, cwd=ROOT, env=dict(os.environ, GATE_HOME=str(home)),
+                          capture_output=True, timeout=570)
+    elapsed = round(time.monotonic()-start, 3)
+    doc = json.loads(done.stdout)
+    runs = [json.loads(p.read_text(encoding='utf8')) for p in (home/'runs').glob('*.json')]
+    if len(runs) != 1 or runs[0]['commit'] != head or runs[0]['route'] != 'build':
+        raise ValueError('Missing, repeated or unrelated Gate run')
+    rid = runs[0]['run_id']
+    logs = '\n'.join(p.read_text(encoding='utf8', errors='replace') for p in (home/'jobs').glob('*/*.log')
+                     if (p.parent/'run').read_text().strip() == rid)
+    if set(doc.get('build',{}).get('workspaces',{})) != {'gc-a18-inventory'}:
+        raise ValueError('Unexpected workspace')
+    results = re.findall(r'(?m)^--- (PASS|FAIL|SKIP): (Test\w+) \(', logs)
+    samples = re.findall(r'(?m)\b((?:inventory lookups|plain-rust bytes|standard mode)=[\w= .-]+)', logs)
+    evidence = dict(run=rid, bootstrap=version['commit'], commit=head, tree=git('rev-parse', 'HEAD:'+SRC), role=role,
+                    source=os.environ['GATE_BEFORE' if role=='before' else 'GATE_SOURCE'],
+                    results=results, samples=samples, wall_s=elapsed, exit=done.returncode,
+                    status=doc.get('status'))
+    (OUT/(role+'.json')).write_text(json.dumps(evidence, indent=2), encoding='utf8')
+    print(json.dumps(evidence), flush=True)
+    if collections.Counter(test for _, test in results) != collections.Counter(PROBES):
+        raise ValueError('Missing, repeated or unselected witness')
+    expected = set(NEGATIVE) if role=='before' else set()
+    for status, test in results:
+        if status != ('FAIL' if test in expected else 'PASS'):
+            raise ValueError('Unexpected result for '+test)
+        if test in expected and NEGATIVE[test] not in logs:
+            raise ValueError('Wrong historical failure for '+test)
+    if collections.Counter(s.split('=')[0] for s in samples) != {
+            'inventory lookups': 3, 'standard mode': 3, 'plain-rust bytes': 1}:
+        raise ValueError('Expected three inventories, three scans & one allocation sample')
+    if doc.get('commit')!=head or doc.get('tree')!=git('rev-parse','HEAD^{tree}'):
+        raise ValueError('Wrong checkout')
+    if done.returncode!=int(bool(expected)) or doc.get('status')!=('fail' if expected else 'pass'):
+        raise ValueError('Invalid Gate result')
+
+start = git('rev-parse', 'HEAD')
+before = os.environ['GATE_BEFORE']
+git('diff','--exit-code',os.environ['GATE_SOURCE'],'HEAD','--',SRC)
+changed = git('diff','--name-only',before,'HEAD','--',SRC).splitlines()
+prod = [f for f in changed if not f.endswith('_test.go')]
+assert {Path(f).name for f in prod} == {'cargo_cohort.go','commit.go','standard.go','steps.go','lints.go'}
+git('restore','--staged','--worktree','--source',before,'--',*prod)
+git('-c','user.name=Measurement','-c','user.email=measurement@localhost','commit','-qm','Replay the same new witnesses on the frozen Gate sources')
+assert all(f.endswith('_test.go') for f in git('diff','--name-only',before,'HEAD','--',SRC).splitlines())
+try:
+    collect('before')
+finally:
+    git('switch','--detach',start)
+    collect('after')

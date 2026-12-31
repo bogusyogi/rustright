@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · e2d9250e · same-runner commit inventory cost at widths 1, 19 & 94"
+run-name: "GC-A18 · 7423bcac · failed groups, verification, inventory & Rust scans"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -11,18 +11,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        suite: [inventory]
-        include:
-          - os: ubuntu-latest
-            suite: historical
+        suite: [paired]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
       run:
         shell: bash
     env:
-      GATE_SOURCE: e2d9250ed8d4060adbfef1a5994af092cb1bac3d
-      GATE_BEFORE: 148bfd91f9fa296a76f277025bb60e5b8d0ea995
+      GATE_SOURCE: 7423bcac5e5bb35a787f53ade3825066ac92e1d5
+      GATE_BEFORE: 3ca80840c78ec0bc5fc3b70dd7e670d598bdd500
       CASE: ${{ matrix.suite }}
       RK_GATE_VERSION: 0.6.44
       PYTHONDONTWRITEBYTECODE: '1'
@@ -50,8 +47,8 @@ jobs:
           echo "PUBLISHED_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"
       - name: Install pinned Rust components
         run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt --no-self-update
-      - name: Replay identical inventory probes through published Gate
-        run: python -B rustright/tools/gc-a18/inventory.py
+      - name: Replay both errors & inventory probes through published Gate
+        run: python -B rustright/tools/gc-a18/paired.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

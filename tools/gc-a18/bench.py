@@ -52,9 +52,20 @@ def phase_summary(records):
 def safe(text):
     # Never include environment values, arbitrary test output or command lines in artifacts.
     return re.sub('[^A-Za-z0-9_.:-]','_',str(text))[:130]
-def verified(doc, sha, tree, selected, run_matches, ledger_matches, ledger):
-    # The evidence is for one exact invocation and one test per selected package
-    # in these two pinned cohorts. No runner exit or aggregate may mask a member.
+def preflight_receipt(doc, sha, tree, selected):
+    checks=doc.get('checks') or []
+    names=[c.get('id') for c in checks]
+    return (doc.get('commit')==sha and doc.get('tree')==tree and doc.get('status')=='pass'
+            and sorted(doc.get('named',[]))==sorted(selected) and 'standard' in names
+            and all(names) and len(set(names))==len(names)
+            and all(c.get('status') in ('cached','pass') for c in checks)
+            and doc.get('counts')=={'fail':0,'pass':len(names),'total':len(names)})
+
+def verified(doc, sha, tree, selected, run_matches, ledger_matches, ledger, extra=None):
+    # A & B each require one test per package. C also has a second test
+    # for six packages. Check exact names as well as every workspace.
+    required=[(member,'test:'+str(i+1)) for member in selected
+              for i in range((extra or {}).get(member,1))]
     build=doc.get('build') or {}
     tests=doc.get('test') or {}
     members=build.get('workspaces') or {}
@@ -63,22 +74,22 @@ def verified(doc, sha, tree, selected, run_matches, ledger_matches, ledger):
             and all(r.get('commit')==sha and r.get('tree')==tree and r.get('status')=='pass'
                     for r in (doc,build,tests))
             and set(members)==set(selected) and all(m.get('status')=='pass' for m in members.values())
-            and collections.Counter(t.get('workspace') for t in outcomes)==collections.Counter(selected)
+            and collections.Counter((t.get('workspace'),t.get('name')) for t in outcomes)==collections.Counter(required)
             and all(t.get('status')=='pass' and t.get('key') for t in outcomes)
-            and tests.get('counts')=={'total':len(selected),'pass':len(selected),'fail':0})
+            and tests.get('counts')=={'total':len(required),'pass':len(required),'fail':0})
 
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--gate',type=Path,required=True)
     ap.add_argument('--repo',type=Path,required=True)
-    ap.add_argument('--case',choices=['A','B'],required=True)
+    ap.add_argument('--case',choices=['A','B','C'],required=True)
     ap.add_argument('--output',type=Path,required=True)
     ap.add_argument('--repeat',type=int,default=1)
     ap.add_argument('--observations',type=int,default=1,choices=range(1,6))
     a=ap.parse_args()
     repo=a.repo.resolve();gate=a.gate.resolve();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
     case=load(HERE/(a.case+'.json'));sha=case['commit'];ws=case['workspaces']
-    assert len(ws)==len(set(ws))=={'A':19,'B':18}[a.case]
+    assert len(ws)==len(set(ws))=={'A':19,'B':18,'C':94}[a.case]
     def rev(key):return subprocess.check_output(['git','rev-parse',key],cwd=repo,text=True).strip()
     if rev('HEAD')!=sha:raise SystemExit('RightKit revision differs')
     started=time.monotonic()
@@ -135,6 +146,10 @@ def main():
             for txt in [stderr.decode(errors='replace'),str(doc.get('reason','')),str(doc.get('error',''))]:
                 # Emit short diagnostic categories only.
                 print('diagnostic markers',sorted(set(re.findall(r'(?i)refused|failed|could not|cannot|unknown|missing|error(?:\[E\d+\])?|timeout|not found|stale|offline|invalid|dirty|toolchain|pinned|locked|expired|unavailable|unsupported|pnpm|preflight|architecture|mismatch|permission|denied|untracked|not a repository',txt))),flush=True)
+        if op=='preflight':
+            x['complete']=preflight_receipt(doc,sha,origin,selectors)
+            x['preflight_checks']=[dict(id=safe(c.get('id')),status=safe(c.get('status')),seconds=c.get('seconds'))
+                                   for c in doc.get('checks',[])]
         for check in (doc.get('checks') or (doc.get('preflight') or {}).get('checks') or []):
             if isinstance(check,dict) and check.get('status') not in ('pass','cached'):
                 x.setdefault('checks',[]).append([safe(check.get('id')),safe(check.get('status'))])
@@ -173,17 +188,20 @@ def main():
             x['test_outcomes']=[[safe(r.get('workspace')),safe(r.get('status')),r.get('seconds')] for r in (doc.get('test') or {}).get('outcomes',[])]
             x['test_counts']=dict(collections.Counter(safe(r.get('status')) for r in (doc.get('test') or {}).get('outcomes',[])))
             x['failed_steps']={safe(k):[[safe(s.get('name')),safe(s.get('status'))] for s in v.get('steps',[]) if s.get('status') in ('fail','cancelled','timeout')] for k,v in spaces.items() if v.get('status')!='pass'}
-            x['complete']=proc.returncode==0 and verified(doc,sha,origin,selectors,len(rs),x['matching_rows'],x.get('ledger'))
+            x['complete']=proc.returncode==0 and verified(doc,sha,origin,selectors,len(rs),x['matching_rows'],x.get('ledger'),case.get('tests_per_member'))
             x['test_receipt']=(doc.get('test') or {}).get('status')
             x['test_keys']=sum(bool(r.get('key')) for r in (doc.get('test') or {}).get('outcomes',[]))
             x['wall_under_600']=x['complete'] and wall<600
             x['from_start_under_600']=x['complete'] and time.monotonic()-started<600
-            x['under_600']=x['complete'] and x['work_s']<600 and proc.returncode==0
+            x['work_under_600']=x['complete'] and x.get('work_s',600)<600
+            x['under_600']=x['wall_under_600'] and x['work_under_600']
+            x['compiler_reuse_only']=x['complete'] and x.get('built')==0 and all(
+                not p.get('compile_lines') for p in x.get('phases',{}).values())
         record(x)
         return proc.returncode or int(x['status'] not in ('pass','complete') or not x.get('complete',True) or not x.get('under_600',True))
     print('Inputs',summary['platform'],summary['arch'],summary['cores'],summary['restored'] or 'no compiler cache restored',flush=True)
     for name,op in [('locked-fetch','fetch'),('preflight','preflight')]:
-        result=call(name,op,ws[:1] if op=='fetch' else ws)
+        result=call(name,op,[next(w for w in ws if w.startswith('rightkit-'))] if op=='fetch' and a.case!='C' else ws)
         if result:return result
     failure=0
     for i in range(a.observations):
@@ -191,6 +209,7 @@ def main():
         if not result:break
         failure=result
         last=summary['observations'][-1]
+        if last.get('complete'):break
         # Only measure the heat left by a bounded attempt. Never retry test
         # failures, lost receipts, other errors or a changed source checkout.
         if result!=2 or last.get('work_s',0)<580 or last.get('ledger')!='fail':return result

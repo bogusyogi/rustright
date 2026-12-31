@@ -1,11 +1,11 @@
 import unittest
-from bench import verified
+from bench import verified, preflight_receipt
 
 class Receipts(unittest.TestCase):
     def setUp(self):
         ok=dict(commit='sha',tree='tree',status='pass')
         self.members={'one':dict(status='pass'),'two':dict(status='pass')}
-        self.results=[dict(workspace=x,key='original',status='pass') for x in self.members]
+        self.results=[dict(workspace=x,name='test:1',key='original',status='pass') for x in self.members]
         self.doc=dict(**ok,build=dict(**ok,workspaces=self.members),test=dict(**ok,outcomes=self.results,counts={'pass':2,'fail':0,'total':2}))
 
     def verify(self,*counts):
@@ -29,6 +29,33 @@ class Receipts(unittest.TestCase):
     def test_wrong_tree(self):
         self.doc['test']['tree']='other'
         self.assertFalse(self.verify())
+
+    def test_extra_outcomes_and_unique_identity(self):
+        self.results.append(dict(workspace='two',name='test:2',key='extra',status='pass'))
+        self.doc['test']['counts'].update({'total':3,'pass':3})
+        def valid():
+            return verified(self.doc,'sha','tree',['one','two'],1,1,'pass',{'two':2})
+        self.assertTrue(valid())
+        self.results[-1]['name']='test:1'
+        self.assertFalse(valid())
+        self.results[-1]['name']='test:2'
+        self.results[-1]['key']=''
+        self.assertFalse(valid())
+
+    def test_preflight_scope(self):
+        doc=dict(commit='sha',tree='tree',named=['one','two'],status='pass',
+                 checks=[dict(id='standard',status='pass'),dict(id='lint',status='cached')],
+                 counts={'fail':0,'pass':2,'total':2})
+        def valid():return preflight_receipt(doc,'sha','tree',['two','one'])
+        self.assertTrue(valid())
+        doc['checks'][1]['status']='not-run'
+        self.assertFalse(valid())
+        doc['checks'][1]['status']='pass'
+        doc['named'].pop()
+        self.assertFalse(valid())
+        doc['named'].append('two')
+        doc['checks'][0]['id']='lint'
+        self.assertFalse(valid())
 
     def test_missing_package(self):
         self.members.pop('one')
