@@ -673,7 +673,18 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 			appendLine(logPath, "gate: the test executable "+e.Exe+" is not there: ask for the build again")
 			return 127, time.Since(started).Seconds(), false, true
 		}
-		args := append(append([]string{e.Exe}, c.filters...), c.tail...)
+		// Keep the sealed path as proof. A dot suffix changes current_exe().extension()
+		// on Unix, so run those bytes through a temporary sibling with the original ending.
+		program := e.Exe
+		if hash := set.Hashes[e.Exe]; hash != "" && strings.HasSuffix(program, ".gate-"+hash) {
+			src := strings.TrimSuffix(program, ".gate-"+hash)
+			program = filepath.Join(filepath.Dir(src), "gate-"+newID()+"-"+filepath.Base(src))
+			if err := os.Link(e.Exe, program); err != nil {
+				appendLine(logPath, "gate: cannot prepare retained test executable: "+err.Error())
+				return 127, time.Since(started).Seconds(), false, true
+			}
+		}
+		args := append(append([]string{program}, c.filters...), c.tail...)
 		exeEnv := runtimeEnv.with("CARGO_MANIFEST_DIR", dir, "CARGO_PKG_NAME", e.Pkg, "CARGO_PKG_VERSION", e.Version,
 			"CARGO_CRATE_NAME", strings.ReplaceAll(e.Name, "-", "_"))
 		for k, v := range set.Launch.Env[e.Exe] {
@@ -687,12 +698,15 @@ func runTestExes(cmd, cwd, target string, env Env, logPath string, timeoutS floa
 		}
 		args = append(append([]string{}, set.Launch.Runner...), args...)
 		// Runner arguments can come from private Cargo configuration.
-		left, display := timeoutS-time.Since(started).Seconds(), strings.Join(append(append([]string{e.Exe}, c.filters...), c.tail...), " ")
+		left, display := timeoutS-time.Since(started).Seconds(), strings.Join(args[len(set.Launch.Runner):], " ")
 		from := int64(len(display) + len("$ \n")) // what this program says begins after that line
 		if info, err := os.Stat(logPath); err == nil {
 			from += info.Size()
 		}
 		c2, binSec, out := runLogged(display, false, dir, exeEnv, logPath, left, args...)
+		if program != e.Exe {
+			_ = os.Remove(program)
+		}
 		noteTestBinaryTiming(e.Pkg+"/"+e.Name, binSec)
 		switch {
 		case stepCancelled(c2):

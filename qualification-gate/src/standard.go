@@ -202,27 +202,33 @@ func parseRatchetFile(files map[string]bool, read func(string) string, say func(
 	return &doc, true
 }
 
+// Both source checks skip whole-line comments and leading block comments.
+func stdLines(text string) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		inBlock := false
+		for line := range strings.SplitSeq(text, "\n") {
+			code := strings.TrimSpace(line)
+			for inBlock || strings.HasPrefix(code, "/*") {
+				if !inBlock {
+					code = code[2:]
+				}
+				_, rest, closed := strings.Cut(code, "*/")
+				code, inBlock = strings.TrimSpace(rest), !closed
+				if !closed {
+					break
+				}
+			}
+			if !inBlock && !strings.HasPrefix(code, "//") && !yield(code) {
+				return
+			}
+		}
+	}
+}
+
 func stdRustIncludes(text string) int {
 	var clean strings.Builder
-	inBlock := false
-	for _, line := range strings.Split(text, "\n") {
-		code := strings.TrimSpace(line)
-		for inBlock || strings.HasPrefix(code, "/*") {
-			if !inBlock {
-				code = code[2:]
-			}
-			_, rest, closed := strings.Cut(code, "*/")
-			code, inBlock = strings.TrimSpace(rest), !closed
-			if !closed {
-				break
-			}
-		}
-		if inBlock || strings.HasPrefix(code, "//") {
-			continue
-		}
-		if before, _, has := strings.Cut(code, "//"); has {
-			code = before
-		}
+	for code := range stdLines(text) {
+		code, _, _ = strings.Cut(code, "//")
 		clean.WriteString(code)
 		clean.WriteByte('\n')
 	}
@@ -423,21 +429,9 @@ func stdCode(text string, re *regexp.Regexp) bool {
 		re == suiteOldRust && !strings.Contains(text, "rightkit_qa::") && !strings.Contains(text, "rightkit_control::pass") && !strings.Contains(text, "qa-native") && !strings.Contains(text, "hardcodes target/release") {
 		return false
 	}
-	inBlock := false
-	for line := range strings.SplitSeq(codeSource(text, re), "\n") {
-		code := strings.TrimSpace(line)
-		for inBlock || strings.HasPrefix(code, "/*") {
-			if !inBlock {
-				code = code[2:]
-			}
-			_, rest, closed := strings.Cut(code, "*/")
-			code, inBlock = strings.TrimSpace(rest), !closed
-			if !closed {
-				break
-			}
-		}
+	for code := range stdLines(codeSource(text, re)) {
 		rustAttribute := re == suiteOldRust && (strings.HasPrefix(code, "#[") || strings.HasPrefix(code, "#!["))
-		if inBlock || strings.HasPrefix(code, "//") || strings.HasPrefix(code, "#") && !rustAttribute || strings.HasPrefix(code, "::") || len(code) >= 4 && strings.EqualFold(code[:4], "rem ") {
+		if strings.HasPrefix(code, "#") && !rustAttribute || strings.HasPrefix(code, "::") || len(code) >= 4 && strings.EqualFold(code[:4], "rem ") {
 			continue
 		}
 		for _, name := range []string{"CARGO_TARGET_DIR", "GATE_TARGET_DIR"} {
@@ -937,14 +931,9 @@ func stdBuildScript(rel, text string, made []string, committed func(string) bool
 }
 
 // standardCommit holds a commit, or a tree of the files on disk, to the standard: what the `standard` row runs.
-func standardCommit(repo, sha string) ([]string, error) {
+func standardCommit(repo, sha string, readOnly ...bool) ([]string, error) {
 	kept := sync.OnceValue(func() map[string]bool { return standardKept(repo, sha) })
-	return standardAt(repo, sha, stdHooks{keep: func(line string) bool { return kept()[line] }})
-}
-
-func standardCommitReadOnly(repo, sha string) ([]string, error) {
-	kept := sync.OnceValue(func() map[string]bool { return standardKept(repo, sha) })
-	return standardAt(repo, sha, stdHooks{readOnly: true, keep: func(line string) bool { return kept()[line] }})
+	return standardAt(repo, sha, stdHooks{readOnly: len(readOnly) != 0 && readOnly[0], keep: func(line string) bool { return kept()[line] }})
 }
 
 // keptQ1File reports whether a file path is relevant to Q1 checks (suiteStandard + suiteRetired).
