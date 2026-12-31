@@ -54,9 +54,6 @@ func TestJourneyGCA18DeclaredFeatureGroups(t *testing.T) {
 				continue
 			}
 			verb := fields[0]
-			if verb == "tree" {
-				t.Errorf("GC-A18: partition probe %s", parts[2])
-			}
 			if verb != "clippy" && verb != "build" && !(verb == "test" && slices.Contains(fields, "--no-run")) {
 				continue
 			}
@@ -80,7 +77,9 @@ func TestJourneyGCA18DeclaredFeatureGroups(t *testing.T) {
 	}
 	j.step("two declarations produce two launches per stage", func(t *testing.T) {
 		doc := j.ask(0, args...)
-		got := launches(t, readText(t, calls))
+		raw := readText(t, calls)
+		t.Logf("GC-A18: %d graph probes, %d verification checks", strings.Count(raw, "|tree "), strings.Count(raw, "|check "))
+		got := launches(t, raw)
 		want := []string{strings.Join(ids[:2], " "), strings.Join(ids[2:], " ")}
 		for _, verb := range []string{"clippy", "build", "test"} {
 			slices.Sort(got[verb])
@@ -102,7 +101,11 @@ func TestJourneyGCA18DeclaredFeatureGroups(t *testing.T) {
 				t.Errorf("GC-A18: stored receipt for %s was not a pass: %v", id, doc)
 			}
 		}
-		if got := launches(t, readText(t, calls)[before:]); len(got) > 0 {
+		raw := readText(t, calls)[before:]
+		if strings.Contains(raw, "|check ") || strings.Contains(raw, "|tree ") {
+			t.Errorf("stored reran safety checks or feature resolution")
+		}
+		if got := launches(t, raw); len(got) > 0 {
 			t.Errorf("stored recompiled: %v", got)
 		}
 	})

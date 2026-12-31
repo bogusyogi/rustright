@@ -25,14 +25,15 @@ if result.returncode:
 for log in (home/'jobs').glob('*/*.log'):
     raw=log.read_text(encoding='utf8',errors='replace')
     names=[line.strip()[:300] for line in raw.splitlines() if re.search(r'--- (PASS|FAIL|SKIP): TestJourney(GCA18|ACrateIsBuilt)|GC-A18:|^# gate|\.go:\d+:|error:|panic:',line)]
-    if names:print('\n'.join(names[:40]))
+    names=[n for n in names if 'harness_test.go:' not in n]
+    if names:print('\n'.join(names[:80]))
     if result.returncode and not names:print(log.name,raw[-450:])
-    if mode=='controls' and names:stats.setdefault('results',[]).extend(names[:100])
+    if mode=='controls' and names:stats.setdefault('results',[]).extend(names[:180])
 (logs/(mode+'.json')).write_text(json.dumps(stats,indent=2))
 if result.returncode:sys.exit(result.returncode)
 if mode=='controls':
     lines='\n'.join(stats.get('results',[]))
-    for name in ['TestJourneyGCA18DeclaredFeatureGroups','TestJourneyGCA18StandaloneNegatives','TestJourneyACrateIsBuiltAndTestedWithItsOwnFeatures']:
+    for name in ['TestJourneyGCA18DeclaredFeatureGroups','TestJourneyGCA18StandaloneNegatives','TestJourneyGCA18FailureAttribution','TestJourneyGCA18DevFeatureLeak','TestJourneyACrateIsBuiltAndTestedWithItsOwnFeatures']:
         if '--- PASS: '+name+' (' not in lines or '--- SKIP: '+name in lines:raise SystemExit('Missing or skipped '+name)
 else:
     ext='.exe' if os.name=='nt' else ''

@@ -1,5 +1,5 @@
 name: GC-A18 hosted measurements
-run-name: "GC-A18 · a2beb3fa · controls & exact 19/18"
+run-name: "GC-A18 · a2beb3fa · historical 0.6.44 vs 0.6.45 controls"
 on:
   push:
     branches: [bench/gc-a18-129]
@@ -10,8 +10,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        suite: [controls, A, B]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        suite: [controls, historical]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
@@ -31,8 +31,10 @@ jobs:
         run: |
           git -C rustright diff --exit-code a2beb3faf58e3465da874e9c75f0c4e017e42622 HEAD -- 'qualification-gate/src/*.go' ':(exclude)*_test.go'
           echo "GATE_HOME=$RUNNER_TEMP/pilot-home" >> "$GITHUB_ENV"
-          if [ "$CASE" != controls ]; then
-            echo "RK_SHA=$(python -c 'import json,sys;print(json.load(open(sys.argv[1]))["commit"])' "rustright/tools/gc-a18/$CASE.json")" >> "$GITHUB_ENV"
+          if [ "$CASE" = historical ]; then
+            git -C rustright restore --source 46e4f5056d5e81cba30ae46b96910313402ba613 --staged --worktree -- qualification-gate/src/cargo_cohort.go qualification-gate/src/cli.go qualification-gate/src/config.go qualification-gate/src/stages.go qualification-gate/src/cargo_cohort_test.go qualification-gate/src/e2e/journey_machine_test.go
+            git -C rustright -c user.name=GC-A18 -c user.email=benchmark@localhost commit -m 'Replay identical probes on 0.6.44'
+            git -C rustright diff --exit-code 46e4f5056d5e81cba30ae46b96910313402ba613 HEAD -- 'qualification-gate/src/*.go' ':(exclude)*_test.go'
           fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
@@ -53,61 +55,11 @@ jobs:
       - name: Install pinned Rust components
         run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt --no-self-update
       - name: Run resolver 2 and 3 controls via published Gate
-        if: matrix.suite == 'controls'
         run: python rustright/tools/gc-a18/qualify.py controls
-      - name: Obtain the candidate through Gate without installation
-        if: matrix.suite != 'controls'
-        run: python rustright/tools/gc-a18/qualify.py pilot
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: matrix.suite != 'controls'
-        with:
-          repository: bogusyogi/rightkit
-          ref: ${{ env.RK_SHA }}
-          fetch-depth: 0
-          persist-credentials: false
-          path: rightkit
-      - name: Frozen workspace dependencies
-        if: matrix.suite != 'controls'
-        working-directory: rightkit
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Shared build folder, never stored verdicts
-        if: matrix.suite != 'controls'
-        id: cache
-        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
-        with:
-          key: gc129-${{ runner.os }}-${{ runner.arch }}-${{ env.RK_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            gc129-${{ runner.os }}-${{ runner.arch }}-${{ env.RK_SHA }}-
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cache/RustRight/cargo-build
-            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-build' || '~/.cache/RustRight/cargo-build' }}
-      - name: Locked fetch, preflight, build, stored, no-change repeat & small crate
-        if: matrix.suite != 'controls'
-        env:
-          GATE_HOME: ${{ runner.temp }}/gate-rk-home
-          INTERMEDIATE_KEY: ${{ steps.cache.outputs.cache-matched-key }}
-        run: python rustright/tools/gc-a18/bench.py --gate "$CANDIDATE" --repo rightkit --output evidence --case "$CASE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: gc129-${{ matrix.os }}-${{ matrix.suite }}
           path: evidence/
           retention-days: 14
-          if-no-files-found: warn
-      - name: Summary
-        if: always()
-        run: test ! -f evidence/summary.md || cat evidence/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep verified intermediates for the next measurement
-        if: success() && matrix.suite != 'controls'
-        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
-        with:
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cache/RustRight/cargo-build
-            ${{ runner.os == 'Windows' && 'D:/RustRightGate/cache/cargo-build' || '~/.cache/RustRight/cargo-build' }}
+          if-no-files-found: error
