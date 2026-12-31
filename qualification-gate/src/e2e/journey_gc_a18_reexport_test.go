@@ -9,30 +9,44 @@ import (
 // asked for by a crate that only names the re-exporting facade. The bad crate
 // therefore remains a test-compile failure even beside a good direct asker.
 func TestJourneyGCA18TransitiveReexportFeatureBoundary(t *testing.T) {
-	checkTransitiveAPI(t, false)
+	checkTransitiveAPI(t, "reexport")
 }
 
 func TestJourneyGCA18RenamedReexport(t *testing.T) {
-	checkTransitiveAPI(t, true)
+	checkTransitiveAPI(t, "renamed")
 }
 
-func checkTransitiveAPI(t *testing.T, rename bool) {
+// A consumer can use inherent methods on a returned type without importing
+// the defining crate or any re-export from it.
+func TestJourneyGCA18ReturnedType(t *testing.T) {
+	checkTransitiveAPI(t, "returned")
+}
+
+func checkTransitiveAPI(t *testing.T, kind string) {
 	requireCargo(t)
 	j := newJourney(t)
 	base, facade := j.ownCrate("reexport_base"), j.ownCrate("reexport_facade")
 	bad, good := j.ownCrate("reexport_bad"), j.ownCrate("reexport_good")
 
 	j.write("reexport_base/Cargo.toml", crate(base)+"\n[features]\nextra = []\n")
-	j.write("reexport_base/src/lib.rs", "pub fn regular() -> u32 {\n    1\n}\n#[cfg(feature = \"extra\")]\npub fn extra() -> u32 {\n    7\n}\n")
 	importName, pkg := base, ""
-	if rename {
+	if kind == "renamed" {
 		importName, pkg = "via_alias", "package = \""+base+"\", "
 	}
+	baseAPI := "pub fn regular() -> u32 {\n    1\n}\n#[cfg(feature = \"extra\")]\npub fn extra() -> u32 {\n    7\n}\n"
+	faceAPI := "pub use " + importName + "::*;\n"
+	call := facade + "::extra()"
+	if kind == "returned" {
+		baseAPI = "pub struct Thing;\nimpl Thing {\n    #[cfg(feature = \"extra\")]\n    pub fn extra(&self) -> u32 {\n        7\n    }\n}\n"
+		faceAPI = "pub fn make() -> " + base + "::Thing {\n    " + base + "::Thing\n}\n"
+		call = facade + "::make().extra()"
+	}
+	j.write("reexport_base/src/lib.rs", baseAPI)
 	j.write("reexport_facade/Cargo.toml", crate(facade, importName+" = { "+pkg+"path = \"../reexport_base\" }"))
-	j.write("reexport_facade/src/lib.rs", "pub use "+importName+"::*;\n")
+	j.write("reexport_facade/src/lib.rs", faceAPI)
 	testUsing := func(pkg, id, dependency string) {
 		j.write(pkg+"/Cargo.toml", crate(id, dependency))
-		j.write(pkg+"/src/lib.rs", "#[test]\nfn sees_reexport() {\n    assert_eq!("+facade+"::extra(), 7);\n}\n")
+		j.write(pkg+"/src/lib.rs", "#[test]\nfn sees_reexport() {\n    assert_eq!("+call+", 7);\n}\n")
 	}
 	testUsing("reexport_bad", bad, facade+" = { path = \"../reexport_facade\" }\n")
 	testUsing("reexport_good", good, facade+" = { path = \"../reexport_facade\" }\n"+base+" = { path = \"../reexport_base\", features = [\"extra\"] }\n")
@@ -56,6 +70,7 @@ func checkTransitiveAPI(t *testing.T, rename bool) {
 		return doc
 	}
 	checkBad(t, "--workspace", bad)
+	j.env["GATE_HOME"] = t.TempDir()
 	doc := checkBad(t, "--workspace", bad, "--workspace", good)
 	goodSteps, _ := at(doc, "build", "workspaces", good, "steps").([]any)
 	if len(goodSteps) == 0 || hasReexportFailure(goodSteps) {
