@@ -1,5 +1,6 @@
 import unittest
-from bench import verified, preflight_receipt
+from bench import diagnostic, verified, preflight_receipt
+import json
 
 class Receipts(unittest.TestCase):
     def setUp(self):
@@ -10,6 +11,19 @@ class Receipts(unittest.TestCase):
 
     def verify(self,*counts):
         return verified(self.doc,'sha','tree',['one','two'],*(counts or (1,1,'pass')))
+
+    def test_diagnostics(self):
+        def err(level):
+            return json.dumps(dict(reason='compiler-message',target={'name':'lib_test'},
+                message=dict(level=level, code={'code':'clippy::needless_borrow'},rendered='PRIVATE',
+                             spans=[dict(is_primary=True,file_name='PRIVATE/lib.rs',line_start=12)]))).encode()
+        self.assertIsNone(diagnostic(err('warning')))
+        self.assertEqual(diagnostic(err('error')),dict(kind='compiler',target='lib_test',
+            source='lib.rs',line=12,code='clippy::needless_borrow'))
+        self.assertIsNone(diagnostic(b'{oops'))
+        self.assertEqual(diagnostic(b'error: could not compile `right-test` because of PRIVATE'),{'kind':'compile','package':'right-test'})
+        self.assertEqual(diagnostic(b'error: failed to run custom build command for PRIVATE'),{'kind':'build-script'})
+        self.assertEqual(diagnostic(b'error: PRIVATE'),{'kind':'unclassified'})
 
     def test_complete(self):
         self.assertTrue(self.verify())

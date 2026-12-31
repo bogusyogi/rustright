@@ -7,6 +7,34 @@ def load(f):
     return json.loads(f.read_text(encoding='utf8'))
 def save(f, data):
     f.write_text(json.dumps(data,indent=2)+'\n',encoding='utf8')
+def diagnostic(raw):
+    # Keep only structured identifiers. Cargo stderr, paths & excerpts can contain secrets.
+    if raw.startswith(b'{'):
+        try: entry=json.loads(raw)
+        except (ValueError,UnicodeDecodeError):return
+        if not isinstance(entry,dict) or entry.get('reason')!='compiler-message':return
+        msg=entry.get('message') or {}
+        if not str(msg.get('level')).startswith('error'):return
+        target=(entry.get('target') or {}).get('name') or ''
+        code=(msg.get('code') or {}).get('code') or ''
+        item={'kind':'compiler'}
+        if re.fullmatch(r'[\w-]{1,128}',target):item['target']=target
+        if re.fullmatch(r'(?:clippy::)?[a-z0-9_]+|E\d{4}',code):item['code']=code
+        for span in msg.get('spans') or []:
+            if span.get('is_primary'):
+                filename=re.split(r'[/\\]',span.get('file_name',''))[-1]
+                if re.fullmatch(r'[\w.-]+\.rs',filename):item['source']=filename
+                if isinstance(span.get('line_start'),int):item['line']=span['line_start']
+                break
+        return item
+    if raw.startswith(b'blocked: no verified Clippy result for '):return {'kind':'blocked-clippy'}
+    if not raw.lstrip().startswith((b'error',b'Caused by:',b'fatal:')):return
+    for label,words in [('build-script',b'failed to run custom build command'),('disk',b'No space left'),('dependency',b'failed to select a version'),('linker',b'linking with'),('network',b'failed to download'),('killed',b'SIGKILL'),('feature',b'does not contain this feature'),('missing',b'no matching package'),('deadline',b'timed out'),('manifest',b'failed to load manifest')]:
+        if words in raw:return {'kind':label}
+    m=re.search(rb'could not compile `([a-zA-Z0-9_-]+)`',raw)
+    if m:return {'kind':'compile','package':m[1].decode('ascii')}
+    return {'kind':'unclassified'}
+
 def phase_logs(home, run):
     records=[]
     for d in (home/'jobs').glob('*'):
@@ -17,7 +45,10 @@ def phase_logs(home, run):
                 command=stream.readline(32768).decode(errors='replace').rstrip()
                 if not command.startswith('$ cargo '): continue
                 sample=stream.read(1024)
-                if sample.startswith((b'shared Cargo log:',b'linted with ',b'shared test',b'compiled with ')): continue
+                if sample.startswith((b'shared Cargo log:',b'linted with ',b'shared test',b'compiled with ')):
+                    if b'blocked: no verified Clippy result for ' in sample:
+                        records.append(dict(job=d.name,log=f.name,phase='blocked',packages=re.findall(r' -p ([a-zA-Z0-9_-]+)',command),seconds=None,compiled=[],fresh=0,errors=[{'kind':'blocked-clippy'}]))
+                    continue
                 stream.seek(0)
                 pkgs=re.findall(r' -p ([a-zA-Z0-9_-]+)',command)
                 kind=command.split()[2]
@@ -25,8 +56,10 @@ def phase_logs(home, run):
                     kind='test-build' if '--no-run' in command else 'doc' if '--doc' in command else 'test'
                 if kind=='build':kind='release'
                 # The per-member split JSON contains no actual Cargo completion.
-                comp=[];duration=None;reused=0
+                comp=[];duration=None;reused=0;errors=[]
                 for line in stream:
+                    err=diagnostic(line)
+                    if err and err not in errors:errors.append(err)
                     m=re.search(rb'Finished [^\n]*? in (?:(\d+)m )?([.\d]+)s',line)
                     if m: duration=int(m[1] or 0)*60+float(m[2])
                     if line.lstrip().startswith(b'Fresh '):reused+=1
@@ -34,7 +67,7 @@ def phase_logs(home, run):
                     if m:comp.append(b'@'.join(m.groups()).decode(errors='replace'))
                 records.append(dict(job=d.name,log=f.name,phase=kind,packages=pkgs,
                     flags=re.findall(r' --features ([\w/,-]+)',command),
-                    seconds=duration,compiled=comp,fresh=reused,
+                    seconds=duration,compiled=comp,fresh=reused,errors=errors,
                     start_approx=getattr(st,'st_birthtime',None),end_approx=st.st_mtime))
     return records
 
