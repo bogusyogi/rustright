@@ -325,3 +325,33 @@ func TestOnlyCodeLeftOutByAGainedFeatureCompilesItsTestsApart(t *testing.T) {
 		t.Error("a folder that cannot be read counted as safe")
 	}
 }
+
+func TestAReadingHomeSharesTheRegistryAndLeavesItAlone(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	kept := filepath.Join(home, "registry", "src", "index", "x-1.0.0")
+	if err := os.MkdirAll(kept, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"config.toml", "credentials.toml", filepath.Join("registry", "one")} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("[net]\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own, done := readingHome(home, dir)
+	if own == home || readText(filepath.Join(own, "registry", "one")) == "" || readText(filepath.Join(own, "config.toml")) == "" {
+		t.Fatalf("no home of its own over the registry: %s", own)
+	}
+	if _, err := os.Stat(filepath.Join(own, "credentials.toml")); err == nil {
+		t.Error("credentials went along")
+	}
+	done()
+	if _, err := os.Stat(own); err == nil {
+		t.Error("the reading home stayed")
+	}
+	if at, err := os.Stat(kept); err != nil || !at.IsDir() || readText(filepath.Join(home, "registry", "one")) == "" {
+		t.Error("the machine's registry was touched")
+	}
+	if same, _ := readingHome("", dir); same != "" {
+		t.Error("no home to share")
+	}
+}
