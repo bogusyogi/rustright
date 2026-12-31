@@ -16,7 +16,9 @@ tests = [
   # -count=1: the gate stores results itself. To cache one, Go looks again at every file the tests touched: 10 minutes of a Dell run.
   # Real Cargo journeys own their hosted machines' one fixed lane (OD-22 & OD-27).
   # Exercise the machine's actual root, priority & environment locally as well.
-  "go test -v -count=1 -timeout=9m . ./internal/...",
+  { systems = ["macos", "linux"], cmd = "go test -v -count=1 -timeout=9m . ./internal/..." },
+  { systems = ["windows"], cmd = "go test -v -count=1 -timeout=9m -exec \"python -B ../../tools/qualification/unit_parallel.py\" ." },
+  { systems = ["windows"], cmd = "go test -v -count=1 -timeout=9m ./internal/..." },
   'go test -v -count=1 -timeout=1m -run "^(TestJourneyCompilerQueueIsShared|TestJourneyWhatABuildStepIsGiven)$" ./e2e',
   { systems = ["macos", "linux"], cmd = "python3 -B ../../tools/qualification/hosted.py" },
   { systems = ["windows"], cmd = "python -B ../../tools/qualification/hosted.py" },
@@ -44,14 +46,16 @@ dir = "qualification-gate/src"
 kind = "go"
 toolchain = "go1.27.5"
 timeout_s = 600
-extra_reads = ["qualification-gate/sample-app"]
+extra_reads = ["qualification-gate/sample-app", "tools/qualification/unit_parallel.py"]
 build = [
   { systems = ["macos", "linux"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=$GATE_COMMIT\" -o \"$GATE_TARGET_DIR/gate\" .", outputs = ["gate"] },
   { systems = ["windows"], cmd = "go build -trimpath -buildvcs=false -ldflags \"-X main.commit=%GATE_COMMIT%\" -o \"%GATE_TARGET_DIR%\\gate.exe\" .", outputs = ["gate.exe"] },
 ]
 tests = [
   "go vet ./...",
-  "go test -count=1 -timeout=9m . ./internal/...",
+  { systems = ["macos", "linux"], cmd = "go test -count=1 -timeout=9m . ./internal/..." },
+  { systems = ["windows"], cmd = "go test -v -count=1 -timeout=9m -exec \"python -B ../../tools/qualification/unit_parallel.py\" ." },
+  { systems = ["windows"], cmd = "go test -count=1 -timeout=9m ./internal/..." },
 ]
 
 [workspace.qualification-gate-journeys]
