@@ -185,7 +185,7 @@ var held *folderHold
 func holdFolder(route, root, sha string) *folderHold {
 	id := either(detachedID != "", detachedID, newID())
 	held = &folderHold{lock: &OsLock{path: p("running", id+".lock")},
-		rec: M{"run_id": id, "route": route, "commit": sha, "folder": realPath(root), "pid": os.Getpid(), "pid_start": leaderStart(os.Getpid())}}
+		rec: M{"run_id": id, "requester": requester(), "route": route, "commit": sha, "folder": realPath(root), "pid": os.Getpid(), "pid_start": leaderStart(os.Getpid())}}
 	stepsFile = stepsOf(id)
 	_ = os.MkdirAll(filepath.Dir(stepsFile), 0o755)
 	return held
@@ -250,8 +250,8 @@ func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release fun
 		if !either(route == "remote", commit == str(h.rec, "commit"), overlaps) { // remote is scoped by commit only
 			continue
 		}
-		return nil, refusal{fmt.Sprintf("same-build: gate %s of %v at %s was asked for at %s in %s and has not ended (run %s). Wait for it: gate wait %s. Or stop it and run this again: gate cancel %s",
-			str(rec, "route"), theirs, short(rec["commit"]), str(rec, "started_at"), str(rec, "folder"), id, id, id)}
+		return nil, refusal{fmt.Sprintf("same-build: gate %s of %v at %s was asked for at %s in %s and has not ended (run %s, requester %s). Wait for it: gate wait %s. Or stop it and run this again: gate cancel %s",
+			str(rec, "route"), theirs, short(rec["commit"]), str(rec, "started_at"), str(rec, "folder"), id, requesterOf(rec), id, id)}
 	}
 	id := str(h.rec, "run_id")
 	mine, file := &OsLock{path: p("asked", id+".lock")}, p("asked", id+".json")

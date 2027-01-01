@@ -278,7 +278,7 @@ func cmdStatus(args []string) int {
 		runs, waiting := runsIn(a.one("folder", ""))
 		a.show(M{"running": runs, "waiting": waiting}, func(M) {
 			for n, run := range append(runs, waiting...) {
-				fmt.Printf("%s of %s %s in %s; stop it with: gate cancel %s\n", str(run, "route"), short(run["commit"]), either(n < len(runs), "is running", "waits in line"), str(run, "folder"), str(run, "run_id"))
+				fmt.Printf("%s of %s %s in %s (requester %s); stop it with: gate cancel %s\n", str(run, "route"), short(run["commit"]), either(n < len(runs), "is running", "waits in line"), str(run, "folder"), requesterOf(run), str(run, "run_id"))
 			}
 			if len(runs)+len(waiting) == 0 {
 				fmt.Println("nothing runs or waits in " + a.one("folder", ""))

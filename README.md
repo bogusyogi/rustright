@@ -66,6 +66,11 @@ gate standin block FOLDER...|unblock|status
 gate version [--json] [--install-bin [--to PATH]]
 ```
 
+Gate records a diagnostic `requester` with each build. Both forms of `gate status` and the duplicate-build refusal show it.
+The label gives the Codex thread or Claude Code session ID when available. Otherwise it shows up to five parent PIDs with
+recognized launcher names. It carries no authority to cancel a build. Older receipts show `unknown`. Gate never reads
+command arguments for attribution.
+
 `gate build` and `gate ci` build only the workspaces named with `--workspace`. Naming none builds nothing: the gate
 refuses and lists the repository's workspaces. There is no build-all; to build every workspace, name every one.
 
