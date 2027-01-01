@@ -459,6 +459,7 @@ func storedReply(args []string, emit func(M)) int {
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
+	standard := storedStandardCheck(repo, sha, standardCommitReadOnly)
 	// Resolve the repository, configuration and receipt pair once. Check
 	// each selection against its own admitting preflight and test keys.
 	verify := func(id string) (M, int) {
@@ -496,7 +497,7 @@ func storedReply(args []string, emit func(M)) int {
 			if group := strs(scope["named"]); str(scope, "status") == "pass" && len(group) > 0 && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) }) {
 				checkScope = group
 			}
-			passed = storedClassAAfterUpgrade(repo, sha, cfg, checkScope)
+			passed = storedClassAAfterUpgrade(repo, sha, cfg, checkScope, standard)
 		}
 		eligible := passed && (to != "check" || admittedLatest) && (to == "check" || (build != nil && preflightDigest != "" || build == nil && absent("build") && admittedLatest) &&
 			(!(&stageRun{cfg: cfg}).lintsAlone() || classAPassed(repo, sha, cfg, named, true))) // a lints-only build leaves no build.json
