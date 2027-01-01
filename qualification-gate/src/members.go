@@ -51,6 +51,7 @@ func membersAt(repo, sha, tree string, ws *Workspace, warming bool) map[string]s
 	}
 	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
+	complete := true
 	for rel := range files {
 		at := path.Dir(rel)
 		if path.Base(rel) != "Cargo.toml" || dir != "." && at != dir && !strings.HasPrefix(at, dir+"/") {
@@ -65,6 +66,8 @@ func membersAt(repo, sha, tree string, ws *Workspace, warming bool) map[string]s
 		}
 		doc, err := discover.ParseTOML(text)
 		if err != nil {
+			// Preserve the locked best-effort answer for this call only.
+			complete = false
 			if warming {
 				return nil
 			}
@@ -77,7 +80,7 @@ func membersAt(repo, sha, tree string, ws *Workspace, warming bool) map[string]s
 		}
 	}
 	maps.DeleteFunc(found, func(_, dir string) bool { return dir == "" })
-	if key != "" && reader.err == nil {
+	if key != "" && complete && reader.err == nil {
 		fixedAnswers.Store(key, found)
 	}
 	return found

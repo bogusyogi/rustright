@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -145,7 +147,7 @@ func TestPreparationIsNotStageWork(t *testing.T) {
 	h := pendingObserver()
 	h.preparation(M{"id": h.native, "workspace": "ws", "repo": "private/path"}, "member_claim", time.Now(), "complete")
 	e := h.pending[0]
-	if e.kind != "gate.input.observed" || e.data["job_id"] != h.native || e.data["role"] != "member_claim" || e.data["workspace"] != "ws" || e.data["repo"] != nil || e.data["elapsed_ms"] == nil {
+	if e.kind != "gate.input.observed" || e.data["job_id"] != h.native || e.data["role"] != "member_claim" || e.data["workspace"] != nil || e.data["repo"] != nil || e.data["elapsed_ms"] == nil {
 		t.Fatal(e)
 	}
 }
@@ -154,5 +156,94 @@ func TestMachinePreflightStillRevalidates(t *testing.T) {
 	r := stageRun{cfg: &Config{Checks: []Check{{Workspace: "app", ID: "release-required"}}}, asked: []string{"app"}}
 	if reason := r.preflightDecision(); reason != "machine_revalidation" {
 		t.Fatal(reason)
+	}
+}
+
+func TestMalformedMemberNeverWarmsLockedSubset(t *testing.T) {
+	r := newRepo(t)
+	r.write("valid/Cargo.toml", "[package]\nname = \"valid\"\nversion = \"0.1.0\"\n")
+	r.write("broken/Cargo.toml", "[package\n")
+	sha := r.commit()
+	tree, err := treeOf(r.dir, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := &Workspace{Dir: "."}
+	for range 2 {
+		if warmMembers(r.dir, sha, tree, tree, ws) {
+			t.Fatal("partial answer marked ready")
+		}
+		if got := packageMembers(r.dir, sha, ws); len(got) != 1 || got["valid"] != "valid" {
+			t.Fatal(got)
+		}
+		if _, ok := fixedAnswers.Load(strings.Join([]string{"members", r.dir, tree, "."}, "\x00")); ok {
+			t.Fatal("partial answer cached")
+		}
+	}
+}
+
+func TestWorkspaceDotPairCannotRejectPreparation(t *testing.T) {
+	h := pendingObserver()
+	ws := Workspace{ID: "app..nested"}
+	cfg := &Config{Workspaces: []Workspace{ws}}
+	h.snapshot(&stageRun{cfg: cfg}, []string{ws.ID})
+	h.selection([]*Workspace{&ws})
+	span := h.stage("b", ws.ID, h.native, 0)
+	span.finish(M{"status": "pass"})
+	h.preparation(M{"id": h.native, "workspace": ws.ID}, "folder_enter", time.Now(), "complete")
+	for _, e := range h.pending {
+		if strings.Contains(string(encodeJSON(e.data)), ws.ID) {
+			t.Fatal(e)
+		}
+	}
+	if h.pending[len(h.pending)-1].data["job_id"] != h.native {
+		t.Fatal("lost job identity")
+	}
+}
+
+func TestWarmDuplicateMemberStillExcluded(t *testing.T) {
+	r := newRepo(t)
+	for _, dir := range []string{"app", "fixture"} {
+		r.write(dir+"/Cargo.toml", "[package]\nname = \"shared\"\nversion = \"0.1.0\"\n")
+	}
+	sha := r.commit()
+	tree, err := treeOf(r.dir, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := &Workspace{Dir: "."}
+	if !warmMembers(r.dir, sha, tree, tree, ws) {
+		t.Fatal("valid tree refused")
+	}
+	if got := packageMembers(r.dir, sha, ws); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestMissingMemberBlobDoesNotPublish(t *testing.T) {
+	r := newRepo(t)
+	r.write("app/Cargo.toml", "[package]\nname = \"missing_blob_case\"\nversion = \"0.1.0\"\n# "+digestOf(r.dir)+"\n")
+	sha := r.commit()
+	tree, err := treeOf(r.dir, sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.TrimSpace(r.git("rev-parse", sha+":app/Cargo.toml"))
+	if !historySHA.MatchString(id) {
+		t.Fatal(id)
+	}
+	path := filepath.Join(r.dir, ".git", "objects", id[:2], id[2:])
+	if err := os.Rename(path, path+".away"); err != nil {
+		t.Fatal(err)
+	}
+	ws := &Workspace{Dir: "."}
+	if warmMembers(r.dir, sha, tree, tree, ws) {
+		t.Fatal("missing blob marked ready")
+	}
+	if err := os.Rename(path+".away", path); err != nil {
+		t.Fatal(err)
+	}
+	if got := packageMembers(r.dir, sha, ws); got["missing_blob_case"] != "app" {
+		t.Fatal(got)
 	}
 }

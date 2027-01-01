@@ -342,6 +342,10 @@ func finishHistory(code int) {
 
 var registeredRepository = regexp.MustCompile(`^github[.]com/[a-z0-9_-]+/[a-z0-9_.-]+$`)
 
+func historyWorkspace(id string) bool {
+	return historyToken.MatchString(id) && !strings.Contains(id, "..")
+}
+
 func (h *historyWriter) snapshot(r *stageRun, requested []string) {
 	if h == nil {
 		return
@@ -359,7 +363,7 @@ func (h *historyWriter) snapshot(r *stageRun, requested []string) {
 	h.mu.Unlock()
 	h.emit("gate.input.observed", time.Now(), M{"input_kind": "snapshot", "repo_key": r.rkey, "selection": "requested", "missing": M{"branch": "not_emitted", "changed_files": "not_emitted", "toolchain": "incomplete", "manifest": "incomplete"}}, "")
 	for n, name := range requested {
-		if r.cfg.workspace(name) != nil && historyToken.MatchString(name) {
+		if r.cfg.workspace(name) != nil && historyWorkspace(name) {
 			h.emit("gate.input.observed", time.Now(), M{"input_kind": "workspace", "ordinal": n, "selection": "requested", "workspace_count": len(requested), "workspace": name}, "")
 			h.declarations(r.cfg.workspace(name), "requested")
 		}
@@ -371,7 +375,7 @@ func (h *historyWriter) selection(selected []*Workspace) {
 		return
 	}
 	for i, w := range selected {
-		if historyToken.MatchString(w.ID) {
+		if historyWorkspace(w.ID) {
 			h.emit("gate.input.observed", time.Now(), M{"input_kind": "workspace", "selection": "effective", "ordinal": i, "workspace_count": len(selected), "workspace": w.ID}, "")
 			h.declarations(w, "effective")
 		}
@@ -424,7 +428,7 @@ func (h *historyWriter) stage(class, workspace, job string, n int) historySpan {
 	}
 	start := time.Now()
 	data := M{"stage_id": randomHex(12), "ordinal": n, "class": class, "started_at": historyStamp(start), "capture_scope": "stage"}
-	if historyToken.MatchString(workspace) {
+	if historyWorkspace(workspace) {
 		data["workspace"] = workspace
 	}
 	if historyNative.MatchString(job) {
@@ -584,8 +588,6 @@ func (h *historyWriter) preparation(job M, role string, start time.Time, status 
 	if id := str(job, "id"); historyNative.MatchString(id) {
 		data["job_id"] = id
 	}
-	if id := str(job, "workspace"); historyToken.MatchString(id) {
-		data["workspace"] = id
-	}
+	// Join on the native job ID. Never copy arbitrary workspace text into preparation records.
 	h.interval("compile_preparation", role, start, time.Now(), data)
 }
