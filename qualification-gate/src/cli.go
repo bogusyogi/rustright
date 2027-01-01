@@ -57,6 +57,8 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
                           in the repository's main folder: no clone, no worktree. An edit does not stop it: it ends, names
                           the files that changed, and stores no pass
+  gate test-artifact [repo] --commit FULL_SHA --qualified-workspace ID --workspace cross-OS-ARCH --reason TEXT [--json]
+                          Compile only a declared unsigned Go test artifact from exact prior qualification; never a release or current pass
   gate campaign [repo] --commit SHA --workspace ID...
                           Build named Rust packages in bounded FIFO groups and verify their combined receipts
   gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
@@ -840,7 +842,7 @@ func cmdVersion(rest []string) int {
 // The standard commands share one lookup; routes below add lifecycle recording only to staged commands.
 var directCommands = map[string]func([]string) int{
 	"wait": cmdWait, "status": cmdStatus, "cancel": func(args []string) int { return cancelObserved(args, observeRun, cancelProcess) },
-	"campaign": cmdCampaign, "stored": cmdStored, "standard": cmdStandard, "fetch": cmdFetch, "lock": cmdLock,
+	"campaign": cmdCampaign, "test-artifact": cmdTestArtifact, "stored": cmdStored, "standard": cmdStandard, "fetch": cmdFetch, "lock": cmdLock,
 	"doctor": cmdDoctor, "standin": cmdStandin, "version": cmdVersion,
 }
 

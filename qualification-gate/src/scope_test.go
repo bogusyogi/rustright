@@ -313,7 +313,7 @@ func TestScopeSize(t *testing.T) {
 	// 1 January 2027: diagnostic requester labels and native process ancestry on Unix & Windows.
 	// Delivery V5 §5.2 adds 84 core lines for outbox connections and Windows process identity;
 	// request recovery retains its independent cap, like Suite QA below.
-	const limit = 19800 + 480 + 145 + 125 + 84
+	const limit = 19800 + 480 + 145 + 125 + 84 + 2 // two help lines for the authorized test-artifact route
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}
@@ -323,6 +323,12 @@ func TestScopeSize(t *testing.T) {
 		t.Fatalf("completion outbox is %d lines, over its limit of %d", n, completionLimit)
 	}
 	delete(files, "completion_event.go")
+	// Owner decision: bounded frozen Go test-artifact compiler, not qualification or release.
+	const testArtifactLimit = 240 // separate newly authorized route, including locked-module verification
+	if n := strings.Count(files["test_artifact.go"], "\n"); n > testArtifactLimit {
+		t.Fatalf("test-artifact route is %d lines, over its limit of %d", n, testArtifactLimit)
+	}
+	delete(files, "test_artifact.go")
 	qaLines := 0
 	for name := range qa {
 		text, ok := files[name]
@@ -402,7 +408,7 @@ func TestScopeCommands(t *testing.T) {
 	// v0.6 migration S27: the verbs are the four routes, the lifecycle of a detached run, `stored`, `standard`, the
 	// workspace utilities (`fetch`, `lock`, `doctor`, `standin`) and `version`. `_detached` is how --detach starts a run.
 	// 29 December 2026 (v0.6.43): "check" added by Adrian's ruling — Stage 1 and Class B lint/type checks without binary codegen or build/test receipts.
-	want := []string{"_detached", "build", "campaign", "cancel", "check", "ci", "doctor", "fetch", "help", "lock", "preflight", "remote", "standard", "standin", "status", "stored", "version", "wait"}
+	want := []string{"_detached", "build", "campaign", "cancel", "check", "ci", "doctor", "fetch", "help", "lock", "preflight", "remote", "standard", "standin", "status", "stored", "test-artifact", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}
