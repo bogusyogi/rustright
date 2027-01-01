@@ -323,11 +323,6 @@ func TestJourneyRemoteRunsSideBySide(t *testing.T) {
 	trees := 0
 	ask := func(sha string) *run {
 		trees++
-		branch := "branch-" + sha
-		j.git("update-ref", "refs/remotes/origin/"+branch, sha)
-		if err := os.WriteFile(filepath.Join(gh, "gh-"+branch+"-head"), []byte(sha+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
 		dir := filepath.Join(j.tmp, fmt.Sprintf("tree-%d", trees))
 		j.git("worktree", "add", "-q", "--detach", dir, sha)
 		return j.start(dir, "remote", "--json")
@@ -340,6 +335,16 @@ func TestJourneyRemoteRunsSideBySide(t *testing.T) {
 	third := j.git("rev-parse", "HEAD")
 	j.write("src.txt", "four\n")
 	fourth := j.commit("four")
+
+	// Publish the fixture refs before any reader starts. Rewriting the same
+	// head for every request can truncate it during another request's read.
+	for _, sha := range []string{first, second, third, fourth} {
+		branch := "branch-" + sha
+		j.git("update-ref", "refs/remotes/origin/"+branch, sha)
+		if err := os.WriteFile(filepath.Join(gh, "gh-"+branch+"-head"), []byte(sha+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	ends := []struct {
 		sha, conclusion string

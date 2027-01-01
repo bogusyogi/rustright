@@ -75,3 +75,10 @@ Adrian requested fixes & desktop proof for Gate and CI. Gate owns this case.
 At RightKit 88cc4071f0 the first 18 packages exhausted 590 seconds with none finished. campaign.go had accepted a fraction of a second of test history as the whole cost.
 TestCampaignPartialTimingsKeepPlanningReserve covers the obligation.
 Existing witness cohorts & pins stay intact.
+
+## 1 January 2027 · GATE-REMOTE-HEAD
+
+Adrian requested fixes & desktop proof for Gate and CI. Gate owns this case.
+In hosted job 164345007225 the same-commit test reported a failed branch verification. journey_ci_test.go now initializes the files read by teststep/main.go before starting any remote caller.
+TestJourneyRemoteRunsSideBySide covers the obligation.
+Existing witness cohorts & pins stay intact.
