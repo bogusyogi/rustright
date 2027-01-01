@@ -309,7 +309,8 @@ func TestScopeSize(t *testing.T) {
 	// questions to Cargo that do not stand in line for one lock. The splitter
 	// that grouped crates by resolution is gone.
 	// Stage 0 adds selective root inputs, a bounded campaign coordinator and CLI wiring.
-	const limit = 19800 + 480
+	// 1 January 2027: parsed path inheritance, shared target discovery, tree indexing and queue attribution.
+	const limit = 19800 + 480 + 145
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}

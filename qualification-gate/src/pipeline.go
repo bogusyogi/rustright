@@ -39,14 +39,18 @@ func workspaceTagsDigest(repo, sha string, ws *Workspace) (string, error) {
 	}
 	readsCommand := func(st Step) bool { return readsTags(st.Cmd) }
 	reads := slices.ContainsFunc([][]Step{ws.B, ws.Build, ws.Package, ws.Tests}, func(steps []Step) bool { return slices.ContainsFunc(steps, readsCommand) })
-	files, err := lsFiles(repo, sha, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}))
+	entries, err := commitEntries(repo, sha)
+	if err != nil {
+		return "", err
+	}
+	files, err := indexedFiles(entries, either(len(ws.Reads) > 0, ws.Reads, []string{ws.Dir}), true, "build.rs")
 	if err != nil {
 		return "", err
 	}
 	reader := blobReader{repo: repo, blobs: make(map[string]string)}
 	defer reader.close()
 	for _, f := range files {
-		if !reads && filepath.Base(f[0]) == "build.rs" {
+		if !reads {
 			_, reader.blobs[f[0]], _ = strings.Cut(f[1], ":")
 			reads = readsTags(reader.read(f[0]))
 			if reader.err != nil {
@@ -67,7 +71,9 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 	// A narrower step override must retain the manifest inputs of the workspace
 	// and its selected dependencies even when all named sources are unchanged.
 	var manifests []string
-	if ws.Kind == "cargo" || ws.Kind == "" {
+	if (ws.Kind == "cargo" || ws.Kind == "") && slices.ContainsFunc(classes, func(class string) bool {
+		return slices.ContainsFunc(ws.steps(class), func(s Step) bool { return len(s.Reads) > 0 })
+	}) {
 		for rel := range cfg.committed {
 			if path.Base(rel) == "Cargo.toml" && slices.ContainsFunc(ws.Reads, func(read string) bool {
 				read = cleanOrDot(read)
