@@ -61,3 +61,17 @@ aacac544, journey_queue_test.go:301 found PID 1632 active after a kill.
 GATE-HELD-STEP keeps both PID checks in TestJourneyWhileABuildRuns & also
 requires the original Windows process object to have exited at each handoff.
 The job alone cannot distinguish PID reuse from a surviving child.
+
+## 1 January 2027 · GATE-STORED-UPGRADE
+
+Adrian requested fixes & desktop proof for Gate and CI. Gate owns this case.
+The 39-package request at RightKit 311e9a867c3f took over two minutes to start. In cli.go storedReply calls classa.go storedClassAAfterUpgrade separately for each admission.
+TestStoredUpgradeSharesScanButNotVerdict covers the obligation.
+Existing witness cohorts & pins stay intact.
+
+## 1 January 2027 · GATE-PARTIAL-TIMINGS
+
+Adrian requested fixes & desktop proof for Gate and CI. Gate owns this case.
+At RightKit 88cc4071f0 the first 18 packages exhausted 590 seconds with none finished. campaign.go had accepted a fraction of a second of test history as the whole cost.
+TestCampaignPartialTimingsKeepPlanningReserve covers the obligation.
+Existing witness cohorts & pins stay intact.
