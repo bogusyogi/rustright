@@ -209,10 +209,14 @@ func takeLane(lane *OsLock, job M) string {
 	came, why := time.Now(), ""
 	inLineSince.Store(came.UnixNano())
 	if lane.last {
+		done := history.wait("test_lane")
 		why = takeTestTurn(lane, came)
+		done(why)
 	}
 	if why == "" {
+		done := history.wait("compile")
 		why = takeJobLock(lane, M{}, "the machine's compile lane", 50*time.Millisecond)
+		done(why)
 	}
 	inLine.Add(time.Since(came).Nanoseconds()) // counted before it ends: a test beside it must not lose this time for a moment
 	inLineSince.Store(0)
@@ -873,6 +877,8 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 	tree, _ := treeOf(repo, sha)
 	noCache := job["no_cache"] == true
 	for n, step := range steps {
+		span := history.stage(step.Class, ws.ID, str(job, "id"), n)
+		span.stepInputs(step)
 		entry := M{"name": step.Name, "cmd": step.Cmd, "key": step.Key}
 		if len(step.Outputs) > 0 {
 			entry["artifacts"] = p("artifacts", step.Key)
@@ -886,6 +892,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			if cancelled := endOnStop && stopping.Load(); cancelled || capFor(job, ws) < 1 {
 				entry["status"], entry["reason"] = "not-run", either(cancelled, "cancelled", "over-deadline")
 				entry["tail"] = either(cancelled, "the gate was told to stop before this step started", "the request's time (G16) ran out before this step started")
+				span.finish(entry)
 				report = append(report, entry)
 				failed = true
 				continue
@@ -900,6 +907,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				}
 			}
 			if entry["status"] == "fail" {
+				span.finish(entry)
 				report = append(report, entry)
 				failed = true
 				continue
@@ -907,6 +915,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			eprint(fmt.Sprintf("%s %s runs, log %s", ws.ID, step.Name, logPath)) // a test that had failed long ago could not be seen (Legion, 22 December 2026)
 			if err := clearOutputs(target, step.Outputs); err != nil {           // a prior output cannot stand in for one this running step does not make
 				entry["status"], entry["reason"], failed = "fail", err.Error(), true
+				span.finish(entry)
 				report = append(report, entry)
 				continue
 			}
@@ -938,6 +947,12 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				var elapsed float64
 				code, elapsed, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
 				seconds += elapsed
+			}
+			if span.h != nil {
+				span.fields["exit_code"] = code
+				span.fields["timed_out"] = timedOut
+				span.fields["delegated"] = handled
+				span.fields["log_role_sha256"] = digestOf(filepath.Base(logPath))
 			}
 			remove(activePath)
 			entry["seconds"] = round3(seconds)
@@ -992,6 +1007,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 		if s := stored(step); s != nil && (entry["status"] == "pass" || entry["status"] == "cached") {
 			entry["sha256"] = s["sha256"] // what is kept in its artifacts folder, as recorded (E2)
 		}
+		span.finish(entry)
 		report = append(report, entry)
 	}
 	return report

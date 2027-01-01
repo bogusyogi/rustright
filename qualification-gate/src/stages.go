@@ -80,6 +80,7 @@ func openRun(a *parsed) (*stageRun, error) {
 		}
 		return nil, refusal{err.Error()}
 	}
+	history.snapshot(run, a.val["workspace"])
 	return run, nil
 }
 
@@ -246,7 +247,9 @@ func cmdPreflight(a *parsed) int {
 
 // preflightInTurn runs the checks. They compile nothing and only read the checkout, so a preflight waits for
 // no build and for no preflight but one of the same commit, whose passes it then finds stored.
-func (r *stageRun) preflightInTurn(must bool) (bool, error) {
+func (r *stageRun) preflightInTurn(must bool) (passed bool, err error) {
+	span := history.stage("preflight", "", "", r.tries)
+	defer func() { span.finish(M{"status": either(passed, "pass", "fail")}) }()
 	if !r.admitPins() {
 		return false, nil
 	}
@@ -293,7 +296,16 @@ func (r *stageRun) lockBuilds(selected []*Workspace) (func(), error) {
 // folders. A run waits for the one before it, and stops waiting when it is told to stop.
 func (r *stageRun) lockRepo(path, what string) (func(), error) {
 	lock := &OsLock{path: path}
-	if why := takeJobLock(lock, nil, what, 100*time.Millisecond, true); why != "" {
+	lane := "repository"
+	if filepath.Base(path) == "preflight.lock" {
+		lane = "preflight"
+	} else if filepath.Base(path) == "results.lock" {
+		lane = "results"
+	}
+	end := history.wait(lane)
+	why := takeJobLock(lock, nil, what, 100*time.Millisecond, true)
+	end(why)
+	if why != "" {
 		return nil, refusal{why}
 	}
 	return lock.release, nil
@@ -1026,6 +1038,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if err = writeBytes(resultFile(r.rkey, r.tree, "build"), raw, fileDigest); err == nil {
 				test["build_digest"] = sha256Hex(raw)
 				err = writeBytes(resultFile(r.rkey, r.tree, "test"), encodeJSON(test), fileDigest)
+				if err == nil {
+					history.result(build, test)
+				}
 			}
 		}
 	}

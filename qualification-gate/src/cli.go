@@ -861,6 +861,7 @@ func cliMain(args []string) int {
 			defer func() { stagedJSON = nil }()
 		}
 		code, err := finishForeground(run(rest))
+		finishHistory(code)
 		if reply != nil {
 			if err != nil {
 				reply = M{"status": "refused", "error": "could not record the terminal receipt: " + err.Error()}

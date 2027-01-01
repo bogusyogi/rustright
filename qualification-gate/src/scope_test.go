@@ -314,11 +314,17 @@ func TestScopeSize(t *testing.T) {
 	// Delivery V5 §5.2 adds 84 core lines for outbox connections and Windows process identity;
 	// request recovery retains its independent cap, like Suite QA below.
 	// 2 January 2027: desktop pair discovery, private outputs & explicit production selection.
-	const limit = 19800 + 480 + 145 + 125 + 84 + 193
+	// Restoring journal observations adds 42 call-site lines. Bound the writer separately.
+	const limit = 19800 + 480 + 145 + 125 + 84 + 193 + 42
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}
 	files := sourceFiles(t)
+	const historyLimit = 556
+	if n := strings.Count(files["history.go"], "\n"); n > historyLimit {
+		t.Fatalf("history writer is %d lines, over its limit of %d", n, historyLimit)
+	}
+	delete(files, "history.go")
 	const completionLimit = 354
 	if n := strings.Count(files["completion_event.go"], "\n"); n > completionLimit {
 		t.Fatalf("completion outbox is %d lines, over its limit of %d", n, completionLimit)
