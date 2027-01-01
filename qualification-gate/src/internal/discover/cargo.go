@@ -25,9 +25,15 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	own := tomlText(f.read(path.Join(crate, "Cargo.toml")))
 	pkgSection, isPkg := section(own, "package")
 	name := either(isPkg, packageName(pkgSection), "")
+	if name != "" {
+		ws.Declared = []string{name}
+	}
 	hasLib := f.files[path.Join(crate, "src/lib.rs")] || strings.Contains(own, "[lib]")
 	if crate == dir && !isPkg { // steps .gate.toml gives a crate-less workspace's folder may compile any of its crates
 		for _, member := range f.packages(dir) {
+			if member[1] != "" {
+				ws.Declared = append(ws.Declared, member[1])
+			}
 			seen[member[0]], queue = true, append(queue, member[0])
 		}
 	}

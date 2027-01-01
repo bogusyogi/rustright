@@ -192,7 +192,10 @@ var testsWaitAtMost = 30 * time.Minute
 // Account for earlier test compilers only after admission. Other locks keep normal aging.
 func takeTestTurn(lane *OsLock, came time.Time) string {
 	turn := &OsLock{path: sharedPath("compile-tests.lock")}
-	if why := takeJobLock(turn, M{}, "the compile of another build's tests", 50*time.Millisecond); why != "" {
+	done := history.wait("test_lane", turn)
+	why := takeJobLock(turn, M{}, "the compile of another build's tests", 50*time.Millisecond)
+	done(why)
+	if why != "" {
 		return why
 	}
 	testTurn = turn
@@ -209,12 +212,10 @@ func takeLane(lane *OsLock, job M) string {
 	came, why := time.Now(), ""
 	inLineSince.Store(came.UnixNano())
 	if lane.last {
-		done := history.wait("test_lane")
 		why = takeTestTurn(lane, came)
-		done(why)
 	}
 	if why == "" {
-		done := history.wait("compile")
+		done := history.wait("compile", lane)
 		why = takeJobLock(lane, M{}, "the machine's compile lane", 50*time.Millisecond)
 		done(why)
 	}
@@ -922,6 +923,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			activePath := p("jobs", str(job, "id"), "active.json")
 			_ = writeJSON(activePath, M{"name": step.Name, "cmd": step.Cmd, "key": step.Key, "log": logPath})
 			cargo := ws.Kind != "go" && ws.Kind != "node"
+			unbind := span.bindCommand(logPath)
 			runCmd, built, keep := step.Cmd, cargoTest{}, false
 			if cargo && step.Class != "test" {
 				runCmd, built, keep = noRunCommand(step.Cmd)
@@ -948,6 +950,7 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				code, elapsed, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
 				seconds += elapsed
 			}
+			unbind()
 			if span.h != nil {
 				span.fields["exit_code"] = code
 				span.fields["timed_out"] = timedOut

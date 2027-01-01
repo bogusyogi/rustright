@@ -1,9 +1,16 @@
 # Desktop release decisions
 
+Owner-authorized local iteration (2 January 2027) may build the committed
+Gate with tools/build-local.py and a distinct development version. Verify
+the source stamp, sign on each host, verify publisher and digest, drain
+Gate, then use version --install-bin and check default selection. Keep the
+published installation separate. Real app builds qualify this iteration.
+Hosted qualification still governs public releases. No local Gate test suite.
+
 This is the local operating contract for RustRight agents. It records required behavior. Verify implementation against real targets before claiming qualification. Owner source [OD-05, OD-10 & OD-18](https://github.com/bogusyogi/orthic/blob/9bea8ba99760b4058928c607274fd7f4c16c84aa/OWNER-DECISIONS.md#L49), [E2E standard D1–D11](https://github.com/bogusyogi/rightkit/blob/main/docs/E2E-TESTING-STANDARD.md) & [control ADR](https://github.com/bogusyogi/rightkit/blob/main/docs/design/ADR-0005-one-control-service-in-every-app.md).
 
-Gate itself is CI-only (31 December 2026). Locally use compile-free preflight,
-`gate remote` & evidence verification. Never build, test, benchmark or replay
+For public release Gate is CI-only. Outside authorized iteration use compile-free preflight,
+`gate remote` & evidence verification. Outside that exception never build, test, benchmark or replay
 Gate locally. Linux builds all targets. GitHub-hosted Linux, macOS & Windows
 test with fixtures. Signing uses the attested CI products.
 

@@ -1,5 +1,12 @@
 # Releasing Gate
 
+Owner-authorized local iteration (2 January 2027) may build the committed
+Gate with tools/build-local.py and a distinct development version. Verify
+the source stamp, sign on each host, verify publisher and digest, drain
+Gate, then use version --install-bin and check default selection. Keep the
+published installation separate. Real app builds qualify this iteration.
+Hosted qualification still governs public releases. No local Gate test suite.
+
 Gate releases are GitHub releases on `bogusyogi/rustright`. The version in
 `qualification-gate/src/cli.go` determines the release tag `v<VERSION>`.
 

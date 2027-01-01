@@ -37,11 +37,12 @@ type Env map[string]string
 type diagnosticTail struct{ bytes []byte }
 
 type cargoTimingWriter struct {
-	mu      sync.Mutex
-	buf     []byte
-	started time.Time
-	last    time.Time
-	crates  map[string]float64
+	built, fresh, compiles, reuses int
+	mu                             sync.Mutex
+	buf                            []byte
+	started                        time.Time
+	last                           time.Time
+	crates                         map[string]float64
 }
 
 func (w *cargoTimingWriter) Write(p []byte) (int, error) {
@@ -72,7 +73,11 @@ func (w *cargoTimingWriter) flush() map[string]float64 {
 
 func (w *cargoTimingWriter) observe(line string, at time.Time) {
 	if !strings.HasPrefix(line, "{") {
+		if strings.HasPrefix(line, "Fresh ") {
+			w.reuses++
+		}
 		if rest, ok := strings.CutPrefix(line, "Compiling "); ok {
+			w.compiles++
 			if name, _, _ := strings.Cut(strings.TrimSpace(rest), " "); name != "" {
 				w.record(name, at)
 			}
@@ -89,7 +94,12 @@ func (w *cargoTimingWriter) observe(line string, at time.Time) {
 		PackageID    string `json:"package_id"`
 		ManifestPath string `json:"manifest_path"`
 	}
-	if json.Unmarshal([]byte(line), &artifact) == nil && artifact.Reason == "compiler-artifact" && artifact.Fresh != nil && !*artifact.Fresh {
+	if json.Unmarshal([]byte(line), &artifact) == nil && artifact.Reason == "compiler-artifact" && artifact.Fresh != nil {
+		if *artifact.Fresh {
+			w.fresh++
+			return
+		}
+		w.built++
 		if name, _ := packageOf(artifact.PackageID, artifact.ManifestPath); name != "" {
 			w.record(name, at)
 		}
@@ -250,10 +260,12 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 		fmt.Fprintf(out, "could not start: %v\n", err)
 		return 127, since(), false
 	}
+	finishCommand := observeCommand(logPath, cmd, time.Now())
 	if stepsFile != "" {
 		appendLine(stepsFile, fmt.Sprintf("%d %s", c.Process.Pid, leaderStart(c.Process.Pid, deadline)))
 	}
 	done, _, finished, cancelled := waitStep(c, deadline, started, logPath)
+	ended := time.Now()
 	if cancelled {
 		fmt.Fprintln(out, "\nstopped: the gate was told to stop")
 	} else if !finished {
@@ -269,6 +281,11 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	if !finished {
 		waitForExit(done)
+		select {
+		case <-done:
+			finishCommand(time.Now(), either(cancelled, stepCancelExit, 124), !cancelled, cancelled, timing)
+		default:
+		}
 		return either(cancelled, stepCancelExit, 124), since(), !cancelled
 	}
 	code := c.ProcessState.ExitCode()
@@ -279,6 +296,7 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	if timing != nil {
 		noteCrateTimings(timing.flush())
 	}
+	finishCommand(ended, code, false, false, timing)
 	return code, since(), false
 }
 

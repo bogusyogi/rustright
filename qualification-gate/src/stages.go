@@ -302,7 +302,7 @@ func (r *stageRun) lockRepo(path, what string) (func(), error) {
 	} else if filepath.Base(path) == "results.lock" {
 		lane = "results"
 	}
-	end := history.wait(lane)
+	end := history.wait(lane, lock)
 	why := takeJobLock(lock, nil, what, 100*time.Millisecond, true)
 	end(why)
 	if why != "" {

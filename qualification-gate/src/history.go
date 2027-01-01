@@ -360,7 +360,8 @@ func (h *historyWriter) snapshot(r *stageRun, requested []string) {
 	h.emit("gate.input.observed", time.Now(), M{"input_kind": "snapshot", "repo_key": r.rkey, "selection": "requested", "missing": M{"branch": "not_emitted", "changed_files": "not_emitted", "toolchain": "incomplete", "manifest": "incomplete"}}, "")
 	for n, name := range requested {
 		if r.cfg.workspace(name) != nil && historyToken.MatchString(name) {
-			h.emit("gate.input.observed", time.Now(), M{"input_kind": "workspace", "ordinal": n, "selection": "requested", "workspace": name}, "")
+			h.emit("gate.input.observed", time.Now(), M{"input_kind": "workspace", "ordinal": n, "selection": "requested", "workspace_count": len(requested), "workspace": name}, "")
+			h.declarations(r.cfg.workspace(name), "requested")
 		}
 	}
 }
@@ -371,7 +372,8 @@ func (h *historyWriter) selection(selected []*Workspace) {
 	}
 	for i, w := range selected {
 		if historyToken.MatchString(w.ID) {
-			h.emit("gate.input.observed", time.Now(), M{"input_kind": "workspace", "selection": "effective", "ordinal": i, "workspace": w.ID}, "")
+			h.emit("gate.input.observed", time.Now(), M{"input_kind": "workspace", "selection": "effective", "ordinal": i, "workspace_count": len(selected), "workspace": w.ID}, "")
+			h.declarations(w, "effective")
 		}
 	}
 }
@@ -389,7 +391,7 @@ func (h *historyWriter) admit() {
 	}
 }
 
-func (h *historyWriter) wait(lane string) func(string) {
+func (h *historyWriter) wait(lane string, lock *OsLock) func(string) {
 	if h == nil {
 		return func(string) {}
 	}
@@ -398,6 +400,11 @@ func (h *historyWriter) wait(lane string) func(string) {
 	h.emit("gate.wait.open", started, M{"lane": lane, "occurrence": occurrence}, "")
 	return func(why string) {
 		end := time.Now()
+		if why == "" && lock != nil {
+			lock.onRelease = func(t time.Time) {
+				h.emit("gate.input.observed", t, M{"input_kind": "lane_release", "lane": lane, "occurrence": occurrence, "elapsed_ms": float64(t.Sub(end)) / float64(time.Millisecond)}, "")
+			}
+		}
 		h.emit("gate.wait.close", end, M{"lane": lane, "occurrence": occurrence, "wait_ms": float64(end.Sub(started)) / float64(time.Millisecond), "acquired": why == ""}, "")
 	}
 }

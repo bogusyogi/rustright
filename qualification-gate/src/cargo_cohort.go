@@ -796,6 +796,11 @@ func (b *jointCargo) run(name, cmd, cwd string, env Env, logPath string, limit f
 		b.ran = true
 		dir := filepath.Dir(logPath)
 		log := filepath.Join(dir, "cohort-"+filepath.Base(logPath))
+		if v, ok := commandStages.Load(logPath); ok {
+			span := v.(historySpan)
+			defer span.bindCommand(log)()
+			defer span.bindCommand(filepath.Join(dir, "cohort-doc.log"))()
+		}
 		names := b.names
 		joint := strings.Replace(cmd, b.features.selection([]string{name})+" ", b.features.selection(names)+" ", 1)
 		testing := strings.Contains(joint, " --no-run")

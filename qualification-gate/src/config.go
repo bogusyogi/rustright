@@ -98,6 +98,8 @@ type Check struct {
 }
 
 type Workspace struct {
+	Declared       []string `json:"declared_packages,omitempty"`
+	declared       []string
 	DevEntry       string   `json:"dev_entry,omitempty"`
 	PrivateDesktop bool     `json:"private_desktop,omitempty"`
 	ID             string   `json:"id"`
@@ -331,6 +333,10 @@ func parseConfig(text, name string) (*Config, error) {
 	cfg := &Config{Checks: []Check{}, Workspaces: []Workspace{}}
 	if err := json.Unmarshal([]byte(text), cfg); err != nil {
 		return nil, &ConfigError{[]string{fmt.Sprintf("%s has the wrong shape: %v", name, err)}}
+	}
+	for i := range cfg.Workspaces {
+		w := &cfg.Workspaces[i]
+		w.declared, w.Declared = w.Declared, nil
 	}
 	var problems []string
 	unknown := slices.DeleteFunc(slices.Collect(maps.Keys(top)), func(key string) bool {

@@ -52,6 +52,7 @@ type outCheck struct {
 }
 
 type outWS struct {
+	Declared       []string `json:"declared_packages,omitempty"`
 	devOutputs     []string
 	DevEntry       string   `json:"dev_entry,omitempty"`
 	PrivateDesktop bool     `json:"private_desktop,omitempty"`
