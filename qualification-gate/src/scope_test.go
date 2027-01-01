@@ -311,11 +311,18 @@ func TestScopeSize(t *testing.T) {
 	// Stage 0 adds selective root inputs, a bounded campaign coordinator and CLI wiring.
 	// 1 January 2027: parsed path inheritance, shared target discovery, tree indexing and queue attribution.
 	// 1 January 2027: diagnostic requester labels and native process ancestry on Unix & Windows.
-	const limit = 19800 + 480 + 145 + 125
+	// Delivery V5 §5.2 adds 84 core lines for outbox connections and Windows process identity;
+	// request recovery retains its independent cap, like Suite QA below.
+	const limit = 19800 + 480 + 145 + 125 + 84
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}
 	files := sourceFiles(t)
+	const completionLimit = 354
+	if n := strings.Count(files["completion_event.go"], "\n"); n > completionLimit {
+		t.Fatalf("completion outbox is %d lines, over its limit of %d", n, completionLimit)
+	}
+	delete(files, "completion_event.go")
 	qaLines := 0
 	for name := range qa {
 		text, ok := files[name]

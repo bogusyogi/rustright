@@ -112,3 +112,14 @@ python3 -B tools/qualification/hosted.py "$(git rev-parse HEAD)"
 The last command only verifies hosted evidence. Linux builds all five targets
 & test programs. Linux, macOS & Windows run the native suites with fixtures.
 See [RELEASING.md](RELEASING.md) for the retained binary comparison & handoff.
+
+### Recovering completion notifications
+
+A hosted request keeps its submission identity, workflow attempt & terminal
+receipt under Gate home in `events/pending`, `events/receipts` &
+`events/completion`. Multiple requests for the same commit keep separate
+receipts. Run `gate status REQUEST_ID --json` after a lost dispatch response
+or interrupted watch. Recovery reads the original attempt. It never sends
+another dispatch. Missing or ambiguous provider evidence remains unresolved.
+A local watcher exiting does not determine the hosted result. Chat delivery
+requires a registered recipient on the consuming host.

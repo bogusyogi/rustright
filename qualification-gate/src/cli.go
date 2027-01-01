@@ -291,7 +291,32 @@ func cmdStatus(args []string) int {
 		return exitUsage
 	}
 	ensureHome()
-	rec, _, ok := observeRun(runOf(a.pos[0]), false)
+	id := runOf(a.pos[0])
+	watchID := id
+	if !strings.ContainsAny(id, `/\`) {
+		if linked := str(readJSON(p("events", "links", id+".json")), "request_id"); linked != "" {
+			if strings.ContainsAny(linked, `/\`) || !exists(completionPendingFile(linked)) {
+				eprint("gate status: invalid hosted link")
+				return exitUsage
+			}
+			id = linked
+		}
+		if pending := readJSON(completionPendingFile(id)); pending != nil {
+			result, watchErr := recoverHosted(id, pending)
+			if watchErr != nil {
+				eprint("gate status: " + watchErr.Error())
+				if result == nil {
+					result = M{"request_id": id, "status": "unresolved", "terminal": false, "local_run_id": a.pos[0]}
+				}
+			}
+			result["requester"] = either(requesterOf(pending) != "unknown", requesterOf(pending), requesterOf(readJSON(detachFile(watchID))))
+			a.show(result, func(m M) {
+				fmt.Printf("hosted request %s: %s  requester %s\n", id, either(str(m, "conclusion") != "", str(m, "conclusion"), str(m, "status")), requesterOf(m))
+			})
+			return exitOK
+		}
+	}
+	rec, _, ok := observeRun(id, false)
 	if !ok {
 		eprint("gate status: no such run: " + a.pos[0])
 		return exitUsage
