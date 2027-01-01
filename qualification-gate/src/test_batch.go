@@ -111,11 +111,8 @@ func retainBatchExecutable(src string) (string, error) {
 	if hash == "" {
 		return "", fmt.Errorf("cannot hash Cargo test executable %q", src)
 	}
-	ext := filepath.Ext(src)
-	if !strings.EqualFold(ext, ".exe") {
-		ext = ""
-	}
-	dest := strings.TrimSuffix(src, ext) + ".gate-" + hash + ext
+	// A suffix would give an extensionless test a different ending from its sibling fixtures.
+	dest := filepath.Join(filepath.Dir(src), "gate-"+hash+"-"+filepath.Base(src))
 	if fileDigest(dest) == hash {
 		return dest, nil
 	}

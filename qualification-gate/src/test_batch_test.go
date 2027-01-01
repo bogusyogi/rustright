@@ -63,7 +63,7 @@ func TestSplitBatchTestsSelectsLocalPackageAndKeepsNativeMetadata(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(root, "first"), []byte("replaced"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	retained, err := filepath.Glob(filepath.Join(root, "first.gate-*"))
+	retained, err := filepath.Glob(filepath.Join(root, "gate-*-first"))
 	if err != nil || len(retained) != 1 {
 		t.Fatalf("missing retained executable: %v %v", retained, err)
 	}
@@ -94,5 +94,39 @@ func TestSplitBatchTestsSelectsLocalPackageAndKeepsNativeMetadata(t *testing.T) 
 		if err := splitBatchTests(log, root, dest, "first", map[string]string{"normal,build,dev:dependency v1.2.3": ""}); err == nil {
 			t.Fatalf("accepted incomplete or failed batch: %v", rows)
 		}
+	}
+}
+
+func TestBatchNativeSuffixAndWarmUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	const producer = "cargo test --release --no-run --tests"
+	p, _ := parseCargoTest(producer)
+	for _, name := range []string{"shell-abc", "shell-abc.exe", "shell-def.EXE"} {
+		src := filepath.Join(dir, name)
+		if err := writeBytes(src, []byte(name)); err != nil {
+			t.Fatal(err)
+		}
+		hash := fileDigest(src)
+		kept, err := retainBatchExecutable(src)
+		if err != nil || filepath.Dir(kept) != dir || filepath.Ext(kept) != filepath.Ext(src) || fileDigest(kept) != hash {
+			t.Fatalf("native program %q retained as %q: %v", src, kept, err)
+		}
+		check := func(path string, want bool) {
+			t.Helper()
+			set := testSet{Exes: []testExe{{Exe: path}}, Hashes: map[string]string{path: hash}}
+			if err := writeJSON(testExesFile(dir), map[string]testSet{p.key(): set}); err != nil {
+				t.Fatal(err)
+			}
+			if testExesKept(dir, producer, true) != want {
+				t.Fatalf("unexpected reuse of %s, want %v", path, want)
+			}
+		}
+		check(kept, true)
+		ext := filepath.Ext(src)
+		legacy := strings.TrimSuffix(src, ext) + ".gate-" + hash + ext
+		if err := copyFile(src, legacy); err != nil {
+			t.Fatal(err)
+		}
+		check(legacy, ext != "")
 	}
 }
