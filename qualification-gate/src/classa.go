@@ -209,9 +209,8 @@ func classAKeysPassed(repo, sha string, cfg *Config, named []string, lint bool) 
 	return err == nil && len(planned) > 0 && !slices.ContainsFunc(planned, func(item *planItem) bool { return !item.hit })
 }
 
-// One stored reply may verify dozens of separate admissions. Only the raw
-// standard findings are common. Keep check keys, Cargo scope and all evidence
-// checks per workspace. Never reuse a scan across replies or a moving trunk.
+// Share raw findings only within one reply for a fixed commit & unchanged trunk.
+// Cargo filtering still belongs to each workspace.
 func storedStandardCheck(repo, sha string, read func(string, string) ([]string, error)) func(bool) bool {
 	var key string
 	var findings []string
@@ -219,15 +218,12 @@ func storedStandardCheck(repo, sha string, read func(string, string) ([]string, 
 		fixed := isFixedObjectID(repo, sha) && commitExists(repo, sha)
 		before := standardProcessKey(repo, sha)
 		if !fixed || key != before {
-			key = ""
 			lines, err := read(repo, sha)
 			if err != nil || before != standardProcessKey(repo, sha) {
+				key = ""
 				return false
 			}
-			findings = lines
-			if fixed {
-				key = before
-			}
+			findings, key = lines, either(fixed, before, "")
 		}
 		return !slices.ContainsFunc(findings, func(line string) bool {
 			return !noCargo || !strings.Contains(line, "remains in Cargo.lock")
@@ -235,25 +231,12 @@ func storedStandardCheck(repo, sha string, read func(string, string) ([]string, 
 	}
 }
 
-// storedClassAAfterUpgrade preserves read-only `gate stored` verdicts across a Gate binary
-// upgrade (ownDigest change) when every non-standard check key still hits cache and the
-// commit itself still passes the current Gate binary's standardCommit rules (L36).
+// L36 permits a read-only standard check after an upgrade only when every other key hits.
 func storedClassAAfterUpgrade(repo, sha string, cfg *Config, named []string, standard func(bool) bool) bool {
 	planned, err := planChecks(repo, sha, cfg, named, false)
-	if err != nil || len(planned) == 0 {
-		return false
-	}
-	for _, item := range planned {
-		if !item.check.Standard && !item.hit {
-			return false
-		}
-	}
-	for _, item := range planned {
-		if item.check.Standard && !item.hit && !standard(item.noCargo) {
-			return false
-		}
-	}
-	return true
+	return err == nil && len(planned) > 0 &&
+		!slices.ContainsFunc(planned, func(i *planItem) bool { return !i.check.Standard && !i.hit }) &&
+		!slices.ContainsFunc(planned, func(i *planItem) bool { return i.check.Standard && !i.hit && !standard(i.noCargo) })
 }
 
 func classAPassed(repo, sha string, cfg *Config, named []string, lint bool) bool {

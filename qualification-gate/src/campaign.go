@@ -48,7 +48,9 @@ func campaignCosts(repo, sha string, ledger []byte) map[string]float64 {
 			}
 		}
 		for id, v := range sums {
-			costs[id] = max(costs[id], v[0]+max(v[1], v[2]))
+			// A short test without a compile sample cannot establish a cheap build.
+			estimate := v[0] + max(v[1], v[2])
+			costs[id] = max(costs[id], estimate, either(v[0] == 0 || v[1]+v[2] == 0, 90.0, 0.0))
 		}
 	}
 	return costs
@@ -60,10 +62,7 @@ func campaignGroups(ids []string, costs map[string]float64) [][]string {
 	var groups [][]string
 	used := 0.0
 	for _, id := range ids {
-		cost := costs[id]
-		if cost == 0 {
-			cost = 90
-		}
+		cost := either(costs[id] == 0, 90.0, costs[id])
 		if len(groups) == 0 || used+cost > campaignBudget {
 			groups = append(groups, nil)
 			used = 0

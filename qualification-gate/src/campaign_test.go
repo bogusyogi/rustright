@@ -109,3 +109,29 @@ func TestStage0CampaignCapHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestCampaignPartialTimingsKeepPlanningReserve(t *testing.T) {
+	// The Dell packed 18 packages together. Most had only fractional test
+	// timings in the ledger's slowest-ten samples, with no compile sample.
+	ids := []string{"server", "contract"}
+	ledger := `{"repo":"rk","test_seconds":{"server cargo test":336},"crate_seconds":{"contract":68.9}}` + "\n"
+	for i := range 16 {
+		id := fmt.Sprintf("member-%02d", i)
+		ids = append(ids, id)
+		ledger += fmt.Sprintf(`{"repo":"rk","test_seconds":{"%s cargo test":0.1}}`+"\n", id)
+	}
+	groups := campaignGroups(ids, campaignCosts("rk", "c", []byte(ledger)))
+	if len(groups[0]) > 2 {
+		t.Fatalf("short test hid missing compile history: %v", groups)
+	}
+	var got []string
+	for _, group := range groups {
+		if len(group) > 5 {
+			t.Fatalf("incomplete samples displaced the fallback: %v", group)
+		}
+		got = append(got, group...)
+	}
+	if !slices.Equal(got, ids) {
+		t.Fatalf("membership changed: %v", got)
+	}
+}

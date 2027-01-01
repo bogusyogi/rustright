@@ -1,0 +1,6 @@
+{
+  "GATE-PARTIAL-TIMINGS": [
+    "Keep the default planning reserve when either compile or test history is missing and preserve larger observed costs.",
+    "TestCampaignPartialTimingsKeepPlanningReserve"
+  ]
+}
