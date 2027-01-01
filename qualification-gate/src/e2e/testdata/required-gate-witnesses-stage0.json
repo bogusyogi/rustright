@@ -1,0 +1,10 @@
+{
+  "GATE-ROOT-PATHS": [
+    "Track shared sources and follow inherited aliases transitively while retaining patches.",
+    "TestMemberCargoInputs"
+  ],
+  "GATE-TREE-INDEX": [
+    "Index immutable replies and preserve directory boundaries and submodule refusals.",
+    "TestIndexedReadsRespectDirectoriesAndSubmodules"
+  ]
+}
