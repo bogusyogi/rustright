@@ -53,3 +53,11 @@ regressions from the RightKit planning investigation at de9fda2f.
 - GATE-TREE-INDEX binds commit.go to TestIndexedReadsRespectDirectoriesAndSubmodules for directory boundaries & submodule refusals during filtered lookups.
 
 This adds two obligations. All previous cohorts retain their original pins.
+
+## 1 January 2027 · Gate process identity
+
+Adrian requested paired Gate & CI proof. In hosted job 164312427317 at
+aacac544, journey_queue_test.go:301 found PID 1632 active after a kill.
+GATE-HELD-STEP keeps both PID checks in TestJourneyWhileABuildRuns & also
+requires the original Windows process object to have exited at each handoff.
+The job alone cannot distinguish PID reuse from a surviving child.

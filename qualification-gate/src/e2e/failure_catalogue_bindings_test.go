@@ -21,6 +21,7 @@ var gateWitnessCohorts = []struct{ name, digest string }{
 	{"required-gate-witnesses-child-sources.json", "f8b053d91b9734735f33707e0c7067de6a5c1e93e7166b9b0f7cd465f62d32a1"},
 	{"required-gate-witnesses-unit-readers.json", "278721e89a03668ea88f88733cf988b5ac6c917788a7514ae0161ee0e206e595"},
 	{"required-gate-witnesses-stage0.json", "2d1fefa03c030a3ac1a0951a19c7dc6831076578f5c717f5088beec55940d8fc"},
+	{"required-gate-witnesses-held-step.json", "cb64610d9ec3663bc205c986354fb07dd5347bd4013002b19dd42f874996ef88"},
 }
 
 // An entry requires owner approval and a coverage reference for the updated
