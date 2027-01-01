@@ -39,7 +39,7 @@ func watchStopSignals() {
 var routes = map[string]func([]string) int{
 	"preflight": stageRoute("preflight", []string{"commit", "workspace"}, []string{"dry-run", "json", "detach"}, " --workspace ID... [--dry-run]", cmdPreflight),
 	"check":     stageRoute("check", []string{"commit", "workspace"}, []string{"json", "detach"}, " --workspace ID...", cmdCheck),
-	"build":     stageRoute("build", []string{"commit", "workspace", "to"}, []string{"json", "detach"}, " --workspace ID... [--to package]", cmdBuild),
+	"build":     stageRoute("build", []string{"commit", "workspace", "to"}, []string{"json", "detach", "release"}, " [--workspace ID...] [--release] [--to package]", cmdBuild),
 	"ci":        stageRoute("ci", []string{"commit", "workspace"}, []string{"json", "detach"}, " --workspace ID...", func(a *parsed) int { return runCI(a, "ci") }),
 	"remote":    stageRoute("remote", []string{"commit"}, []string{"json", "detach"}, "", func(a *parsed) int { return runCI(a, "remote") }),
 }

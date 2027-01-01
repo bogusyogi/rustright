@@ -580,7 +580,7 @@ func (r *stageRun) checkOnly(selected []*Workspace, say bool) (int, M) {
 		"status": status, "edited": changed, "preflight_digest": r.preflightDigest, "workspaces": results}
 }
 
-// cmdBuild is `gate build [repo] [--commit SHA] --workspace ID... [--to package] [--json]`: Stages 1 to 3 here.
+// cmdBuild is `gate build [repo] [--commit SHA] [--workspace ID...] [--release] [--to package] [--json]`: Stages 1 to 3 here.
 // It exits 0 only when preflight.json, build.json and test.json all say pass.
 func cmdBuild(a *parsed) int {
 	run, err := beginRun(a)
@@ -597,7 +597,7 @@ func cmdBuild(a *parsed) int {
 	}
 	if liveBuild(a) {
 		probe := *run
-		selected, e := probe.selected(a.val["workspace"], false)
+		selected, e := probe.selectedBuild(a)
 		if e != nil {
 			return refused(a, e)
 		}
@@ -629,7 +629,7 @@ func cmdBuild(a *parsed) int {
 func (run *stageRun) buildRequest(a *parsed) (int, M, *stageRun, bool) {
 	to := a.one("to", "build")
 	defer holdFolder("build", run.repo, run.sha).leave()
-	selected, err := run.selected(a.val["workspace"], false)
+	selected, err := run.selectedBuild(a)
 	if err != nil {
 		return refused(a, err), nil, run, false
 	}
@@ -684,7 +684,7 @@ func (run *stageRun) buildRequest(a *parsed) (int, M, *stageRun, bool) {
 		delete(a.val, "commit") // Gate's own, of a detached run
 		next, err := openRun(a)
 		if err == nil {
-			selected, err = next.selected(a.val["workspace"], false)
+			selected, err = next.selectedBuild(a)
 		}
 		if err != nil {
 			return refused(a, err), nil, run, false

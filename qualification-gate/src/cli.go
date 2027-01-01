@@ -53,8 +53,8 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           Stage 1: every check, in this folder, which must be the commit; --dry-run prints the step list only
   gate check [repo] [--commit SHA] --workspace ID... [--detach] [--json]
                           Stage 1 and Class B lints/type checks for the named workspaces only; compiles no binary and stores no pass
-  gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
-                          Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
+  gate build [repo] [--commit SHA] [--workspace ID...] [--release] [--to package] [--detach] [--json]
+                          Stages 1 to 3. A sole paired desktop app defaults to its private entry. Use --release for production,
                           in the repository's main folder: no clone, no worktree. An edit does not stop it: it ends, names
                           the files that changed, and stores no pass
   gate campaign [repo] --commit SHA --workspace ID...

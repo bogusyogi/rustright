@@ -194,6 +194,15 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	if name != "" { // a virtual workspace's folder is no crate: only the steps .gate.toml names run there
 		sel := " -p " + name + feat
 		compile := either(len(app) > 0, nil, wrap("cargo build"+sel+" --locked --release")) // the app build compiles the crate itself
+		// Only the generated compile produces these files. Explicit sidecar
+		// recipes supply their own outputs through stage below.
+		if ws.PrivateDesktop {
+			for i, raw := range compile {
+				step := raw.(outStep) // private entries always clear the Tauri bundle
+				step.Outputs = ws.devOutputs
+				compile[i] = step
+			}
+		}
 		noRunCmd := "cargo test" + sel + " --locked --release --no-run" + either(harness, "", " "+targets)
 		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(compile, app...)
 		tested := harness || over.onePass || f.hasTests(crate, own)

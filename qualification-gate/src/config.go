@@ -98,11 +98,13 @@ type Check struct {
 }
 
 type Workspace struct {
-	ID       string   `json:"id"`
-	Dir      string   `json:"dir"`
-	Reads    []string `json:"reads"`
-	TimeoutS int      `json:"timeout_s"`
-	OnePass  bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
+	DevEntry       string   `json:"dev_entry,omitempty"`
+	PrivateDesktop bool     `json:"private_desktop,omitempty"`
+	ID             string   `json:"id"`
+	Dir            string   `json:"dir"`
+	Reads          []string `json:"reads"`
+	TimeoutS       int      `json:"timeout_s"`
+	OnePass        bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
 	// HostTarget: right-release builds apps and sidecars for the machine's triple (--target), so the gate's own Cargo steps do too. Without it
 	// Cargo kept two layouts in the build folder: 956 of 957 crates were compiled for both (the Mac, 23 December 2026).
 	HostTarget bool `json:"host_target,omitempty"`

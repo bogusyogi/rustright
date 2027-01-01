@@ -52,20 +52,23 @@ type outCheck struct {
 }
 
 type outWS struct {
-	ID         string   `json:"id"`
-	Dir        string   `json:"dir"`
-	Kind       string   `json:"kind,omitempty"`
-	Toolchain  string   `json:"toolchain,omitempty"`
-	OnePass    bool     `json:"one_pass,omitempty"`
-	HostTarget bool     `json:"host_target,omitempty"`
-	TimeoutS   int      `json:"timeout_s,omitempty"`
-	Systems    []string `json:"systems,omitempty"`
-	Reads      []string `json:"reads"`
-	Setup      []any    `json:"setup,omitempty"`
-	B          []any    `json:"b,omitempty"`
-	Build      []any    `json:"build,omitempty"`
-	Package    []any    `json:"package,omitempty"`
-	Tests      []any    `json:"tests"`
+	devOutputs     []string
+	DevEntry       string   `json:"dev_entry,omitempty"`
+	PrivateDesktop bool     `json:"private_desktop,omitempty"`
+	ID             string   `json:"id"`
+	Dir            string   `json:"dir"`
+	Kind           string   `json:"kind,omitempty"`
+	Toolchain      string   `json:"toolchain,omitempty"`
+	OnePass        bool     `json:"one_pass,omitempty"`
+	HostTarget     bool     `json:"host_target,omitempty"`
+	TimeoutS       int      `json:"timeout_s,omitempty"`
+	Systems        []string `json:"systems,omitempty"`
+	Reads          []string `json:"reads"`
+	Setup          []any    `json:"setup,omitempty"`
+	B              []any    `json:"b,omitempty"`
+	Build          []any    `json:"build,omitempty"`
+	Package        []any    `json:"package,omitempty"`
+	Tests          []any    `json:"tests"`
 }
 
 type outCI struct {
@@ -308,6 +311,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 	}
 	autos := map[string]*auto{}
 	byDir := map[string]string{}
+	crateIDs := map[string]string{}
 	crates := map[string][]string{} // a Cargo workspace with no package of its own: the ids of its crates
 	for _, dir := range roots {
 		if id := cargoID(dir); f.excluded(dir, id) {
@@ -324,6 +328,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 			} else if byDir[dir] == "" {
 				crates[cargoID(dir)] = append(crates[cargoID(dir)], id)
 			}
+			crateIDs[crate[0]] = id
 			autos[id] = &auto{ws: outWS{ID: id, Dir: dir}, crate: crate[0]}
 		}
 	}
@@ -377,6 +382,27 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		f.used[id] = true
 		autos[id] = &auto{ws: outWS{ID: id, Dir: path.Clean(over.dir), Kind: either(over.kind != "", over.kind, "cargo")}}
 	}
+
+	for _, dir := range sortedKeys(crateIDs) {
+		id := crateIDs[dir]
+		if !strings.HasSuffix(id, "-dev") {
+			continue
+		}
+		app, outputs, err := f.desktopEntry(dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		if app == "" {
+			continue
+		}
+		prod := autos[crateIDs[app]]
+		if prod == nil || prod.ws.DevEntry != "" || prod == autos[id] || !slices.Contains(outputs, "release/"+id+"{exe}") {
+			return nil, nil, fmt.Errorf("desktop entry %s needs a unique application and namesake binary", id)
+		}
+		prod.ws.DevEntry = id
+		autos[id].ws.PrivateDesktop = true
+		autos[id].ws.devOutputs = outputs
+	}
 	workspaces := []outWS{}
 	var checks []outCheck
 	lockOf, systemsOf := map[string][]string{}, map[string][]string{}
@@ -394,6 +420,11 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 			if !f.committed(path.Clean(r)) {
 				return nil, nil, fmt.Errorf("workspace %q: extra_reads names %q, which the commit does not have", id, r)
 			}
+		}
+		if a.ws.PrivateDesktop {
+			local := *over
+			local.tauriClear = true
+			over = &local
 		}
 		switch a.ws.Kind {
 		case "go", "node":

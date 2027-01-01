@@ -50,7 +50,7 @@ Gate compares Cargo, pnpm, SwiftPM, XcodeGen, Xcode, Go modules & pinned Go comm
 
 ```sh
 gate preflight [repo] [--commit SHA] --workspace ID... [--dry-run] [--detach] [--json]
-gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
+gate build [repo] [--commit SHA] [--workspace ID...] [--release] [--to package] [--detach] [--json]
 gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
 gate remote [repo] [--commit SHA] [--detach] [--json]
 gate lock [repo] [--workspace ID]... [--offline] [--json]
@@ -71,8 +71,15 @@ The label gives the Codex thread or Claude Code session ID when available. Other
 recognized launcher names. It carries no authority to cancel a build. Older receipts show `unknown`. Gate never reads
 command arguments for attribution.
 
-`gate build` and `gate ci` build only the workspaces named with `--workspace`. Naming none builds nothing: the gate
-refuses and lists the repository's workspaces. There is no build-all; to build every workspace, name every one.
+On macOS & Windows, `gate build .` selects the sole paired desktop app's private QA entry.
+Naming the app with `--workspace ID` makes the same selection. Gate discovers the unpublished
+`<app>-dev` Cargo binary from its direct QA host & Tauri app dependencies. Keep custom
+sidecar, setup & input requirements. Omit duplicate dev selectors and standard build recipes.
+Use `gate build . --release` for the production entry. Desktop packaging requires
+`--release --to package` and the package workspace if ambiguous. Neither command publishes.
+Gate stores the effective workspace. Use that exact ID for `stored`, preflight & CI.
+Components, CLI builds & repositories without a unique desktop pair still require explicit
+workspace selection. Name each desired workspace. There is no build-all.
 
 Every crate of a Cargo workspace is its own gate workspace, named by its package (`gate build . --workspace rightkit-fs`).
 Its preflight format check is its own too (`fmt-<crate>`: `cargo fmt -p <crate> -- --check`), so a large

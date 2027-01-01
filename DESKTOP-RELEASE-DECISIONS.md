@@ -15,7 +15,7 @@ Keep a single Go Gate. Return the selected build and its verified inputs, exact 
 
 Adrian set a new desktop QA architecture on 21 December 2026. The authority is RightKit [`docs/design/SUITE-QA-ARCHITECTURE.md`](https://github.com/bogusyogi/rightkit/blob/main/docs/design/SUITE-QA-ARCHITECTURE.md), recorded as the OD-10 amendment in [`OWNER-DECISIONS.md`](https://github.com/bogusyogi/orthic/blob/master/OWNER-DECISIONS.md). It takes effect per app once the HeardRight pilot validates it. Until an app migrates, the sections below still govern that app.
 
-- Gate stays a build tool. It builds the shipped app and the thin `<app>-dev` entry point from one compile, proves the dev build recompiles no unchanged product crate & stores both hashes. It never admits, runs or judges QA.
+- Updated 2 January 2027. Gate selects one entry per desktop build. Default to the private `<app>-dev` entry. Select production with `--release`. Preserve separate artifact identities & reuse unchanged dependencies. Gate never admits, runs or judges QA.
 - The shipped app carries no QA code. An agent tests the dev entry point through `right-ctl` & judges the result. The app never grades itself.
 - QA & publication are independent. For a migrated app this replaces "Use the same production binary for personal use & background QA", the automatic PASS a publish needs & "Owner approval of each exact runner" below. Publication keeps Adrian's explicit approval & every signing, provenance & integrity check.
 - Production signing, notarization & every upload route refuse a build that contains the QA entry point.
