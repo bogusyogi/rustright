@@ -271,6 +271,7 @@ var failureBindingPins = []struct {
 	{1, "731802f6cde1608bb21df72bee4035478eb8023182da0f45ccf2fe8102558a70"},
 	{1, "3afe34c1524d03a2d1ab1780d2527575748f03f834235695bd8b7c6f00c3d004"},
 	{1, "90cbaff1f1a0ef9f5671a4b454dbf4602d51675cb08b64e70c5d778d7f08bc52"},
+	{1, "68164cb4ab42e7115a70c1f3cc49cff80ac9002511e9d31329d570217c3b001e"},
 }
 
 func checkFailureBindingPins(ids []string) error {
