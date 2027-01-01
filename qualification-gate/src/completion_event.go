@@ -162,7 +162,7 @@ func writeCompletionPending(requestID string, values M) error {
 		if prior["terminal"] == true && pending["terminal"] != true {
 			return fmt.Errorf("terminal request cannot return to pending")
 		}
-		for _, key := range []string{"repo", "repo_key", "commit", "tree", "route", "workflow", "workflow_run_id", "workflow_run_attempt", "source", "target"} {
+		for _, key := range []string{"repo", "repo_key", "commit", "tree", "route", "workflow", "workflow_run_id", "workflow_run_attempt", "source", "target", "requester"} {
 			if pending[key] != nil && prior[key] != nil && string(encodeJSON(prior[key])) != string(encodeJSON(pending[key])) {
 				return fmt.Errorf("attempted to rebind hosted %s", key)
 			}

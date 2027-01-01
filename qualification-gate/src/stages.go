@@ -1427,8 +1427,7 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 	stop := func(format string, a ...any) (int, M) { // a run that was sent stays named, whatever ended the watch
 		sent["status"], sent["error"] = "refused", fmt.Sprintf(format, a...)
 		if requestID := str(sent, "request_id"); requestID != "" {
-			// A watcher stopping is not a terminal result. Keep the exact
-			// submission identity for a later provider reconciliation.
+			// An interrupted watcher is not a verdict; retain its exact provider submission.
 			if persistErr := writeCompletionPending(requestID, M{"status": "unobserved", "workflow": wf,
 				"workflow_run_id": sent["workflow_run_id"], "workflow_run_attempt": sent["workflow_run_attempt"], "url": sent["url"]}); persistErr != nil {
 				eprint("gate: watcher state: " + persistErr.Error())
@@ -1443,7 +1442,7 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 	}
 	sent["request_id"] = newID()
 	pending := M{
-		"slug": slug, "preflight_digest": r.preflightDigest, "status": "submitted", "origin": "gate", "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "tree": r.tree,
+		"slug": slug, "preflight_digest": r.preflightDigest, "status": "submitted", "origin": "gate", "requester": requester(), "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "tree": r.tree,
 		"route": route, "source": r.source, "target": "hosted-ci", "workflow": wf,
 		"artifact_identity": M{"workflow": wf, "commit": r.sha, "tree": r.tree}, "policy": "hosted-ci-terminal-receipt",
 		"submitted_at": time.Now().UTC().Format(time.RFC3339),
@@ -1509,8 +1508,7 @@ func (r *stageRun) dispatchAndWatch(route, slug, ref string, local ...M) (int, M
 				if len(local) != 0 && route == "ci" {
 					ci["build_digest"], ci["test_digest"] = local[0]["build_digest"], local[0]["test_digest"]
 				}
-				// A second request for the same commit can replace the latest slot,
-				// never the receipt referenced by an earlier completion event.
+				// Another request may replace the latest slot, never the earlier event receipt.
 				if err := retainHosted(ci); err != nil {
 					if _, notificationOnly := err.(notificationError); !notificationOnly {
 						eprint("gate: cannot retain CI verdict: " + err.Error())

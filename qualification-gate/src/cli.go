@@ -292,6 +292,7 @@ func cmdStatus(args []string) int {
 	}
 	ensureHome()
 	id := runOf(a.pos[0])
+	watchID := id
 	if !strings.ContainsAny(id, `/\`) {
 		if linked := str(readJSON(p("events", "links", id+".json")), "request_id"); linked != "" {
 			if strings.ContainsAny(linked, `/\`) || !exists(completionPendingFile(linked)) {
@@ -308,8 +309,9 @@ func cmdStatus(args []string) int {
 					result = M{"request_id": id, "status": "unresolved", "terminal": false, "local_run_id": a.pos[0]}
 				}
 			}
+			result["requester"] = either(requesterOf(pending) != "unknown", requesterOf(pending), requesterOf(readJSON(detachFile(watchID))))
 			a.show(result, func(m M) {
-				fmt.Printf("hosted request %s: %s\n", id, either(str(m, "conclusion") != "", str(m, "conclusion"), str(m, "status")))
+				fmt.Printf("hosted request %s: %s  requester %s\n", id, either(str(m, "conclusion") != "", str(m, "conclusion"), str(m, "status")), requesterOf(m))
 			})
 			return exitOK
 		}

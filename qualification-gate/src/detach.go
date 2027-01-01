@@ -186,8 +186,7 @@ func recordEnd(id string, run M, state string, code int, why string) error {
 	if err := writeJSON(detachFile(id), rec); err != nil {
 		return err
 	}
-	// Receipt publication precedes event publication. A later observer can
-	// reconstruct the outbox record if this process stops between the writes.
+	// Receipt precedes event; a later observer can repair interrupted publication.
 	if err := repairCompletion(id, rec); err != nil {
 		eprint("gate: completion notification pending: " + err.Error())
 	}

@@ -148,9 +148,7 @@ func endGroup(pid int) {}
 // a few milliseconds was stopped at its limit of 15 s (24 December 2026), as a compile had been two days before.
 func giveWay(*exec.Cmd) {}
 
-// The Job owns termination. Recovery waits for the recorded process to
-// exit before reporting cancellation, even when its runner died abruptly.
-// Never identify a step by its reusable process number alone.
+// The Job owns termination; wait for the exact process birth identity to exit, never PID alone.
 func leaderStart(pid int, limits ...time.Time) string {
 	h, err := syscall.OpenProcess(0x101000, false, uint32(pid)) // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
 	if err != nil {

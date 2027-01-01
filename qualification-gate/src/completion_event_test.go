@@ -154,3 +154,48 @@ func TestDispatchRejectionIsDistinctFromLostAnswer(t *testing.T) {
 		t.Fatal("rejection was reopened")
 	}
 }
+
+func TestHostedStatusPreservesDiagnosticRequester(t *testing.T) {
+	t.Setenv("GATE_HOME", t.TempDir())
+	ensureHome()
+	const original = "codex:01234567-89ab-cdef-0123-456789abcdef"
+	const observer = "fedcba98-7654-3210-fedc-ba9876543210"
+	t.Setenv("CODEX_THREAD_ID", observer)
+	for _, legacy := range []bool{false, true} {
+		id, watch := newID(), newID()
+		pending := M{"repo_key": "fixture", "tree": "tree", "commit": "sha"}
+		if !legacy {
+			pending["requester"] = original
+		}
+		if err := writeCompletionPending(id, pending); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeJSON(detachFile(watch), M{"run_id": watch, "requester": original}); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeJSON(p("events", "links", watch+".json"), M{"request_id": id}); err != nil {
+			t.Fatal(err)
+		}
+		ci := M{"schema": "rustright.ci/1", "request_id": id, "run_id": id, "repo_key": "fixture", "tree": "tree", "commit": "sha", "workflow_run_id": int64(42), "workflow_run_attempt": 1, "status": "completed", "conclusion": "success"}
+		path := p("events", "receipts", id+".json")
+		if err := writeJSON(path, ci); err != nil {
+			t.Fatal(err)
+		}
+		before := fileDigest(path)
+		for _, label := range []string{watch, id} {
+			code, got := captureCLIJSON(t, "status", label, "--json")
+			want := original
+			if legacy && label == id {
+				want = "unknown" // no known link or diagnostic label for a legacy direct request
+			}
+			if code != exitOK || requesterOf(got) != want || fileDigest(path) != before || str(readJSON(completionEventFile(id)), "receipt_sha256") != before {
+				t.Fatalf("status changed receipt or requester: legacy=%v label=%s got=%v", legacy, label, got)
+			}
+		}
+		if !legacy {
+			if err := writeCompletionPending(id, M{"terminal": true, "requester": "codex:" + observer}); err == nil {
+				t.Fatal("original diagnostic requester was rebound")
+			}
+		}
+	}
+}
