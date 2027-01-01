@@ -95,17 +95,38 @@ func (r *stageRun) holdHistory() (err error) {
 
 // preflightPassed is a stored Stage 1 pass for this commit and tree that every check still stands on.
 func (r *stageRun) preflightPassed() bool {
-	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) || r.holdHistory() != nil { // machine checks are always asked anew
-		return false
+	reason := r.preflightDecision()
+	history.emit("gate.input.observed", time.Now(), M{"input_kind": "preflight_receipt", "reason": reason, "planned_cache_hit": reason == "hit"}, "")
+	return reason == "hit"
+}
+
+func (r *stageRun) preflightDecision() string {
+	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) {
+		return "machine_revalidation"
+	}
+	if r.holdHistory() != nil {
+		return "history_unavailable"
 	}
 	var doc M
-	if raw := readJSONInto(resultFile(r.rkey, r.tree, "preflight"), &doc); raw != nil && str(doc, "schema") == "rustright.preflight/1" && str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
-		str(doc, "commit") == r.sha &&
-		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named, false) {
-		r.preflightDigest, r.preflightReceipt = sha256Hex(raw), string(raw)
-		return true
+	raw := readJSONInto(resultFile(r.rkey, r.tree, "preflight"), &doc)
+	switch {
+	case raw == nil:
+		return "record_missing_or_unreadable"
+	case str(doc, "schema") != "rustright.preflight/1":
+		return "schema_mismatch"
+	case str(doc, "status") != "pass":
+		return "record_not_pass"
+	case str(doc, "tree") != r.tree:
+		return "tree_mismatch"
+	case str(doc, "commit") != r.sha:
+		return "revision_mismatch"
+	case slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }):
+		return "scope_mismatch"
+	case !classAPassed(r.repo, r.sha, r.cfg, r.named, false):
+		return "checks_not_current"
 	}
-	return false
+	r.preflightDigest, r.preflightReceipt = sha256Hex(raw), string(raw)
+	return "hit"
 }
 
 // runWorkspace runs one workspace of the commit in this process, and answers with what it did. A fault in it is a
@@ -252,6 +273,9 @@ func (r *stageRun) preflightInTurn(must bool) (passed bool, err error) {
 	defer func() { span.finish(M{"status": either(passed, "pass", "fail")}) }()
 	if !r.admitPins() {
 		return false, nil
+	}
+	if must {
+		history.emit("gate.input.observed", time.Now(), M{"input_kind": "preflight_receipt", "reason": "forced", "planned_cache_hit": false}, "")
 	}
 	if !must && r.preflightPassed() {
 		return true, nil
@@ -534,7 +558,7 @@ func (r *stageRun) checkOnly(selected []*Workspace, say bool) (int, M) {
 	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.asked, " ")
 	for i, ws := range selected {
 		id := newID()
-		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": "b",
+		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "verified_tree": r.tree, "workspace": ws.ID, "to": "b",
 			"check_only": true, "no_cache": true, "steps_digest": stepDigest, "deadline": deadline, "may_move": false, "list": list, "named": named, "history": r.cfg.history, "class_a_ok": r.preflightDigest != ""}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
@@ -826,7 +850,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.asked, " ")
 	for i, ws := range selected {
 		id := newID()
-		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
+		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "verified_tree": r.tree, "workspace": ws.ID, "to": to,
 			"steps_digest": stepDigest, "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": named, "history": r.cfg.history, "dirty_anchor": dirtyAnchor, "class_a_ok": r.preflightDigest != ""}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)

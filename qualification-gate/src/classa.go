@@ -13,13 +13,14 @@ import (
 )
 
 type planItem struct {
-	noCargo bool // the standard row of a build that names no Cargo workspace: what it says of Cargo.lock is not asked
-	check   *Check
-	extra   Extra
-	hit     bool
-	key     string
-	inputs  [][2]string
-	names   string // of a named check: the workspaces asked for, by spaces; "" for all
+	cacheReason string
+	noCargo     bool // the standard row of a build that names no Cargo workspace: what it says of Cargo.lock is not asked
+	check       *Check
+	extra       Extra
+	hit         bool
+	key         string
+	inputs      [][2]string
+	names       string // of a named check: the workspaces asked for, by spaces; "" for all
 }
 
 // Of the checks that are about one workspace, only those of the workspaces named (nil: all) are asked. One changed crate of RightKit had
@@ -128,7 +129,8 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 			item.inputs = append(item.inputs, [2]string{name, id})
 		}
 		item.key = cacheKey("check", check.ID, check.Cmd, item.inputs, item.extra)
-		item.hit = cacheGet(item.key)
+		item.cacheReason = cacheRecordDecision(readJSON(cachePath(item.key)), item.key)
+		item.hit = item.cacheReason == "hit"
 		out = append(out, item)
 	}
 	return out, nil
@@ -352,7 +354,15 @@ func classARun(repo, sha string, cfg *Config, named []string, lint bool, rkey, l
 	results := map[string]M{}
 	var todo []*planItem
 	for _, item := range planned {
-		if item.hit && !item.check.ofTheMachine() {
+		reuse := item.hit && !item.check.ofTheMachine()
+		if history != nil {
+			reason := item.cacheReason
+			if item.hit && !reuse {
+				reason = "machine_revalidation"
+			}
+			history.emit("gate.input.observed", time.Now(), M{"input_kind": "preflight_cache", "step_key": item.key, "planned_cache_hit": reuse, "reason": reason}, "")
+		}
+		if reuse {
 			results[item.check.ID] = M{"id": item.check.ID, "status": "cached"}
 		} else {
 			todo = append(todo, item)

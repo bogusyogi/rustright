@@ -448,6 +448,9 @@ func (s historySpan) stepInputs(step planStep) {
 	}
 	s.fields["input_sha256"] = digestOf(step.Inputs)
 	s.fields["planned_cache_hit"] = step.Hit
+	if step.cacheReason != "" {
+		s.fields["reason"] = step.cacheReason
+	}
 	s.fields["expected_cache"] = "unknown"
 	s.fields["input_count"] = len(step.Inputs)
 	ctx := step.Extra.Context
@@ -560,4 +563,29 @@ func (h *historyWriter) result(build, test M) {
 		}
 		h.emit("gate.artifact.observed", time.Now(), d, "")
 	}
+}
+
+// Observations overlap logical stages. Never add them to stage work.
+func (h *historyWriter) interval(kind, role string, start, end time.Time, data M) {
+	if h == nil {
+		return
+	}
+	data["input_kind"], data["role"] = kind, role
+	data["started_at"], data["finished_at"] = historyStamp(start), historyStamp(end)
+	data["elapsed_ms"] = float64(end.Sub(start)) / float64(time.Millisecond)
+	h.emit("gate.input.observed", end, data, "")
+}
+
+func (h *historyWriter) preparation(job M, role string, start time.Time, status string) {
+	if h == nil {
+		return
+	}
+	data := M{"status": status}
+	if id := str(job, "id"); historyNative.MatchString(id) {
+		data["job_id"] = id
+	}
+	if id := str(job, "workspace"); historyToken.MatchString(id) {
+		data["workspace"] = id
+	}
+	h.interval("compile_preparation", role, start, time.Now(), data)
 }

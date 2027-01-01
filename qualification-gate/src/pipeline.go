@@ -18,16 +18,34 @@ import (
 	"sync/atomic"
 )
 
+// Keep the first failed predicate and never probe later files after a miss.
+func reuseDecision(record string, setup, runner bool, current, kept, stored func() bool) string {
+	switch {
+	case record != "hit":
+		return record
+	case !setup:
+		return "setup_invalid"
+	case runner && !current():
+		return "target_key_mismatch"
+	case runner && !kept():
+		return "test_executables_not_kept"
+	case !stored():
+		return "outputs_not_stored"
+	}
+	return "hit"
+}
+
 type planStep struct {
-	Name    string
-	Class   string
-	Cmd     string
-	Outputs []string
-	Key     string
-	Inputs  [][2]string
-	Extra   Extra
-	Hit     bool
-	Run     bool
+	cacheReason string // local observation only, excluded from JSON and cache keys
+	Name        string
+	Class       string
+	Cmd         string
+	Outputs     []string
+	Key         string
+	Inputs      [][2]string
+	Extra       Extra
+	Hit         bool
+	Run         bool
 }
 
 // workspaceTagsDigest keys a workspace on the repository's tags only when it reads them.
@@ -192,20 +210,18 @@ func workspacePlan(repo, sha string, cfg *Config, ws *Workspace, to string, runn
 				inputs = scopedRoot(inputs, key)
 			}
 			k := cacheKey(class, ws.ID, workspaceKeyedCmd(step.Cmd, ws.OnePass, cfg.Env, filepath.Join(repo, ws.Dir)), inputs, extra)
-			passed := cacheGet(k, func(record M) bool {
+			recordDecision := cacheRecordDecision(readJSON(cachePath(k)), k, func(record M) bool {
 				from := str(record, "first_commit") // GATE_COMMIT is visible even to helpers; retain only the selected revision or its uncommitted tree verdict.
 				return class != "test" || from != "" && (from == sha || from == verdictTree() && cfg.firstDirtyCommit(repo, sha, str(record, "dirty_anchor")))
 			})
 			// Reuse only when the verified current target holds this step's build for this key (whichever commit was built there since), and its stored outputs are intact.
-			hit := passed && setupOK       // a build reuses only what setup left in the target; a stored answer needs only the record and the stored outputs
-			if class != "test" && runner { // tests reuse their verdict after compiler capacity is released
-				hit = hit && str(lastBuilt, stepName(class, n)) == k && testExesKept(target, step.Cmd, true)
-			}
-			// A step's declared outputs, a test step's too, must still be what was stored (Savant B1, 13 December:
-			// a test's deleted or altered output was answered as stored).
-			hit = hit && (len(step.Outputs) == 0 || outputsStored(k, step.Outputs))
+			reason := reuseDecision(recordDecision, setupOK, class != "test" && runner,
+				func() bool { return str(lastBuilt, stepName(class, n)) == k },
+				func() bool { return testExesKept(target, step.Cmd, true) },
+				func() bool { return len(step.Outputs) == 0 || outputsStored(k, step.Outputs) })
+			hit := reason == "hit"
 			entry := planStep{Name: fmt.Sprintf("%s:%d", class, n+1), Class: class, Cmd: step.Cmd,
-				Outputs: step.Outputs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit}
+				Outputs: step.Outputs, Key: k, Inputs: inputs, Extra: extra, Hit: hit, Run: !hit, cacheReason: reason}
 			steps = append(steps, entry)
 		}
 	}

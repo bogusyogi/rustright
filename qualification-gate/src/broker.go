@@ -88,9 +88,9 @@ func noteUnfinished() { _ = writeBytes(unfinishedFile(), nil) }
 func compilingFile() string { return sharedPath("cargo-compiling") }
 
 // After interruption, drop stale units under the compile lease so Cargo rebuilds dependents before testing.
-func clearUnfinished() {
+func clearUnfinished() string {
 	if !exists(unfinishedFile()) && !exists(compilingFile()) {
-		return
+		return "skipped"
 	}
 	left := false // the note stays until every unfinished unit is out, so a sweep that stops is done again
 	units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", "*", "*", "fingerprint"))
@@ -115,6 +115,7 @@ func clearUnfinished() {
 		remove(unfinishedFile())
 		remove(compilingFile())
 	}
+	return either(left, "removal_failed", "swept")
 }
 
 // Use shared Go caches, limit parallelism and require the installed toolchain (owner, 12 December).
@@ -221,10 +222,12 @@ func takeLane(lane *OsLock, job M) string {
 	}
 	inLine.Add(time.Since(came).Nanoseconds()) // counted before it ends: a test beside it must not lose this time for a moment
 	inLineSince.Store(0)
+	reapStart := time.Now()
 	liveRuns("asked") // the build in front may have been killed while this one waited: its compiler is ended first
 	if d, ok := num(job, "deadline"); ok {
 		job["deadline"] = d + time.Since(came).Seconds()
 	}
+	history.preparation(job, "reap_asked", reapStart, either(why == "", "acquired", "not_acquired"))
 	return why
 }
 
@@ -337,6 +340,7 @@ func checkSteps(steps []planStep, onePass, noCache bool) ([]planStep, string) {
 		if isLint.MatchString(step.Cmd) {
 			if noCache {
 				step.Run, step.Hit = true, false
+				step.cacheReason = "cache_disabled"
 			}
 			only = append(only, step)
 			continue
@@ -354,7 +358,7 @@ func checkSteps(steps []planStep, onePass, noCache bool) ([]planStep, string) {
 		if !seen[cmd] {
 			seen[cmd] = true
 			name := fmt.Sprintf("b:%d", len(seen))
-			only = append(only, planStep{Name: name, Class: "b", Cmd: cmd, Key: step.Key + "-check", Inputs: step.Inputs, Extra: step.Extra, Run: true})
+			only = append(only, planStep{Name: name, Class: "b", Cmd: cmd, Key: step.Key + "-check", cacheReason: "check_only", Inputs: step.Inputs, Extra: step.Extra, Run: true})
 		}
 	}
 	if onePass && compiles && len(only) == 0 {
@@ -371,7 +375,8 @@ func execute(job M, jobDir string, pause func()) M {
 	if repo == "" || sha == "" || wsID == "" || to == "" || !checkOnly && stageIndex(to) < 1 {
 		return refuse("the job file is incomplete")
 	}
-	if _, err := treeOf(repo, sha); !isDir(repo) || err != nil {
+	jobTree, treeErr := treeOf(repo, sha)
+	if !isDir(repo) || treeErr != nil {
 		return refuse("the files asked for are not in that repository")
 	}
 	if !ownsTrees() {
@@ -564,15 +569,37 @@ func execute(job M, jobDir string, pause func()) M {
 		if !held.compiled {
 			held.leave()
 		}
+		if ownLane == nil {
+			start := time.Now()
+			ready := warmMembers(repo, sha, jobTree, str(job, "verified_tree"), ws)
+			history.preparation(job, "members_before_lane", start, either(ready, "ready", "deferred"))
+		}
 		why := takeLane(lane, job)
 		if why == "" {
+			start := time.Now()
 			why = held.enter()
+			history.preparation(job, "folder_enter", start, either(why == "", "complete", "failed"))
 			if ownLane = either(ownLane != nil, ownLane, lane); why != "" {
 				leaveLane()
-			} else if moved() {
-				return true
-			} else if (linted || time.Since(asked) > time.Second) && !setupIntact(ws.Setup, built[0].Extra.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner())) {
-				prepare() // what it made was changed while this run waited, or by the part linted after it
+			} else {
+				start = time.Now()
+				checked := job["may_move"] == true && !held.compiled
+				changed := moved()
+				recheck := linted || time.Since(asked) > time.Second
+				history.preparation(job, "movement", start, either(checked, either(changed, "moved", "stable"), "skipped"))
+				if changed {
+					return true
+				}
+				if recheck {
+					start = time.Now()
+					intact := setupIntact(ws.Setup, built[0].Extra.Setup, cwd, setupMarks(rkey, repo, ws.setupOwner()))
+					history.preparation(job, "setup_check", start, either(intact, "intact", "changed"))
+					if !intact {
+						start = time.Now()
+						prepare()
+						history.preparation(job, "setup_repair", start, either(failed, "failed", "complete"))
+					}
+				}
 			}
 		}
 		if why != "" {
@@ -582,11 +609,21 @@ func execute(job M, jobDir string, pause func()) M {
 			return false
 		}
 		held.compiled = true
-		if clearUnfinished(); !exists(compilingFile()) { // it stays while a unit could not be taken out
+		start := time.Now()
+		sweep := clearUnfinished()
+		history.preparation(job, "unfinished_cleanup", start, sweep)
+		if !exists(compilingFile()) { // it stays while a unit could not be taken out
 			_ = writeBytes(compilingFile(), nil)
 			defer remove(compilingFile())
 		}
-		if why := claimMembers(rkey, folderKey(repo), packageMembers(repo, sha, ws)); why != "" {
+		start = time.Now()
+		folder := folderKey(repo)
+		members := packageMembers(repo, sha, ws)
+		history.preparation(job, "member_lookup", start, "returned")
+		start = time.Now()
+		why = claimMembers(rkey, folder, members)
+		history.preparation(job, "member_claim", start, either(why == "", "complete", "failed"))
+		if why != "" {
 			report = append(report, M{"name": "members", "status": "fail", "reason": "member-clash", "tail": why})
 			failed = true
 		}
@@ -631,6 +668,7 @@ func execute(job M, jobDir string, pause func()) M {
 			for i := range downstream {
 				if step := &downstream[i]; step.Extra.BuildProof != proof {
 					step.Extra.BuildProof, step.Run, step.Hit = proof, true, false
+					step.cacheReason = "build_proof_changed"
 					step.Key = cacheKey(step.Class, ws.ID, keyedCmd(step.Cmd, ws.OnePass), step.Inputs, step.Extra)
 				}
 			}
