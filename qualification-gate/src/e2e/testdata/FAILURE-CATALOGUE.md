@@ -82,3 +82,9 @@ Adrian requested fixes & desktop proof for Gate and CI. Gate owns this case.
 In hosted job 164345007225 the same-commit test reported a failed branch verification. journey_ci_test.go now initializes the files read by teststep/main.go before starting any remote caller.
 TestJourneyRemoteRunsSideBySide covers the obligation.
 Existing witness cohorts & pins stay intact.
+
+## 1 January 2027 · GATE-REQUESTER
+
+Adrian asked which session started a build. A folder, commit & process ID left that unclear.
+Gate owns this case. TestJourneyRequester checks the original requester through detachment, overlapping requests, status, completion & the build ledger.
+TestRequesterAttribution covers session labels, native launcher fallback & legacy records. All previous cohorts & pins remain unchanged.

@@ -1073,6 +1073,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	row := M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "status": status, "worked_seconds": round3(took - waited), "in_line_seconds": round3(waited), "machine_fault": machine,
 		"repository_wait_seconds": round3(r.repoWait), "compile_wait_seconds": round3(max(0, waited-r.repoWait)),
 		"crates_built": built, "crates_reused": reused, "workspaces": strings.Join(asked, " "), "forecast_seconds": round3(expect), "test_seconds": testing}
+	if held != nil {
+		row["run_id"], row["requester"] = held.rec["run_id"], requesterOf(held.rec)
+	}
 	if len(cratesSec) > 0 {
 		row["crate_seconds"] = cratesSec
 	}

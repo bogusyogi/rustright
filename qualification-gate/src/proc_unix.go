@@ -239,3 +239,21 @@ func raiseFileLimit() uint64 {
 	}
 	return lim.Cur
 }
+
+// ucomm is the executable name, never the command with its arguments.
+func launchers() map[int]launcherInfo {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/ps", "-A", "-o", "pid=,ppid=,ucomm=")
+	cmd.Env = []string{"LC_ALL=C"}
+	out, _ := cmd.Output()
+	table := map[int]launcherInfo{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if fields := strings.Fields(line); len(fields) == 3 {
+			id, _ := strconv.Atoi(fields[0])
+			parent, _ := strconv.Atoi(fields[1])
+			table[id] = launcherInfo{parent, filepath.Base(fields[2])}
+		}
+	}
+	return table
+}
