@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"testing"
 )
 
 // pidAlive is false when the process is gone or is only a zombie nobody has reaped yet: its first thread reads
@@ -25,4 +26,13 @@ func pidAlive(pid int) bool {
 		}
 	}
 	return true
+}
+
+// pidAlive already checks the original step at admission on Unix.
+func watchHeldStep(t *testing.T, pid int) func() {
+	t.Helper()
+	if !pidAlive(pid) {
+		t.Fatalf("step %d must still be waiting before kill", pid)
+	}
+	return func() {}
 }

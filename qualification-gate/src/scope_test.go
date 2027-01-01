@@ -308,7 +308,9 @@ func TestScopeSize(t *testing.T) {
 	// 19,800, 31 December 2026 (v0.6.45): which libraries a crate can reach, renamed ones too, so only those ask for that check, and
 	// questions to Cargo that do not stand in line for one lock. The splitter
 	// that grouped crates by resolution is gone.
-	const limit = 19800
+	// Stage 0 adds selective root inputs, a bounded campaign coordinator and CLI wiring.
+	// 1 January 2027: parsed path inheritance, shared target discovery, tree indexing and queue attribution.
+	const limit = 19800 + 480 + 145
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}
@@ -392,7 +394,7 @@ func TestScopeCommands(t *testing.T) {
 	// v0.6 migration S27: the verbs are the four routes, the lifecycle of a detached run, `stored`, `standard`, the
 	// workspace utilities (`fetch`, `lock`, `doctor`, `standin`) and `version`. `_detached` is how --detach starts a run.
 	// 29 December 2026 (v0.6.43): "check" added by Adrian's ruling — Stage 1 and Class B lint/type checks without binary codegen or build/test receipts.
-	want := []string{"_detached", "build", "cancel", "check", "ci", "doctor", "fetch", "help", "lock", "preflight", "remote", "standard", "standin", "status", "stored", "version", "wait"}
+	want := []string{"_detached", "build", "campaign", "cancel", "check", "ci", "doctor", "fetch", "help", "lock", "preflight", "remote", "standard", "standin", "status", "stored", "version", "wait"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the commands changed.\n got  %v\n want %v", got, want)
 	}

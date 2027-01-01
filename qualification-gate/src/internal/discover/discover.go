@@ -85,14 +85,15 @@ type document struct {
 }
 
 type finder struct {
-	files map[string]bool
-	read  func(string) string
-	dirs  map[string]bool // every folder that holds a committed file
-	cfg   *gateConfig
-	used  map[string]bool
-	all   []string            // every committed file, sorted
-	names map[string][]string // a crate's named files (named), once
-	apps  map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
+	tables map[string]map[string]any
+	files  map[string]bool
+	read   func(string) string
+	dirs   map[string]bool // every folder that holds a committed file
+	cfg    *gateConfig
+	used   map[string]bool
+	all    []string            // every committed file, sorted
+	names  map[string][]string // a crate's named files (named), once
+	apps   map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
 
 	installs []any // what the lints need installed first (lintChecks)
 	unread   error // a file that says what to build and could not be read: the repository is refused

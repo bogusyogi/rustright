@@ -44,7 +44,7 @@ type stageRun struct {
 	named                                          []string // the workspaces whose checks stand behind this run: those asked for, and those these files passed for before
 	asked                                          []string // the workspaces asked for, and no others
 	hostFault                                      bool     // every failed check failed for want of a program on this machine
-	began, waited                                  float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
+	began, waited, repoWait                        float64  // when the build began and how long it stood in line, over the times its files changed before it compiled
 	tries                                          int      // those times
 	pins                                           M        // fresh RightKit evidence for this request only
 	inLineBefore                                   int64    // of the time in the compile line, what waited counts already
@@ -270,7 +270,7 @@ func (r *stageRun) preflightInTurn(must bool) (bool, error) {
 func (r *stageRun) lockBuilds(selected []*Workspace) (func(), error) {
 	asked := now() // repository contention counts as waiting, not working (build and ci)
 	r.began = either(r.began == 0, asked, r.began)
-	defer func() { r.waited += now() - asked }()
+	defer func() { elapsed := now() - asked; r.waited += elapsed; r.repoWait += elapsed }()
 	paths := r.buildLockPaths(selected)
 	var held []func()
 	release := func() {
@@ -689,7 +689,7 @@ func (run *stageRun) buildRequest(a *parsed) (int, M, *stageRun, bool) {
 		if err != nil {
 			return refused(a, err), nil, run, false
 		}
-		next.began, next.waited, next.tries = run.began, run.waited, run.tries+1
+		next.began, next.waited, next.tries, next.repoWait = run.began, run.waited, run.tries+1, run.repoWait
 		run, held.rec["commit"] = next, next.sha
 	}
 	return code, doc, run, false
@@ -866,6 +866,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	for turn, linting := range []bool{true, false, false} { // the last is the compile of the tests, once every part of the app is built
 		// Never admit a failed sibling into a later shared command.
+		if turn == 2 && !inheritedArrival() {
+			leaveLane() // Even an entirely cached test phase must give the lane back before accounting and testing.
+		}
 		if turn > 0 {
 			for i, part := range parts {
 				if part.done == nil && part.job["failed"] != true {
@@ -1068,6 +1071,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	}
 	cratesSec, testBinSec := snapshotBuildTimings()
 	row := M{"at": round3(now()), "repo": r.repo, "commit": r.sha, "status": status, "worked_seconds": round3(took - waited), "in_line_seconds": round3(waited), "machine_fault": machine,
+		"repository_wait_seconds": round3(r.repoWait), "compile_wait_seconds": round3(max(0, waited-r.repoWait)),
 		"crates_built": built, "crates_reused": reused, "workspaces": strings.Join(asked, " "), "forecast_seconds": round3(expect), "test_seconds": testing}
 	if len(cratesSec) > 0 {
 		row["crate_seconds"] = cratesSec
