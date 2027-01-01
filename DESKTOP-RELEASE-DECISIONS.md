@@ -66,3 +66,15 @@ Turn every failure into a regression assertion. Keep frozen suites immutable. Re
 - Rust tests are compiled after everything an app needs, one such compile at a time, at the back of the machine's line. An app's build waits for one of them at most. A compile of tests that has let others go first for 30 minutes takes its run's own place.
 - A build of Go alone waits for no Rust build of its repository. Two builds of the same Go workspace wait for each other: they share its outputs folder.
 - A stored compile counts only while its test programs exist; when they are gone it is compiled again.
+
+### Local iteration telemetry
+
+Use observed_utc and monotonic_ns within one clock_domain. A gate.wait.open
+and gate.wait.close with acquired=true pair with a gate.input.observed of
+input_kind lane_release by occurrence. A declared_package input uses role
+for the Cargo package name and input_count for declarations in that workspace.
+Use selection and workspace_count for request and effective workspace rows.
+Command inputs pair by command_id and event start/end under stage_id. Count
+shared commands once. Command elapsed time nests inside the logical stage.
+Cargo artifact occurrences take precedence over text lines. Missing values
+are unknown. A cached stage did not itself run a compiler.

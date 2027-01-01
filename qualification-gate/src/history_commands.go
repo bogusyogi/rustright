@@ -21,7 +21,7 @@ func (s historySpan) bindCommand(log string) func() {
 func (h *historyWriter) declarations(w *Workspace, selection string) {
 	for i, name := range w.declared {
 		if historyToken.MatchString(name) && !strings.Contains(name, "..") {
-			h.emit("gate.input.observed", time.Now(), M{"input_kind": "declared_package", "workspace": w.ID, "selection": selection, "ordinal": i, "input_count": len(w.declared), "name": name}, "")
+			h.emit("gate.input.observed", time.Now(), M{"input_kind": "declared_package", "workspace": w.ID, "selection": selection, "ordinal": i, "input_count": len(w.declared), "role": name}, "")
 		}
 	}
 }
