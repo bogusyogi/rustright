@@ -39,7 +39,7 @@ type OsLock struct {
 	path    string
 	last    bool          // it goes behind everyone who waits, whenever its run came
 	yielded time.Duration // time already spent waiting for the single test compile turn
-	floor   int64         // an admitted test compiler must stay behind these earlier app tickets
+	floor   int64         // earliest ticket time for this part or its main-lane promotion
 	handle  lockHandle
 	lockFault
 }
@@ -117,7 +117,7 @@ func (l *OsLock) inTurn(what string) (try func() bool, leave func()) {
 	ticketAt := func(place int64) *OsLock {
 		return &OsLock{path: filepath.Join(dir, fmt.Sprintf("%020d-%d", place, os.Getpid()))}
 	}
-	mine := ticketAt(either(l.last, max(l.floor, came.UnixNano()), arrived.UnixNano()+turns.Add(1)))
+	mine := ticketAt(max(l.floor, either(l.last, came.UnixNano(), arrived.UnixNano()+turns.Add(1))))
 	var noTicket lockHandle
 	acquireSoon(mine)
 	drop := func() {
