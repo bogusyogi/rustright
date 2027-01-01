@@ -1,3 +1,5 @@
+// The fixture uses Linux as the compilation host. Go excludes this file from
+// native macOS and Windows test binaries, rather than reporting a skipped journey.
 package e2e_test
 
 import (
@@ -12,9 +14,6 @@ import (
 // Actual frozen cross binary, prior Gate proof, and fresh normal qualification
 // remain distinct. A held machine Rust lane must not delay this Go compiler.
 func TestJourneyFrozenGoTestArtifact(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the declared cross-artifact fixture uses Linux as the compilation host")
-	}
 	j := newJourney(t)
 	j.placed = true
 	version := goToolchain(t)
