@@ -313,7 +313,8 @@ func TestScopeSize(t *testing.T) {
 	// 1 January 2027: diagnostic requester labels and native process ancestry on Unix & Windows.
 	// Delivery V5 §5.2 adds 84 core lines for outbox connections and Windows process identity;
 	// request recovery retains its independent cap, like Suite QA below.
-	const limit = 19800 + 480 + 145 + 125 + 84
+	// 2 January 2027: desktop pair discovery, private outputs & explicit production selection.
+	const limit = 19800 + 480 + 145 + 125 + 84 + 193
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}
