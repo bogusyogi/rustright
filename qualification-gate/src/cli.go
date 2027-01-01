@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.45"
+var version = "0.6.47"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -57,6 +57,8 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
                           in the repository's main folder: no clone, no worktree. An edit does not stop it: it ends, names
                           the files that changed, and stores no pass
+  gate campaign [repo] --commit SHA --workspace ID...
+                          Build named Rust packages in bounded FIFO groups and verify their combined receipts
   gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
                           Stages 1 to 4: the named workspaces' compile and tests, then CI watched to its conclusion
   gate remote [repo] [--commit SHA] [--detach] [--json]
@@ -276,7 +278,7 @@ func cmdStatus(args []string) int {
 		runs, waiting := runsIn(a.one("folder", ""))
 		a.show(M{"running": runs, "waiting": waiting}, func(M) {
 			for n, run := range append(runs, waiting...) {
-				fmt.Printf("%s of %s %s in %s; stop it with: gate cancel %s\n", str(run, "route"), short(run["commit"]), either(n < len(runs), "is running", "waits in line"), str(run, "folder"), str(run, "run_id"))
+				fmt.Printf("%s of %s %s in %s (requester %s); stop it with: gate cancel %s\n", str(run, "route"), short(run["commit"]), either(n < len(runs), "is running", "waits in line"), str(run, "folder"), requesterOf(run), str(run, "run_id"))
 			}
 			if len(runs)+len(waiting) == 0 {
 				fmt.Println("nothing runs or waits in " + a.one("folder", ""))
@@ -431,7 +433,9 @@ func cmdDoctor(args []string) int {
 }
 
 // cmdStored reports verified output digests without building. Each selector must identify a distinct workspace.
-func cmdStored(args []string) int {
+func cmdStored(args []string) int { return storedReply(args, func(m M) { printJSON(m) }) }
+
+func storedReply(args []string, emit func(M)) int {
 	a, err := parseArgs(args, []string{"to", "commit", "workspace"}, nil)
 	if err != nil || len(a.pos) > 1 {
 		eprint("usage: gate stored [path] [--commit SHA] [--to preflight|compile|build|package] [--workspace ID]...")
@@ -478,6 +482,7 @@ func cmdStored(args []string) int {
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
+	standard := storedStandardCheck(repo, sha, standardCommitReadOnly)
 	// Resolve the repository, configuration and receipt pair once. Check
 	// each selection against its own admitting preflight and test keys.
 	verify := func(id string) (M, int) {
@@ -515,7 +520,7 @@ func cmdStored(args []string) int {
 			if group := strs(scope["named"]); str(scope, "status") == "pass" && len(group) > 0 && !slices.ContainsFunc(named, func(id string) bool { return !slices.Contains(group, id) }) {
 				checkScope = group
 			}
-			passed = storedClassAAfterUpgrade(repo, sha, cfg, checkScope)
+			passed = storedClassAAfterUpgrade(repo, sha, cfg, checkScope, standard)
 		}
 		eligible := passed && (to != "check" || admittedLatest) && (to == "check" || (build != nil && preflightDigest != "" || build == nil && absent("build") && admittedLatest) &&
 			(!(&stageRun{cfg: cfg}).lintsAlone() || classAPassed(repo, sha, cfg, named, true))) // a lints-only build leaves no build.json
@@ -589,12 +594,12 @@ func cmdStored(args []string) int {
 	}
 	if len(ids) < 2 {
 		out, code := verify(a.one("workspace", ""))
-		printJSON(out)
+		emit(out)
 		return code
 	}
 	out := M{"commit": sha, "tree": tree, "to": to, "build_digest": buildDigest, "test_digest": testDigest}
 	code := combineStored(out, ids, verify)
-	printJSON(out)
+	emit(out)
 	return code
 }
 
@@ -833,7 +838,7 @@ func cmdVersion(rest []string) int {
 // The standard commands share one lookup; routes below add lifecycle recording only to staged commands.
 var directCommands = map[string]func([]string) int{
 	"wait": cmdWait, "status": cmdStatus, "cancel": func(args []string) int { return cancelObserved(args, observeRun, cancelProcess) },
-	"stored": cmdStored, "standard": cmdStandard, "fetch": cmdFetch, "lock": cmdLock,
+	"campaign": cmdCampaign, "stored": cmdStored, "standard": cmdStandard, "fetch": cmdFetch, "lock": cmdLock,
 	"doctor": cmdDoctor, "standin": cmdStandin, "version": cmdVersion,
 }
 

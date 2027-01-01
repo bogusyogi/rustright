@@ -20,6 +20,12 @@ var gateWitnessCohorts = []struct{ name, digest string }{
 	{"required-gate-witnesses-lock-targets.json", "45f2b9b05f8be40cc9665888e78809b02262271a135aca42b6cb656a82faa7cf"},
 	{"required-gate-witnesses-child-sources.json", "f8b053d91b9734735f33707e0c7067de6a5c1e93e7166b9b0f7cd465f62d32a1"},
 	{"required-gate-witnesses-unit-readers.json", "278721e89a03668ea88f88733cf988b5ac6c917788a7514ae0161ee0e206e595"},
+	{"required-gate-witnesses-stage0.json", "2d1fefa03c030a3ac1a0951a19c7dc6831076578f5c717f5088beec55940d8fc"},
+	{"required-gate-witnesses-held-step.json", "cb64610d9ec3663bc205c986354fb07dd5347bd4013002b19dd42f874996ef88"},
+	{"required-gate-witnesses-stored-upgrade.json", "a13480ea49dea9aaf26c4f87896cbba3221cb4c7b26ef6b0eb917742b6039e30"},
+	{"required-gate-witnesses-partial-timings.json", "94001e0d38e284941eb2c072bfbfb8d70dafd53abfb55eae39c308501c1ff039"},
+	{"required-gate-witnesses-remote-head.json", "dcab0b77287c1a49b1c6f47556aec4af613fd592b2cf9040e87951c556e916f2"},
+	{"required-gate-witnesses-requester.json", "37a9af6904252f26a8fc3359a00d5f100e70e83ad6b4a5aeabeff2f35da5cc63"},
 }
 
 // An entry requires owner approval and a coverage reference for the updated

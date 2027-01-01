@@ -1,0 +1,6 @@
+{
+  "GATE-HELD-STEP": [
+    "Check the original Windows step handle is signalled when a new or waiting build starts.",
+    "TestJourneyWhileABuildRuns > what a killed build had started is ended before the next build compiles"
+  ]
+}

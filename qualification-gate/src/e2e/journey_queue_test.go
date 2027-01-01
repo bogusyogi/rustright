@@ -291,6 +291,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		j.write("src/a.txt", "a build that is killed\n")
 		killed := j.start(j.repo, ask...)
 		left := waits()
+		checkGone := watchHeldStep(t, left)
 		if err := killed.cmd.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
@@ -300,6 +301,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		if now := waits(); now == left || pidAlive(left) {
 			t.Errorf("the step of the killed build (pid %d) still runs beside that of the next (pid %d)", left, now)
 		}
+		checkGone()
 		letGo(t, hold)
 		next.passes("the build after a killed one")
 
@@ -312,6 +314,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		j.plan(planOf(nil, both("ws"), both("ws2")))
 		killed = j.start(j.repo, ask...)
 		left = waits()
+		checkGone = watchHeldStep(t, left)
 		next = j.start(j.repo, "build", "--workspace", "ws2")
 		until(t, "the second build is in line", func() bool {
 			line, _ := j.ask(0, "status", "--folder", j.repo)["waiting"].([]any)
@@ -325,6 +328,7 @@ func TestJourneyWhileABuildRuns(t *testing.T) {
 		if now := waits(); now == left || pidAlive(left) {
 			t.Errorf("the step of the killed build (pid %d) still runs beside that of the build in line (pid %d)", left, now)
 		}
+		checkGone()
 		// A live build whose lock file is gone is not taken for a dead one: its process is there.
 		locks, _ := filepath.Glob(filepath.Join(j.home, "running", "*.lock"))
 		if len(locks) != 1 {

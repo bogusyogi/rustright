@@ -150,6 +150,9 @@ type Config struct {
 	Parallel   bool            `json:"parallel_tests,omitempty"`
 	repo, sha  string          // where the list came from; unset for a list that was only parsed
 	committed  map[string]bool // regular files in the already listed commit; fetch uses this as presence evidence
+	rootOnce   sync.Once
+	rootInputs *rootInputs
+	rootErr    error
 	reflogOnce sync.Once
 	reflog     []string
 	ctxMu      sync.Mutex

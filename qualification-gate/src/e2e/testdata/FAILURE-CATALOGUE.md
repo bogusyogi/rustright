@@ -43,3 +43,48 @@ GATE-CHILD-SOURCES protects the catalogue test inputs. TestOneDirectoryExclusion
 ## 29 December 2026 · Shared Cargo test executables
 
 GATE-UNIT-READERS protects active test programs. TestAnotherCheckoutCannotEvictAnActiveTest covers two readers, another checkout, unrelated work & an abandoned ticket.
+
+## 1 January 2027 · Gate planning
+
+Adrian requested fixes for Gate & CI on both machines. Gate owns these two
+regressions from the RightKit planning investigation at de9fda2f.
+
+- GATE-ROOT-PATHS binds internal/discover/cargo.go to TestMemberCargoInputs for shared targets, patches & transitive path inheritance.
+- GATE-TREE-INDEX binds commit.go to TestIndexedReadsRespectDirectoriesAndSubmodules for directory boundaries & submodule refusals during filtered lookups.
+
+This adds two obligations. All previous cohorts retain their original pins.
+
+## 1 January 2027 · Gate process identity
+
+Adrian requested paired Gate & CI proof. In hosted job 164312427317 at
+aacac544, journey_queue_test.go:301 found PID 1632 active after a kill.
+GATE-HELD-STEP keeps both PID checks in TestJourneyWhileABuildRuns & also
+requires the original Windows process object to have exited at each handoff.
+The job alone cannot distinguish PID reuse from a surviving child.
+
+## 1 January 2027 · GATE-STORED-UPGRADE
+
+Adrian requested fixes & desktop proof for Gate and CI. Gate owns this case.
+The 39-package request at RightKit 311e9a867c3f took over two minutes to start. In cli.go storedReply calls classa.go storedClassAAfterUpgrade separately for each admission.
+TestStoredUpgradeSharesScanButNotVerdict covers the obligation.
+Existing witness cohorts & pins stay intact.
+
+## 1 January 2027 · GATE-PARTIAL-TIMINGS
+
+Adrian requested fixes & desktop proof for Gate and CI. Gate owns this case.
+At RightKit 88cc4071f0 the first 18 packages exhausted 590 seconds with none finished. campaign.go had accepted a fraction of a second of test history as the whole cost.
+TestCampaignPartialTimingsKeepPlanningReserve covers the obligation.
+Existing witness cohorts & pins stay intact.
+
+## 1 January 2027 · GATE-REMOTE-HEAD
+
+Adrian requested fixes & desktop proof for Gate and CI. Gate owns this case.
+In hosted job 164345007225 the same-commit test reported a failed branch verification. journey_ci_test.go now initializes the files read by teststep/main.go before starting any remote caller.
+TestJourneyRemoteRunsSideBySide covers the obligation.
+Existing witness cohorts & pins stay intact.
+
+## 1 January 2027 · GATE-REQUESTER
+
+Adrian asked which session started a build. A folder, commit & process ID left that unclear.
+Gate owns this case. TestJourneyRequester checks the original requester through detachment, overlapping requests, status, completion & the build ledger.
+TestRequesterAttribution covers session labels, native launcher fallback & legacy records. All previous cohorts & pins remain unchanged.

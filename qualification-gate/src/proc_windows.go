@@ -238,3 +238,47 @@ func (l *OsLock) discardTicket() {
 func stopSignals() []os.Signal { return []os.Signal{os.Interrupt} }
 
 func raiseFileLimit() uint64 { return 0 }
+
+// Read executable names from one snapshot. Do not launch a shell or request command lines.
+func launchers() map[int]launcherInfo {
+	table := map[int]launcherInfo{}
+	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return table
+	}
+	defer syscall.CloseHandle(snap)
+	entry := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
+	for err = syscall.Process32First(snap, &entry); err == nil; err = syscall.Process32Next(snap, &entry) {
+		table[int(entry.ProcessID)] = launcherInfo{int(entry.ParentProcessID), syscall.UTF16ToString(entry.ExeFile[:])}
+	}
+	// A Windows parent PID can outlive its process and be reassigned.
+	// Keep only ancestors whose process existed when the child started.
+	child := os.Getpid()
+	born := launcherBirth(child)
+	for n := 0; n < 5; n++ {
+		parent := table[child].parent
+		if parent <= 1 {
+			break
+		}
+		when := launcherBirth(parent)
+		if when == 0 || when > born {
+			delete(table, parent)
+			break
+		}
+		child, born = parent, when
+	}
+	return table
+}
+
+func launcherBirth(pid int) int64 {
+	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+	if err != nil {
+		return 0
+	}
+	defer syscall.CloseHandle(h)
+	var created, exited, kernel, user syscall.Filetime
+	if syscall.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+		return 0
+	}
+	return created.Nanoseconds()
+}

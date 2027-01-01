@@ -1,0 +1,6 @@
+{
+  "GATE-STORED-UPGRADE": [
+    "Share raw findings within a fixed receipt read while retaining each workspace's Cargo rules and rechecking a moved trunk.",
+    "TestStoredUpgradeSharesScanButNotVerdict"
+  ]
+}

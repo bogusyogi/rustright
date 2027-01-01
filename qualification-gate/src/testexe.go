@@ -726,7 +726,8 @@ func testExesKept(target, cmd string, requireProof ...bool) bool {
 		return false
 	}
 	return (len(c.kinds) != 0 && !slices.Contains(c.kinds, "all") || hasTestMetadata(*set)) && (!set.Lib || all[c.docKey()].hasDocs()) && c.missingNamedTarget(set.Exes) == -1 && !slices.ContainsFunc(set.Exes, func(e testExe) bool {
-		return !isFile(e.Exe) || set.Hashes != nil && (set.Hashes[e.Exe] == "" || fileDigest(e.Exe) != set.Hashes[e.Exe])
+		hash := set.Hashes[e.Exe]
+		return !isFile(e.Exe) || set.Hashes != nil && (hash == "" || filepath.Ext(e.Exe) == ".gate-"+hash || fileDigest(e.Exe) != hash)
 	})
 }
 

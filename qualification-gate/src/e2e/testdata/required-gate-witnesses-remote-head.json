@@ -1,0 +1,6 @@
+{
+  "GATE-REMOTE-HEAD": [
+    "Establish stable branch heads before launching requests and keep the checks for one dispatch and four named refusals.",
+    "TestJourneyRemoteRunsSideBySide"
+  ]
+}

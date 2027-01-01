@@ -118,7 +118,7 @@ func detachRun(route string, a *parsed, args []string) int {
 	if a.one("commit", "") == "" { // the run is of the files as they are now, not as they are when it starts
 		child = append(child, "--commit", sha)
 	}
-	rec := M{"run_id": id, "pinned": a.one("commit", "") == "", "pid": 0, "repo": repo, "commit": sha, "route": route, "state": "running", "status": "running",
+	rec := M{"run_id": id, "requester": requester(), "pinned": a.one("commit", "") == "", "pid": 0, "repo": repo, "commit": sha, "route": route, "state": "running", "status": "running",
 		"started_at": time.Now().UTC().Format(time.RFC3339), "log": p("runs", id+".log"), "args": child}
 	rec["request_id"] = id
 	if err := writeJSON(detachFile(id), rec); err != nil {
@@ -318,7 +318,7 @@ func printRunStatus(rec M) {
 	if rec["state"] != "running" {
 		line += fmt.Sprintf(" (exit %d)", int(code))
 	}
-	fmt.Printf("%s  %s %s\n", line, str(rec, "route"), short(rec["commit"]))
+	fmt.Printf("%s  %s %s  requester %s\n", line, str(rec, "route"), short(rec["commit"]), requesterOf(rec))
 	if why := str(rec, "reason"); why != "" {
 		fmt.Println("  " + why)
 	}

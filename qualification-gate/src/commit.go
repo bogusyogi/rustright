@@ -359,11 +359,23 @@ func objectIDs(repo, sha string, paths []string) ([][2]string, error) {
 	return result, nil
 }
 
+// Share the parsed index of immutable Git replies. Callers only read this map.
+// Always consult gitRunUntil first for its deadline and object-format checks.
+var treeIndexes sync.Map
+
 func commitEntries(repo, sha string, budget ...float64) (map[string][3]string, error) {
 	text, err := gitRunUntil(repo, nil, "", deadlineOf(budget), "ls-tree", "-r", "-t", "-z", sha)
 	if err != nil {
 		return nil, err
 	}
+	if isFixedObjectID(repo, sha) {
+		index, _ := treeIndexes.LoadOrStore(text, sync.OnceValue(func() map[string][3]string { return parseEntries(text) }))
+		return index.(func() map[string][3]string)(), nil
+	}
+	return parseEntries(text), nil
+}
+
+func parseEntries(text string) map[string][3]string {
 	entries := map[string][3]string{} // path: (type, id, mode), including folders
 	for item := range strings.SplitSeq(text, "\x00") {
 		meta, path, ok := strings.Cut(item, "\t")
@@ -371,7 +383,7 @@ func commitEntries(repo, sha string, budget ...float64) (map[string][3]string, e
 			entries[path] = [3]string{parts[1], parts[2], parts[0]}
 		}
 	}
-	return entries, nil
+	return entries
 }
 
 func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
@@ -382,17 +394,24 @@ func lsFiles(repo, sha string, paths []string) ([][2]string, error) {
 	return indexedFiles(entries, paths, true)
 }
 
-func indexedFiles(entries map[string][3]string, paths []string, collect bool) ([][2]string, error) {
-	var names []string
-	for _, path := range paths {
-		names = append(names, cleanOrDot(path))
+func indexedFiles(entries map[string][3]string, paths []string, collect bool, basename ...string) ([][2]string, error) {
+	names := make(map[string]bool, len(paths))
+	for _, name := range paths {
+		names[cleanOrDot(name)] = true
 	}
-	under := func(path string) bool {
-		return slices.ContainsFunc(names, func(n string) bool { return n == "." || path == n || strings.HasPrefix(path, n+"/") })
+	under := func(name string) bool {
+		for !names["."] && !names[name] {
+			i := strings.LastIndexByte(name, '/')
+			if i < 0 {
+				return false
+			}
+			name = name[:i]
+		}
+		return true
 	}
 	var out [][2]string
 	for path, entry := range entries {
-		if !collect && entry[0] != "commit" || !under(path) {
+		if entry[0] != "commit" && (!collect || entry[0] != "blob" || len(basename) > 0 && filepath.Base(path) != basename[0]) || !under(path) {
 			continue
 		} else if entry[0] == "commit" {
 			return nil, fmt.Errorf("%s is a submodule: the gate reads only the commit's own files", path)

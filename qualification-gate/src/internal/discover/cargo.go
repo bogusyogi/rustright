@@ -34,6 +34,40 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	reads, lock := []string{}, []string{path.Join(dir, "Cargo.toml")}
 	ownLen := 0         // reads[:ownLen] are the crate's own
 	extra := []string{} // what a source file or a build script names beyond its crate
+	var rootPaths []string
+	var inherited map[string]string
+	if crate != dir {
+		root := path.Join(dir, "Cargo.toml")
+		doc, err := f.cargoTable(root)
+		ws, _ := doc["workspace"].(map[string]any)
+		if err == nil && f.cfg.parallelTests && len(over.set)+len(over.extra) == 0 && !over.releaseApp &&
+			ws["resolver"] == "3" && doc["package"] == nil && doc["project"] == nil {
+			deps, _ := ws["dependencies"].(map[string]any)
+			inherited = map[string]string{}
+			for alias, raw := range deps {
+				dep, _ := raw.(map[string]any)
+				if ref, _ := dep["path"].(string); ref != "" {
+					inherited[alias] = ref
+				}
+			}
+			// Only workspace.dependencies is conditional. Keep patches and replacements,
+			// even when they name the very same path as an unused alias.
+			for key, v := range doc {
+				if key != "workspace" {
+					rootPaths = append(rootPaths, cargoPaths(v)...)
+				}
+			}
+			for key, v := range ws {
+				if key != "dependencies" {
+					rootPaths = append(rootPaths, cargoPaths(v)...)
+				}
+			}
+		} else {
+			for _, m := range pathValue.FindAllStringSubmatch(tomlText(f.read(root)), -1) {
+				rootPaths = append(rootPaths, m[1])
+			}
+		}
+	}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -50,23 +84,56 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 					reads = append(reads, name)
 				}
 			}
-			for _, m := range pathValue.FindAllStringSubmatch(body, -1) { // a target's source, outside src/
-				if p := path.Clean(m[1]); strings.HasSuffix(p, ".rs") && !strings.HasPrefix(p, "../") && f.committed(p) {
-					reads = append(reads, strings.SplitN(p, "/", 2)[0])
+		}
+		follow := func(base, ref string) {
+			target := path.Join(base, strings.ReplaceAll(ref, `\`, "/"))
+			if target == ".." || strings.HasPrefix(target, "../") {
+				return
+			}
+			if strings.HasSuffix(target, ".rs") {
+				if f.files[target] && (cur == "." || !strings.HasPrefix(target, cur+"/")) {
+					source := path.Dir(target)
+					if cur == "." || source == "." {
+						source = strings.SplitN(target, "/", 2)[0]
+					}
+					reads = append(reads, source)
+					for _, m := range included.FindAllStringSubmatch(f.read(target), -1) {
+						reads = append(reads, f.inside(path.Join(path.Dir(target), m[1]))...)
+					}
 				}
+			} else if f.files[path.Join(target, "Cargo.toml")] && !seen[target] {
+				seen[target] = true
+				queue = append(queue, target)
 			}
 		}
-		follow := []string{body}
-		if cur == crate && crate != dir {
-			follow = append(follow, tomlText(f.read(path.Join(dir, "Cargo.toml"))))
+		member, err := f.cargoTable(manifest)
+		if err == nil {
+			refs := cargoPaths(member)
+			slices.Sort(refs)
+			for _, ref := range refs {
+				follow(cur, ref)
+			}
+			pkg, _ := member["package"].(map[string]any)
+			if build, _ := pkg["build"].(string); build != "" {
+				follow(cur, build)
+			}
+		} else {
+			for _, m := range pathValue.FindAllStringSubmatch(body, -1) {
+				follow(cur, m[1])
+			}
 		}
-		for i, text := range follow {
-			for _, m := range pathValue.FindAllStringSubmatch(text, -1) {
-				target := path.Join(either(i == 0, cur, dir), m[1])
-				if !strings.HasSuffix(m[1], ".rs") && target != ".." && !strings.HasPrefix(target, "../") &&
-					f.files[path.Join(target, "Cargo.toml")] && !seen[target] {
-					seen[target] = true
-					queue = append(queue, target)
+		if crate != dir {
+			if cur == crate {
+				slices.Sort(rootPaths)
+				for _, ref := range rootPaths {
+					follow(dir, ref)
+				}
+			}
+			if len(inherited) != 0 {
+				for _, alias := range sortedKeys(inherited) {
+					if err != nil || inherits(member, alias) {
+						follow(dir, inherited[alias])
+					}
 				}
 			}
 		}
@@ -527,4 +594,43 @@ func (f *finder) holdsCargo(entry string) bool {
 	return slices.ContainsFunc(f.all, func(name string) bool {
 		return path.Base(name) == "Cargo.toml" && (name == entry || strings.HasPrefix(name, entry+"/"))
 	})
+}
+
+// Members inherit by dependency alias, including targets, build & dev tables.
+func inherits(table map[string]any, alias string) bool {
+	for key, raw := range table {
+		if sub, ok := raw.(map[string]any); ok && (key == alias && sub["workspace"] == true || inherits(sub, alias)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *finder) cargoTable(file string) (map[string]any, error) {
+	if f.tables == nil {
+		f.tables = map[string]map[string]any{}
+	}
+	if table := f.tables[file]; table != nil {
+		return table, nil
+	}
+	doc, err := parseTOML(f.read(file))
+	f.tables[file] = doc
+	return doc, err
+}
+
+func cargoPaths(value any) (out []string) {
+	switch v := value.(type) {
+	case map[string]any:
+		if ref, _ := v["path"].(string); ref != "" {
+			out = append(out, ref)
+		}
+		for _, sub := range v {
+			out = append(out, cargoPaths(sub)...)
+		}
+	case []any:
+		for _, sub := range v {
+			out = append(out, cargoPaths(sub)...)
+		}
+	}
+	return out
 }
