@@ -32,6 +32,7 @@ func resultDigest(rkey, tree, name string) string {
 
 // stageRun is what Stage 1 settles about a commit.
 type stageRun struct {
+	repairFiles      []M
 	updated          []string        // manifests and locks advanced before this snapshot
 	nodePackages     *nodePackageSet // manifest identities for this run's source tree
 	preflightReceipt string          // exact admitted bytes, kept with the build instead of the mutable latest slot

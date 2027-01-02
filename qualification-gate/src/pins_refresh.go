@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
@@ -28,12 +29,22 @@ func pinCI() bool {
 	return false
 }
 
+// A repair proposal can describe changes to the exact head. It never
+// applies them, admits a build, or grants manual upgrade privileges.
+func repairProposal(a *parsed) bool {
+	return a.flag["rightkit"] && a.flag["dry-run"] && a.flag["json"] && a.one("repair-plan", "") != ""
+}
+func mechanicalBuild(a *parsed) bool { return repairProposal(a) || liveBuild(a) && !a.flag["rightkit"] }
+
 func lockRightKit(a *parsed, seconds int) int {
 	if pinCI() && !a.flag["dry-run"] {
 		return refused(a, refusal{"CI requires committed dependencies"})
 	}
 	if a.flag["offline"] || len(a.val["workspace"]) != 0 {
 		return refused(a, refusal{"gate lock --rightkit checks one entire consumer online, including its shared locks"})
+	}
+	if repairProposal(a) {
+		a.val["commit"] = []string{a.one("repair-plan", "")}
 	}
 	r, err := beginRun(a)
 	if err != nil {
@@ -42,9 +53,22 @@ func lockRightKit(a *parsed, seconds int) int {
 	if err = notBuiltHere(r.repo); err != nil {
 		return refused(a, err)
 	}
+	if repairProposal(a) {
+		head, e := gitLine(r.repo, "rev-parse", "HEAD")
+		if e != nil || head != r.sha || r.sha != a.one("repair-plan", "") || folderProblem(r.repo, r.sha) != "" {
+			return refused(a, refusal{"repair plan requires the exact clean checked-out commit"})
+		}
+	}
 	next, code := r.preparePins(a, seconds)
 	if code != exitOK {
 		return code
+	}
+	if repairProposal(a) {
+		if folderProblem(r.repo, r.sha) != "" {
+			return refused(a, refusal{"checkout changed during planning"})
+		}
+		printJSON(M{"schema": "gate.repair/1", "commit": r.sha, "tree": r.tree, "files": next.repairFiles, "status": "proposed"})
+		return exitOK
 	}
 	if a.flag["dry-run"] {
 		a.show(M{"status": "pass", "commit": r.sha, "tree": r.tree, "pins": r.pins, "dry_run": true, "would_update": next.updated}, func(M) {
@@ -70,7 +94,7 @@ func lockRightKit(a *parsed, seconds int) int {
 func (r *stageRun) preparePins(a *parsed, seconds int) (*stageRun, int) {
 	started := time.Now()
 	deadline := now() + float64(seconds)
-	mechanical := liveBuild(a) && !a.flag["rightkit"] && r.hasMechanical()
+	mechanical := mechanicalBuild(a) && r.hasMechanical()
 	verdict := "failed"
 	var next *stageRun
 	defer func() {
@@ -155,7 +179,7 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 			plan.locks[str(row, "lock")] = true
 			continue
 		case "behind", "withdrawn":
-			if !a.flag["rightkit"] && (row["kind"] == "crate" || row["kind"] == "npm") {
+			if (!a.flag["rightkit"] || repairProposal(a)) && (row["kind"] == "crate" || row["kind"] == "npm") {
 				old, v := str(row, "locked"), str(row, "latest")
 				if !sameLine(old, v) || verOrder(v, old) <= 0 || strings.Contains(strings.SplitN(v, "+", 2)[0], "-") {
 					return nil, fmt.Errorf("%s: %s %s -> %s needs an explicit compatible dependency decision (%s)", str(row, "lock"), str(row, "name"), old, v, str(row, "status"))
@@ -198,7 +222,7 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 	if err := plan.resolve(!a.flag["dry-run"]); err != nil {
 		return nil, err
 	}
-	if liveBuild(a) && !a.flag["rightkit"] && r.hasMechanical() {
+	if mechanicalBuild(a) && r.hasMechanical() {
 		if err := plan.mechanical(); err != nil {
 			return nil, err
 		}
@@ -228,6 +252,21 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 			return nil, fmt.Errorf("%s", why)
 		}
 		r.updated = slices.Sorted(maps.Keys(plan.after))
+		if repairProposal(a) {
+			size := 0
+			for _, file := range r.updated {
+				raw := []byte(plan.after[file])
+				size += len(raw)
+				if !files[file] || len(r.updated) > 64 || size > 4<<20 {
+					return nil, fmt.Errorf("repair outside existing-file or size limit: %s", file)
+				}
+				reason := repairReason(file)
+				if reason == "" {
+					reason = "dependency_refresh"
+				}
+				r.repairFiles = append(r.repairFiles, M{"path": file, "reason": reason, "before": sha256Hex([]byte(plan.before[file])), "after": sha256Hex(raw), "contents": base64.StdEncoding.EncodeToString(raw)})
+			}
+		}
 		return r, nil
 	}
 	return plan.apply(a)

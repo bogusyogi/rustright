@@ -32,9 +32,10 @@ func cmdDependency(args []string, lane string) int {
 		takes, option = append(takes, "commit"), "[--commit SHA]"
 	} else {
 		flags = append(flags, "offline", "rightkit", "dry-run")
+		takes = append(takes, "repair-plan")
 	}
 	a, err := parseArgs(args, takes, flags)
-	if err != nil || len(a.pos) > 1 || a.flag["dry-run"] && !a.flag["rightkit"] {
+	if err != nil || len(a.pos) > 1 || len(a.val["repair-plan"]) > 0 && (!a.flag["rightkit"] || !a.flag["dry-run"] || !a.flag["json"] || len(a.val["repair-plan"]) != 1 || !historySHA.MatchString(a.one("repair-plan", ""))) || a.flag["dry-run"] && !a.flag["rightkit"] {
 		eprint("usage: gate " + lane + " [path] [--workspace ID]... " + option + " [--json] [--timeout S]")
 		return exitUsage
 	}
