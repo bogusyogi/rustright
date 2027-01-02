@@ -17,9 +17,26 @@ func membersFile() string { return sharedPath("members.json") }
 // packageMembers is the package name of each Cargo.toml the commit has inside the workspace's folder, with the folder it is in, relative to the repository; not to be changed. A name two
 // manifests give is left out: Cargo refuses it in one workspace, and a fixture's copy of a crate would otherwise move the real one back and forth.
 func packageMembers(repo, sha string, ws *Workspace) map[string]string {
+	tree, err := treeOf(repo, sha)
+	if err != nil {
+		tree = ""
+	}
+	return membersAt(repo, sha, tree, ws, false)
+}
+
+func warmMembers(repo, sha, tree, expected string, ws *Workspace) bool {
+	if !historySHA.MatchString(sha) || !historySHA.MatchString(tree) || tree != expected || len(sha) != len(tree) {
+		return false
+	}
+	return membersAt(repo, tree, tree, ws, true) != nil
+}
+
+// Only immutable manifest reads may run early. The normal locked lookup resolves
+// the commit again and consumes the result only under the exact same tree key.
+func membersAt(repo, sha, tree string, ws *Workspace, warming bool) map[string]string {
 	found := map[string]string{}
 	dir, key := cleanOrDot(ws.Dir), ""
-	if tree, err := treeOf(repo, sha); err == nil { // the same files give the same names: a build asked before every step, 2 s each in RightKit
+	if tree != "" { // the same files give the same names: a build asked before every step, 2 s each in RightKit
 		key = strings.Join([]string{"members", repo, tree, dir}, "\x00")
 	}
 	if known, ok := fixedAnswers.Load(key); ok {
@@ -27,10 +44,14 @@ func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 	}
 	files, blobs, err := commitFiles(repo, sha)
 	if err != nil {
+		if warming {
+			return nil
+		}
 		return found
 	}
 	reader := &blobReader{repo: repo, blobs: blobs}
 	defer reader.close()
+	complete := true
 	for rel := range files {
 		at := path.Dir(rel)
 		if path.Base(rel) != "Cargo.toml" || dir != "." && at != dir && !strings.HasPrefix(at, dir+"/") {
@@ -38,10 +59,18 @@ func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 		}
 		text := reader.read(rel)
 		if reader.err != nil {
+			if warming {
+				return nil
+			}
 			text, _ = readCommitFile(repo, sha, rel)
 		}
 		doc, err := discover.ParseTOML(text)
 		if err != nil {
+			// Preserve the locked best-effort answer for this call only.
+			complete = false
+			if warming {
+				return nil
+			}
 			continue
 		}
 		pkg, _ := doc["package"].(map[string]any)
@@ -51,7 +80,7 @@ func packageMembers(repo, sha string, ws *Workspace) map[string]string {
 		}
 	}
 	maps.DeleteFunc(found, func(_, dir string) bool { return dir == "" })
-	if key != "" && reader.err == nil {
+	if key != "" && complete && reader.err == nil {
 		fixedAnswers.Store(key, found)
 	}
 	return found

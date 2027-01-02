@@ -187,7 +187,7 @@ func libraryName(ws *Workspace) string {
 	}
 	selection := ws.ID + match[2]
 	for i, step := range ws.B {
-		if len(step.Outputs) != 0 || i == 0 && step.Cmd != "cargo clippy -p "+selection+" --all-targets --no-deps --locked --release -- -D warnings" ||
+		if len(step.Outputs) != 0 || i == 0 && step.Cmd != "cargo clippy -p "+selection+" --no-deps --locked --release -- -D warnings" ||
 			i == 1 && step.Cmd != "cargo test -p "+selection+" --locked --release --no-run --lib --bins --tests" && step.Cmd != "cargo test -p "+selection+" --locked --release --no-run --bins --tests" && step.Cmd != "cargo test -p "+selection+" --locked --release --doc" {
 			return ""
 		}

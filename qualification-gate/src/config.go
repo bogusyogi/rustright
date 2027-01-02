@@ -98,11 +98,15 @@ type Check struct {
 }
 
 type Workspace struct {
-	ID       string   `json:"id"`
-	Dir      string   `json:"dir"`
-	Reads    []string `json:"reads"`
-	TimeoutS int      `json:"timeout_s"`
-	OnePass  bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
+	Declared       []string `json:"declared_packages,omitempty"`
+	declared       []string
+	DevEntry       string   `json:"dev_entry,omitempty"`
+	PrivateDesktop bool     `json:"private_desktop,omitempty"`
+	ID             string   `json:"id"`
+	Dir            string   `json:"dir"`
+	Reads          []string `json:"reads"`
+	TimeoutS       int      `json:"timeout_s"`
+	OnePass        bool     `json:"one_pass"` // lint while compiling: Cargo's workspace wrapper is clippy's own compiler
 	// HostTarget: right-release builds apps and sidecars for the machine's triple (--target), so the gate's own Cargo steps do too. Without it
 	// Cargo kept two layouts in the build folder: 956 of 957 crates were compiled for both (the Mac, 23 December 2026).
 	HostTarget bool `json:"host_target,omitempty"`
@@ -139,6 +143,8 @@ func (w *Workspace) steps(class string) []Step {
 }
 
 type Config struct {
+	policyBlobs  map[string]string
+	qaPlan       string
 	CI           *CI         `json:"ci,omitempty"`
 	Checks       []Check     `json:"checks"`
 	Workspaces   []Workspace `json:"workspaces"`
@@ -329,6 +335,10 @@ func parseConfig(text, name string) (*Config, error) {
 	cfg := &Config{Checks: []Check{}, Workspaces: []Workspace{}}
 	if err := json.Unmarshal([]byte(text), cfg); err != nil {
 		return nil, &ConfigError{[]string{fmt.Sprintf("%s has the wrong shape: %v", name, err)}}
+	}
+	for i := range cfg.Workspaces {
+		w := &cfg.Workspaces[i]
+		w.declared, w.Declared = w.Declared, nil
 	}
 	var problems []string
 	unknown := slices.DeleteFunc(slices.Collect(maps.Keys(top)), func(key string) bool {
@@ -606,7 +616,11 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 				c.fingerprint(exec.Command("cargo", "-V"), where, quiet)}
 		}
 	}
-	for _, cmd := range c.Fingerprints {
+	for i, cmd := range c.Fingerprints {
+		if err := c.admitCommand(fmt.Sprintf("fingerprint/%d", i+1), dir, cmd); err != nil {
+			failure = err
+			break
+		}
 		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, c.fingerprint(shellCommand(cmd), where, env)})
 	}
 	if rust {
@@ -877,12 +891,17 @@ type stepList func() (*Config, string, error)
 func readOnce(repo, sha string) stepList {
 	var cfg *Config
 	source, err := "", error(nil)
-	read := sync.OnceFunc(func() { cfg, source, err = resolveConfig(repo, sha) })
+	read := sync.OnceFunc(func() {
+		cfg, source, err = resolveConfig(repo, sha)
+	})
 	return func() (*Config, string, error) { read(); return cfg, source, err }
 }
 
 // resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard check is given the row.
 func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error) {
+	return resolveConfigMode(repo, sha, false, budget...)
+}
+func resolveConfigMode(repo, sha string, historical bool, budget ...float64) (*Config, string, error) {
 	files, blobs, err := commitFiles(repo, sha, budget...)
 	if err != nil {
 		return nil, "", fmt.Errorf("could not list the commit's files: %v", err)
@@ -890,7 +909,7 @@ func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error)
 	if files[retiredConfig] {
 		return nil, "", &ConfigError{[]string{retiredMessage}}
 	}
-	text, label, found, err := discoverPlan(repo, files, blobs, budget...)
+	text, label, found, err := discoverPlan(repo, files, blobs, historical, budget...)
 	if err != nil {
 		return nil, "", &ConfigError{[]string{err.Error()}}
 	}
@@ -908,6 +927,8 @@ func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error)
 	if err != nil {
 		return nil, "", err
 	}
+	cfg.policyBlobs = blobs
+	cfg.qaPlan = text
 	cfg.repo, cfg.sha, cfg.deadline, cfg.committed = repo, sha, now()+stepTimeoutS, files
 	return cfg, "commit: " + label, nil
 }

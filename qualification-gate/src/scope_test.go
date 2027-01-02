@@ -313,11 +313,20 @@ func TestScopeSize(t *testing.T) {
 	// 1 January 2027: diagnostic requester labels and native process ancestry on Unix & Windows.
 	// Delivery V5 §5.2 adds 84 core lines for outbox connections and Windows process identity;
 	// request recovery retains its independent cap, like Suite QA below.
-	const limit = 19800 + 480 + 145 + 125 + 84
+	// 2 January 2027: desktop pair discovery, private outputs & explicit production selection.
+	// Restoring journal observations adds 42 call-site lines. Bound the writer separately.
+	// 0.6.48 adds executable journey admission, Rust workload policy, per-turn
+	// scheduling, stage observations & bounded dependency repair. Pin exact totals.
+	const limit = 22928
 	// Suite QA has a separately bounded owner for manifest/output validation
 	// and retired-pin detection. All other Gate source retains the old limit.
 	qa := map[string]bool{"suite_standard.go": true, "suite_pins.go": true, "suite_baseline.go": true}
 	files := sourceFiles(t)
+	const historyLimit = 596
+	if n := strings.Count(files["history.go"], "\n"); n > historyLimit {
+		t.Fatalf("history writer is %d lines, over its limit of %d", n, historyLimit)
+	}
+	delete(files, "history.go")
 	const completionLimit = 354
 	if n := strings.Count(files["completion_event.go"], "\n"); n > completionLimit {
 		t.Fatalf("completion outbox is %d lines, over its limit of %d", n, completionLimit)
@@ -332,7 +341,7 @@ func TestScopeSize(t *testing.T) {
 		qaLines += strings.Count(text, "\n")
 		delete(files, name)
 	}
-	const qaLimit = 490
+	const qaLimit = 558
 	if qaLines > qaLimit {
 		t.Fatalf("suite QA enforcement is %d lines, over its limit of %d", qaLines, qaLimit)
 	}

@@ -35,9 +35,9 @@ To pin a specific tag in place of `latest`:
 
 ## Keeping RightKit current
 
-An ordinary local `gate build` checks RightKit before it freezes the input tree. If dependencies are behind, Gate updates their declarations & native locks together, leaves the edits in the checkout for review & builds that new tree. Run `gate lock --rightkit --dry-run` to preview the changes or `gate lock --rightkit` to apply them without compiling.
+An ordinary local `gate build` refreshes compatible RightKit crate & npm pins and stale Cargo workspace lock versions before entering the compile queue. No separate refresh script is needed. Automatic updates stop at a breaking release boundary. If dependencies are behind, Gate updates their declarations & native locks together, leaves the edits in the checkout for review & builds that new tree. Run `gate lock --rightkit --dry-run` to preview the changes or `gate lock --rightkit` to apply them without compiling.
 
-`gate preflight`, explicit commits, packages, CI builds, `gate ci` & `gate remote` reject stale, withdrawn or unverified inputs without rewriting them. A failed check names the dependency & its file. A network failure or incompatible dependency stops the build. A preview of the step list with `gate preflight --dry-run` does not qualify anything. `gate stored` reports past results only.
+`gate preflight`, explicit commits, `--release`, packages, CI builds, `gate ci` & `gate remote` reject stale, withdrawn or unverified inputs without rewriting them. A failed check names the dependency & its file. A network failure or incompatible dependency stops the build. A preview of the step list with `gate preflight --dry-run` does not qualify anything. `gate stored` reports past results only.
 
 Gate compares Cargo, pnpm, SwiftPM, XcodeGen, Xcode, Go modules & pinned Go commands in `.gate.toml` against crates.io, npm, release tags & the Go module proxy. Gate queries registries in parallel under one ten-second deadline. When updating a package already named in an exact pnpm release-age exception, Gate adds only its verified version. It leaves trust policy, wildcard selectors & unrelated packages unchanged. The `pins` field in `--json` reports the observation separately from stored receipts. Its `registry_seconds` values show elapsed time to the last response from each source. These intervals overlap. Verified links & bootstrap dependencies inside RightKit appear as `producer_locked`. Independent patch tags stay within their release series. The retired npm publisher must be removed from active consumers.
 
@@ -50,7 +50,7 @@ Gate compares Cargo, pnpm, SwiftPM, XcodeGen, Xcode, Go modules & pinned Go comm
 
 ```sh
 gate preflight [repo] [--commit SHA] --workspace ID... [--dry-run] [--detach] [--json]
-gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
+gate build [repo] [--commit SHA] [--workspace ID...] [--release] [--to package] [--detach] [--json]
 gate ci [repo] [--commit SHA] --workspace ID... [--detach] [--json]
 gate remote [repo] [--commit SHA] [--detach] [--json]
 gate lock [repo] [--workspace ID]... [--offline] [--json]
@@ -71,8 +71,15 @@ The label gives the Codex thread or Claude Code session ID when available. Other
 recognized launcher names. It carries no authority to cancel a build. Older receipts show `unknown`. Gate never reads
 command arguments for attribution.
 
-`gate build` and `gate ci` build only the workspaces named with `--workspace`. Naming none builds nothing: the gate
-refuses and lists the repository's workspaces. There is no build-all; to build every workspace, name every one.
+On macOS & Windows, `gate build .` selects the sole paired desktop app's private QA entry.
+Naming the app with `--workspace ID` makes the same selection. Gate discovers the unpublished
+`<app>-dev` Cargo binary from its direct QA host & Tauri app dependencies. Keep custom
+sidecar, setup & input requirements. Omit duplicate dev selectors and standard build recipes.
+Use `gate build . --release` for the production entry. Desktop packaging requires
+`--release --to package` and the package workspace if ambiguous. Neither command publishes.
+Gate stores the effective workspace. Use that exact ID for `stored`, preflight & CI.
+Components, CLI builds & repositories without a unique desktop pair still require explicit
+workspace selection. Name each desired workspace. There is no build-all.
 
 Every crate of a Cargo workspace is its own gate workspace, named by its package (`gate build . --workspace rightkit-fs`).
 Its preflight format check is its own too (`fmt-<crate>`: `cargo fmt -p <crate> -- --check`), so a large

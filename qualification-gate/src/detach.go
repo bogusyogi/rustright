@@ -39,7 +39,7 @@ func watchStopSignals() {
 var routes = map[string]func([]string) int{
 	"preflight": stageRoute("preflight", []string{"commit", "workspace"}, []string{"dry-run", "json", "detach"}, " --workspace ID... [--dry-run]", cmdPreflight),
 	"check":     stageRoute("check", []string{"commit", "workspace"}, []string{"json", "detach"}, " --workspace ID...", cmdCheck),
-	"build":     stageRoute("build", []string{"commit", "workspace", "to"}, []string{"json", "detach"}, " --workspace ID... [--to package]", cmdBuild),
+	"build":     stageRoute("build", []string{"commit", "workspace", "to"}, []string{"json", "detach", "release"}, " [--workspace ID...] [--release] [--to package]", cmdBuild),
 	"ci":        stageRoute("ci", []string{"commit", "workspace"}, []string{"json", "detach"}, " --workspace ID...", func(a *parsed) int { return runCI(a, "ci") }),
 	"remote":    stageRoute("remote", []string{"commit"}, []string{"json", "detach"}, "", func(a *parsed) int { return runCI(a, "remote") }),
 }
@@ -54,6 +54,7 @@ func stageRoute(route string, values, flags []string, usage string, run func(*pa
 		if a.flag["detach"] {
 			return detachRun(route, a, args)
 		}
+		history = beginHistory(route, detachedID, a)
 		return run(a)
 	}
 }
@@ -113,6 +114,8 @@ func detachRun(route string, a *parsed, args []string) int {
 		return refused(a, err)
 	}
 	id := newID()
+	parentHistory := beginHistory(route, id, a)
+	defer parentHistory.close()
 	child := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--detach" })
 	child = either(len(child) == 0, nil, child)
 	if a.one("commit", "") == "" { // the run is of the files as they are now, not as they are when it starts
@@ -186,6 +189,7 @@ func recordEnd(id string, run M, state string, code int, why string) error {
 	if err := writeJSON(detachFile(id), rec); err != nil {
 		return err
 	}
+	history.terminal(id, state, code, rec)
 	// Receipt precedes event; a later observer can repair interrupted publication.
 	if err := repairCompletion(id, rec); err != nil {
 		eprint("gate: completion notification pending: " + err.Error())
@@ -233,6 +237,7 @@ func runDetachedPublishing(id string, publish func(string, any) error) (code int
 			code = exitFailed
 			fmt.Fprintf(os.Stderr, "the run stopped: %v\n", r)
 		}
+		defer func() { finishHistory(code) }()
 		if err := finishRun(id, runState(code), code, ""); err != nil {
 			eprint("gate: could not record the terminal receipt: " + err.Error())
 			if code == exitOK {

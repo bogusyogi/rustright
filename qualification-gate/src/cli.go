@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -17,7 +18,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.47"
+var version = "0.6.48"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -53,8 +54,8 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
                           Stage 1: every check, in this folder, which must be the commit; --dry-run prints the step list only
   gate check [repo] [--commit SHA] --workspace ID... [--detach] [--json]
                           Stage 1 and Class B lints/type checks for the named workspaces only; compiles no binary and stores no pass
-  gate build [repo] [--commit SHA] --workspace ID... [--to package] [--detach] [--json]
-                          Stages 1 to 3 for the named workspaces only (none named is refused; to build all, name all),
+  gate build [repo] [--commit SHA] [--workspace ID...] [--release] [--to package] [--detach] [--json]
+                          Stages 1 to 3. A sole paired desktop app defaults to its private entry. Use --release for production,
                           in the repository's main folder: no clone, no worktree. An edit does not stop it: it ends, names
                           the files that changed, and stores no pass
   gate campaign [repo] --commit SHA --workspace ID...
@@ -74,6 +75,7 @@ const usage = `gate: a small gate. Preflight first, then the compiles one worksp
   gate lock [repo] [--workspace ID]... [--offline] [--json]
                           refresh stale Cargo.lock files in the working tree (no compile)
   gate lock [repo] --rightkit [--dry-run] [--timeout S] [--json]
+  gate lock [repo] --rightkit --dry-run --repair-plan SHA --json
                           refresh RightKit requirements & locks before qualification; --dry-run previews changes
   gate standard [repo] [--commit SHA] [--write-ratchet]
                           run the app standard's rules on a repository; --commit SHA checks that commit instead of disk files; --write-ratchet records P7-P9 (not with --commit)
@@ -465,6 +467,9 @@ func storedReply(args []string, emit func(M)) int {
 	}
 	tree, _ := treeOf(repo, sha)
 	ids := a.val["workspace"]
+	// A named artifact lookup can attest a historic build without authorizing
+	// a new build, a package, or a repository-wide pass.
+	historical := to == "build" && len(ids) == 1 && ids[0] != "" && a.one("commit", "") == sha && len(sha) == 40
 	if err := storedSelectors(cfg, ids); err != nil {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
@@ -484,6 +489,14 @@ func storedReply(args []string, emit func(M)) int {
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
+	archive := historical && build != nil && str(build, "test_policy") == "" && str(build, "commit") == sha && str(build, "tree") == tree
+	if archive {
+		cfg, _, err = resolveConfigMode(repo, sha, true)
+		if err != nil {
+			eprint(err.Error())
+			return exitFailed
+		}
+	}
 	standard := storedStandardCheck(repo, sha, standardCommitReadOnly)
 	// Resolve the repository, configuration and receipt pair once. Check
 	// each selection against its own admitting preflight and test keys.
@@ -546,6 +559,12 @@ func storedReply(args []string, emit func(M)) int {
 				spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
 				continue
 			}
+			if !archive {
+				if err := cfg.admitWorkspaceTests(&ws, to, false); err != nil {
+					eprint(err.Error())
+					return nil, exitFailed
+				}
+			}
 			steps, err := workspacePlan(repo, sha, cfg, &ws, to, false)
 			if err != nil {
 				eprint("gate stored: " + err.Error())
@@ -591,11 +610,42 @@ func storedReply(args []string, emit func(M)) int {
 			}
 		}
 		out["workspaces"] = spaces
+		if !archive && to != "check" {
+			out["rust_tests"] = "not-run"
+			out["rust_migration"] = "open"
+			if len(required) == 0 && out["tests_status"] == "pass" {
+				out["tests_status"] = "not-required"
+			}
+		}
 		out["status"] = either(code == exitOK, "pass", "not-stored")
 		return out, code
 	}
+	if to != "check" {
+		for _, id := range ids {
+			if w := cfg.workspace(id); w != nil && cfg.privateEntry(w) {
+				testers, err := cfg.devTesters([]string{id})
+				if err != nil {
+					eprint("gate stored: " + err.Error())
+					return exitFailed
+				}
+				for _, tid := range testers {
+					proof, rc := verify(tid)
+					if rc != exitOK || proof["status"] != "pass" || proof["tests_status"] != "pass" || proof["build_status"] != "pass" || proof["class_a"] != "pass" {
+						eprint("gate stored: missing matching Go journey build and vet proof for " + tid)
+						return exitFailed
+					}
+				}
+			}
+		}
+	}
 	if len(ids) < 2 {
 		out, code := verify(a.one("workspace", ""))
+		if archive && code == exitOK && !receiptBackedArtifact(out, build, tests, ids[0], sha, tree) {
+			if err := cfg.admitWorkspaceTests(cfg.workspace(ids[0]), to, false); err != nil {
+				eprint("gate stored: no exact historical artifact proof: " + err.Error())
+				return exitFailed
+			}
+		}
 		emit(out)
 		return code
 	}
@@ -603,6 +653,35 @@ func storedReply(args []string, emit func(M)) int {
 	code := combineStored(out, ids, verify)
 	emit(out)
 	return code
+}
+
+// Require the original receipt chain and the same outputs that verify
+// just checked against the current artifact seals. No legacy cache-only proof.
+func receiptBackedArtifact(out, build, tests M, id, sha, tree string) bool {
+	for _, r := range []M{out, build, tests} {
+		if r["commit"] != sha || r["tree"] != tree || r["status"] != "pass" {
+			return false
+		}
+	}
+	if out["class_a"] != "pass" || out["build_status"] != "pass" || out["tests_status"] != "pass" ||
+		str(out, "build_digest") == "" || str(out, "test_digest") == "" || str(out, "preflight_digest") == "" ||
+		tests["build_digest"] != out["build_digest"] || build["preflight_digest"] != out["preflight_digest"] {
+		return false
+	}
+	space := resultWorkspace(build, id)
+	kept := objs(resultWorkspace(out, id)["stored"])
+	if space["status"] != "pass" || len(kept) == 0 {
+		return false
+	}
+	for _, k := range kept {
+		if !slices.ContainsFunc(objs(space["steps"]), func(step M) bool {
+			return step["status"] == "pass" && step["name"] == k["step"] && step["folder"] == k["folder"] &&
+				reflect.DeepEqual(step["sha256"], k["sha256"])
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 func combineStored(out M, ids []string, verify func(string) (M, int)) int {
@@ -765,6 +844,9 @@ func inspectSteps(a *parsed) int {
 		return exitUsage
 	}
 	list := func(in []string) []string { return append([]string{}, in...) }
+	if err := cfg.admitTestPolicy(a); err != nil {
+		return refused(a, err)
+	}
 	checks, workspaces := []M{}, []M{}
 	for _, c := range cfg.Checks {
 		checks = append(checks, M{"id": c.ID, "kind": c.Kind, "dir": c.Dir, "cmd": c.Cmd, "reads": list(c.Reads), "standard": c.Standard,
@@ -861,6 +943,7 @@ func cliMain(args []string) int {
 			defer func() { stagedJSON = nil }()
 		}
 		code, err := finishForeground(run(rest))
+		finishHistory(code)
 		if reply != nil {
 			if err != nil {
 				reply = M{"status": "refused", "error": "could not record the terminal receipt: " + err.Error()}

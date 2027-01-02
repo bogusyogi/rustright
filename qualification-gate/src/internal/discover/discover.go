@@ -52,20 +52,24 @@ type outCheck struct {
 }
 
 type outWS struct {
-	ID         string   `json:"id"`
-	Dir        string   `json:"dir"`
-	Kind       string   `json:"kind,omitempty"`
-	Toolchain  string   `json:"toolchain,omitempty"`
-	OnePass    bool     `json:"one_pass,omitempty"`
-	HostTarget bool     `json:"host_target,omitempty"`
-	TimeoutS   int      `json:"timeout_s,omitempty"`
-	Systems    []string `json:"systems,omitempty"`
-	Reads      []string `json:"reads"`
-	Setup      []any    `json:"setup,omitempty"`
-	B          []any    `json:"b,omitempty"`
-	Build      []any    `json:"build,omitempty"`
-	Package    []any    `json:"package,omitempty"`
-	Tests      []any    `json:"tests"`
+	Declared       []string `json:"declared_packages,omitempty"`
+	devOutputs     []string
+	DevEntry       string   `json:"dev_entry,omitempty"`
+	PrivateDesktop bool     `json:"private_desktop,omitempty"`
+	ID             string   `json:"id"`
+	Dir            string   `json:"dir"`
+	Kind           string   `json:"kind,omitempty"`
+	Toolchain      string   `json:"toolchain,omitempty"`
+	OnePass        bool     `json:"one_pass,omitempty"`
+	HostTarget     bool     `json:"host_target,omitempty"`
+	TimeoutS       int      `json:"timeout_s,omitempty"`
+	Systems        []string `json:"systems,omitempty"`
+	Reads          []string `json:"reads"`
+	Setup          []any    `json:"setup,omitempty"`
+	B              []any    `json:"b,omitempty"`
+	Build          []any    `json:"build,omitempty"`
+	Package        []any    `json:"package,omitempty"`
+	Tests          []any    `json:"tests"`
 }
 
 type outCI struct {
@@ -85,15 +89,16 @@ type document struct {
 }
 
 type finder struct {
-	tables map[string]map[string]any
-	files  map[string]bool
-	read   func(string) string
-	dirs   map[string]bool // every folder that holds a committed file
-	cfg    *gateConfig
-	used   map[string]bool
-	all    []string            // every committed file, sorted
-	names  map[string][]string // a crate's named files (named), once
-	apps   map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
+	historical bool
+	tables     map[string]map[string]any
+	files      map[string]bool
+	read       func(string) string
+	dirs       map[string]bool // every folder that holds a committed file
+	cfg        *gateConfig
+	used       map[string]bool
+	all        []string            // every committed file, sorted
+	names      map[string][]string // a crate's named files (named), once
+	apps       map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
 
 	installs []any // what the lints need installed first (lintChecks)
 	unread   error // a file that says what to build and could not be read: the repository is refused
@@ -102,6 +107,14 @@ type finder struct {
 // Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON. A commit with neither .gate.toml nor a native manifest
 // is not found: there is nothing to run. gate.json is retired and is refused by the callers.
 func Discover(files map[string]bool, read func(rel string) string) (planJSON, source string, found bool, err error) {
+	return discoverMode(files, read, false)
+}
+
+// DiscoverHistorical reconstructs old artifact keys only for stored evidence.
+func DiscoverHistorical(files map[string]bool, read func(rel string) string) (planJSON, source string, found bool, err error) {
+	return discoverMode(files, read, true)
+}
+func discoverMode(files map[string]bool, read func(rel string) string, historical bool) (planJSON, source string, found bool, err error) {
 	hasTOML := files[".gate.toml"]
 	source = "native-manifests"
 	var cfg *gateConfig
@@ -121,7 +134,7 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		texts[rel] = read(rel)
 		return texts[rel]
 	}
-	f := &finder{files: files, read: cached, cfg: cfg, dirs: map[string]bool{}, used: map[string]bool{}, all: sortedKeys(files),
+	f := &finder{historical: historical, files: files, read: cached, cfg: cfg, dirs: map[string]bool{}, used: map[string]bool{}, all: sortedKeys(files),
 		names: map[string][]string{}}
 	for name := range files {
 		for d := path.Dir(name); d != "."; d = path.Dir(d) {
@@ -308,6 +321,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 	}
 	autos := map[string]*auto{}
 	byDir := map[string]string{}
+	crateIDs := map[string]string{}
 	crates := map[string][]string{} // a Cargo workspace with no package of its own: the ids of its crates
 	for _, dir := range roots {
 		if id := cargoID(dir); f.excluded(dir, id) {
@@ -324,6 +338,7 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 			} else if byDir[dir] == "" {
 				crates[cargoID(dir)] = append(crates[cargoID(dir)], id)
 			}
+			crateIDs[crate[0]] = id
 			autos[id] = &auto{ws: outWS{ID: id, Dir: dir}, crate: crate[0]}
 		}
 	}
@@ -377,6 +392,27 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 		f.used[id] = true
 		autos[id] = &auto{ws: outWS{ID: id, Dir: path.Clean(over.dir), Kind: either(over.kind != "", over.kind, "cargo")}}
 	}
+
+	for _, dir := range sortedKeys(crateIDs) {
+		id := crateIDs[dir]
+		if !strings.HasSuffix(id, "-dev") {
+			continue
+		}
+		app, outputs, err := f.desktopEntry(dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		if app == "" {
+			continue
+		}
+		prod := autos[crateIDs[app]]
+		if prod == nil || prod.ws.DevEntry != "" || prod == autos[id] || !slices.Contains(outputs, "release/"+id+"{exe}") {
+			return nil, nil, fmt.Errorf("desktop entry %s needs a unique application and namesake binary", id)
+		}
+		prod.ws.DevEntry = id
+		autos[id].ws.PrivateDesktop = true
+		autos[id].ws.devOutputs = outputs
+	}
 	workspaces := []outWS{}
 	var checks []outCheck
 	lockOf, systemsOf := map[string][]string{}, map[string][]string{}
@@ -394,6 +430,11 @@ func (f *finder) build() ([]outWS, []outCheck, error) {
 			if !f.committed(path.Clean(r)) {
 				return nil, nil, fmt.Errorf("workspace %q: extra_reads names %q, which the commit does not have", id, r)
 			}
+		}
+		if a.ws.PrivateDesktop {
+			local := *over
+			local.tauriClear = true
+			over = &local
 		}
 		switch a.ws.Kind {
 		case "go", "node":

@@ -32,6 +32,7 @@ func resultDigest(rkey, tree, name string) string {
 
 // stageRun is what Stage 1 settles about a commit.
 type stageRun struct {
+	repairFiles      []M
 	updated          []string        // manifests and locks advanced before this snapshot
 	nodePackages     *nodePackageSet // manifest identities for this run's source tree
 	preflightReceipt string          // exact admitted bytes, kept with the build instead of the mutable latest slot
@@ -80,6 +81,16 @@ func openRun(a *parsed) (*stageRun, error) {
 		}
 		return nil, refusal{err.Error()}
 	}
+	history.snapshot(run, a.val["workspace"])
+	// Lock repair never qualifies a build. No build verb accepts --rightkit.
+	if !a.flag["rightkit"] {
+		span := history.stage("preflight", "", "", 0)
+		if err := run.cfg.admitTestPolicy(a); err != nil {
+			span.finish(M{"status": "refused"})
+			return nil, err
+		}
+		span.finish(M{"status": "pass"})
+	}
 	return run, nil
 }
 
@@ -94,17 +105,38 @@ func (r *stageRun) holdHistory() (err error) {
 
 // preflightPassed is a stored Stage 1 pass for this commit and tree that every check still stands on.
 func (r *stageRun) preflightPassed() bool {
-	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) || r.holdHistory() != nil { // machine checks are always asked anew
-		return false
+	reason := r.preflightDecision()
+	history.emit("gate.input.observed", time.Now(), M{"input_kind": "preflight_receipt", "reason": reason, "planned_cache_hit": reason == "hit"}, "")
+	return reason == "hit"
+}
+
+func (r *stageRun) preflightDecision() string {
+	if slices.ContainsFunc(r.cfg.Checks, func(c Check) bool { return c.ofTheMachine() && slices.Contains(r.asked, c.Workspace) }) {
+		return "machine_revalidation"
+	}
+	if r.holdHistory() != nil {
+		return "history_unavailable"
 	}
 	var doc M
-	if raw := readJSONInto(resultFile(r.rkey, r.tree, "preflight"), &doc); raw != nil && str(doc, "schema") == "rustright.preflight/1" && str(doc, "status") == "pass" && str(doc, "tree") == r.tree &&
-		str(doc, "commit") == r.sha &&
-		!slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }) && classAPassed(r.repo, r.sha, r.cfg, r.named, false) {
-		r.preflightDigest, r.preflightReceipt = sha256Hex(raw), string(raw)
-		return true
+	raw := readJSONInto(resultFile(r.rkey, r.tree, "preflight"), &doc)
+	switch {
+	case raw == nil:
+		return "record_missing_or_unreadable"
+	case str(doc, "schema") != "rustright.preflight/1":
+		return "schema_mismatch"
+	case str(doc, "status") != "pass":
+		return "record_not_pass"
+	case str(doc, "tree") != r.tree:
+		return "tree_mismatch"
+	case str(doc, "commit") != r.sha:
+		return "revision_mismatch"
+	case slices.ContainsFunc(r.named, func(id string) bool { return !slices.Contains(strs(doc["named"]), id) }):
+		return "scope_mismatch"
+	case !classAPassed(r.repo, r.sha, r.cfg, r.named, false):
+		return "checks_not_current"
 	}
-	return false
+	r.preflightDigest, r.preflightReceipt = sha256Hex(raw), string(raw)
+	return "hit"
 }
 
 // runWorkspace runs one workspace of the commit in this process, and answers with what it did. A fault in it is a
@@ -246,9 +278,14 @@ func cmdPreflight(a *parsed) int {
 
 // preflightInTurn runs the checks. They compile nothing and only read the checkout, so a preflight waits for
 // no build and for no preflight but one of the same commit, whose passes it then finds stored.
-func (r *stageRun) preflightInTurn(must bool) (bool, error) {
+func (r *stageRun) preflightInTurn(must bool) (passed bool, err error) {
+	span := history.stage("preflight", "", "", r.tries+1)
+	defer func() { span.finish(M{"status": either(passed, "pass", "fail")}) }()
 	if !r.admitPins() {
 		return false, nil
+	}
+	if must {
+		history.emit("gate.input.observed", time.Now(), M{"input_kind": "preflight_receipt", "reason": "forced", "planned_cache_hit": false}, "")
 	}
 	if !must && r.preflightPassed() {
 		return true, nil
@@ -293,7 +330,16 @@ func (r *stageRun) lockBuilds(selected []*Workspace) (func(), error) {
 // folders. A run waits for the one before it, and stops waiting when it is told to stop.
 func (r *stageRun) lockRepo(path, what string) (func(), error) {
 	lock := &OsLock{path: path}
-	if why := takeJobLock(lock, nil, what, 100*time.Millisecond, true); why != "" {
+	lane := "repository"
+	if filepath.Base(path) == "preflight.lock" {
+		lane = "preflight"
+	} else if filepath.Base(path) == "results.lock" {
+		lane = "results"
+	}
+	end := history.wait(lane, lock)
+	why := takeJobLock(lock, nil, what, 100*time.Millisecond, true)
+	end(why)
+	if why != "" {
 		return nil, refusal{why}
 	}
 	return lock.release, nil
@@ -522,7 +568,7 @@ func (r *stageRun) checkOnly(selected []*Workspace, say bool) (int, M) {
 	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.asked, " ")
 	for i, ws := range selected {
 		id := newID()
-		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": "b",
+		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "verified_tree": r.tree, "workspace": ws.ID, "to": "b",
 			"check_only": true, "no_cache": true, "steps_digest": stepDigest, "deadline": deadline, "may_move": false, "list": list, "named": named, "history": r.cfg.history, "class_a_ok": r.preflightDigest != ""}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
@@ -580,7 +626,7 @@ func (r *stageRun) checkOnly(selected []*Workspace, say bool) (int, M) {
 		"status": status, "edited": changed, "preflight_digest": r.preflightDigest, "workspaces": results}
 }
 
-// cmdBuild is `gate build [repo] [--commit SHA] --workspace ID... [--to package] [--json]`: Stages 1 to 3 here.
+// cmdBuild is `gate build [repo] [--commit SHA] [--workspace ID...] [--release] [--to package] [--json]`: Stages 1 to 3 here.
 // It exits 0 only when preflight.json, build.json and test.json all say pass.
 func cmdBuild(a *parsed) int {
 	run, err := beginRun(a)
@@ -590,6 +636,11 @@ func cmdBuild(a *parsed) int {
 	if err := notBuiltHere(run.repo, run.cfg.Workspaces...); err != nil {
 		return refused(a, err)
 	}
+	if a.flag["release"] || pinCI() {
+		if why := needsCommit(run.repo, run.sha, "a release or CI build"); why != "" {
+			return refused(a, refusal{why})
+		}
+	}
 	if a.one("to", "build") == "package" {
 		if why := needsCommit(run.repo, run.sha, "a package"); why != "" {
 			return refused(a, refusal{why})
@@ -597,7 +648,7 @@ func cmdBuild(a *parsed) int {
 	}
 	if liveBuild(a) {
 		probe := *run
-		selected, e := probe.selected(a.val["workspace"], false)
+		selected, e := probe.selectedBuild(a)
 		if e != nil {
 			return refused(a, e)
 		}
@@ -605,6 +656,14 @@ func cmdBuild(a *parsed) int {
 			var code int
 			if run, code = run.preparePins(a, 300); code != exitOK {
 				return code
+			}
+			fresh := *run
+			selected, e = fresh.selectedBuild(a)
+			if e != nil {
+				return refused(a, e)
+			}
+			if e = run.fetchMissing(selected); e != nil {
+				return refused(a, e)
 			}
 		}
 	}
@@ -629,7 +688,7 @@ func cmdBuild(a *parsed) int {
 func (run *stageRun) buildRequest(a *parsed) (int, M, *stageRun, bool) {
 	to := a.one("to", "build")
 	defer holdFolder("build", run.repo, run.sha).leave()
-	selected, err := run.selected(a.val["workspace"], false)
+	selected, err := run.selectedBuild(a)
 	if err != nil {
 		return refused(a, err), nil, run, false
 	}
@@ -684,7 +743,7 @@ func (run *stageRun) buildRequest(a *parsed) (int, M, *stageRun, bool) {
 		delete(a.val, "commit") // Gate's own, of a detached run
 		next, err := openRun(a)
 		if err == nil {
-			selected, err = next.selected(a.val["workspace"], false)
+			selected, err = next.selectedBuild(a)
 		}
 		if err != nil {
 			return refused(a, err), nil, run, false
@@ -777,6 +836,12 @@ func compileQueueWaits(queue string) bool {
 // the compile lane, then Stage 3 without it. The lane went back after each, and other apps compiled between the parts of one build
 // (Adrian, 22 December 2026). It writes build.json and test.json, and gives the exit code and the document it answers with.
 func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int, M) {
+	for _, ws := range selected {
+		if err := r.cfg.admitWorkspaceTests(ws, to, false); err != nil {
+			eprint(err.Error())
+			return exitFailed, M{"status": "refused", "reason": err.Error()}
+		}
+	}
 	resetBuildTimings()
 	var changed []string
 	r.began = either(r.began == 0, now(), r.began)
@@ -814,7 +879,7 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 	list, stepDigest, named := readOnce(r.repo, r.sha), r.cfg.digest(), strings.Join(r.asked, " ")
 	for i, ws := range selected {
 		id := newID()
-		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "workspace": ws.ID, "to": to,
+		job := M{"id": id, "repo": r.repo, "repo_key": r.rkey, "commit": r.sha, "verified_tree": r.tree, "workspace": ws.ID, "to": to,
 			"steps_digest": stepDigest, "deadline": deadline, "may_move": r.tries < 3, "list": list, "named": named, "history": r.cfg.history, "dirty_anchor": dirtyAnchor, "class_a_ok": r.preflightDigest != ""}
 		if held != nil {
 			_ = os.MkdirAll(p("jobs", id), 0o755)
@@ -1026,6 +1091,9 @@ func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int
 			if err = writeBytes(resultFile(r.rkey, r.tree, "build"), raw, fileDigest); err == nil {
 				test["build_digest"] = sha256Hex(raw)
 				err = writeBytes(resultFile(r.rkey, r.tree, "test"), encodeJSON(test), fileDigest)
+				if err == nil {
+					history.result(build, test)
+				}
 			}
 		}
 	}
@@ -1139,10 +1207,19 @@ func flagsOf(row M) (flags []string) {
 
 // inLine is how long this run has waited for the compile lane, and inLineSince when its present wait began (0: it does not wait).
 var inLine, inLineSince atomic.Int64
+var lineClock struct {
+	sync.Mutex
+	start time.Time
+}
 
 // inLineS is that wait in seconds, the present one with it.
 func inLineS() float64 {
-	since := inLineSince.Load() // read first: a wait that ends now is counted twice for a moment, and never missed
+	lineClock.Lock()
+	defer lineClock.Unlock()
+	if !lineClock.start.IsZero() {
+		return float64(inLine.Load())/1e9 + time.Since(lineClock.start).Seconds()
+	}
+	since := inLineSince.Load()
 	waited := float64(inLine.Load()) / 1e9
 	if since != 0 {
 		waited += time.Since(time.Unix(0, since)).Seconds()
@@ -1322,7 +1399,7 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 		}
 		spaces[ws.ID], all = space, all && ok
 	}
-	return M{"schema": "rustright.build/1", "run_id": newID(), "commit": r.sha, "tree": r.tree, "preflight_digest": r.preflightDigest,
+	return M{"schema": "rustright.build/1", "run_id": newID(), "test_policy": "workload-v1", "rust_tests": "not-run", "rust_migration": "open", "commit": r.sha, "tree": r.tree, "preflight_digest": r.preflightDigest,
 		"preflight_receipt": r.preflightReceipt, "status": either(all, "pass", "fail"), "workspaces": spaces}
 }
 
@@ -1344,7 +1421,7 @@ func (r *stageRun) testDoc(selected []*Workspace, results map[string]M) M {
 			outcomes = append(outcomes, M{"workspace": ws.ID, "name": name, "status": status, "seconds": seconds, "log": str(step, "log"), "key": str(step, "key")})
 		}
 	}
-	return M{"schema": testReceiptSchema, "commit": r.sha, "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
+	return M{"schema": testReceiptSchema, "commit": r.sha, "test_policy": "workload-v1", "rust_tests": "not-run", "rust_migration": "open", "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
 		"outcomes": outcomes, "counts": M{"pass": pass, "fail": len(outcomes) - pass, "total": len(outcomes)}}
 }
 
@@ -1361,7 +1438,11 @@ func runCI(a *parsed, route string) int {
 		}
 	}
 	defer holdFolder(route, run.repo, run.sha).leave()
-	selected, err := run.selected(a.val["workspace"], route == "remote") // remote takes no --workspace: CI runs every workspace
+	ids, err := run.cfg.withTesters(a.val["workspace"])
+	if err != nil {
+		return refused(a, err)
+	}
+	selected, err := run.selected(ids, route == "remote") // remote takes no --workspace: CI runs every workspace
 	if err != nil {
 		return refused(a, err)
 	}

@@ -25,9 +25,15 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	own := tomlText(f.read(path.Join(crate, "Cargo.toml")))
 	pkgSection, isPkg := section(own, "package")
 	name := either(isPkg, packageName(pkgSection), "")
+	if name != "" {
+		ws.Declared = []string{name}
+	}
 	hasLib := f.files[path.Join(crate, "src/lib.rs")] || strings.Contains(own, "[lib]")
 	if crate == dir && !isPkg { // steps .gate.toml gives a crate-less workspace's folder may compile any of its crates
 		for _, member := range f.packages(dir) {
+			if member[1] != "" {
+				ws.Declared = append(ws.Declared, member[1])
+			}
 			seen[member[0]], queue = true, append(queue, member[0])
 		}
 	}
@@ -172,7 +178,7 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 		return nil, nil, "", fmt.Errorf("workspace %s: release_app needs right-release.config.json or .mjs and a package.json pinning @rightkit/release 0.6.120 or later at or above it", ws.ID)
 	}
 	reads = collapse(append(append(append(reads, more...), packReads...), over.extraReads...))
-	ws.Reads, ws.OnePass, ws.HostTarget = reads, over.onePass, true
+	ws.Reads, ws.OnePass, ws.HostTarget = reads, over.onePass && f.historical, true
 	feat := either(over.features != "", " --features "+over.features, "")
 	targets := either(hasLib, "--lib --bins --tests", "--bins --tests")
 	wrap := func(cmds ...string) []any {
@@ -194,19 +200,33 @@ func (f *finder) cargoWorkspace(ws *outWS, over *wsConf, crate string) (fmtReads
 	if name != "" { // a virtual workspace's folder is no crate: only the steps .gate.toml names run there
 		sel := " -p " + name + feat
 		compile := either(len(app) > 0, nil, wrap("cargo build"+sel+" --locked --release")) // the app build compiles the crate itself
-		noRunCmd := "cargo test" + sel + " --locked --release --no-run" + either(harness, "", " "+targets)
-		b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(compile, app...)
-		tested := harness || over.onePass || f.hasTests(crate, own)
-		if over.onePass {
-			b = wrap(noRunCmd)
-		} else if !tested { // the build step compiles it, and there is nothing else to compile
-			b = wrap("cargo clippy" + sel + " --all-targets --no-deps --locked --release -- -D warnings")
+		// Only the generated compile produces these files. Explicit sidecar
+		// recipes supply their own outputs through stage below.
+		if ws.PrivateDesktop {
+			for i, raw := range compile {
+				step := raw.(outStep) // private entries always clear the Tauri bundle
+				step.Outputs = ws.devOutputs
+				compile[i] = step
+			}
 		}
-		if f.cfg.docTests && hasLib && !tested { // Gate runs a crate's doc tests as it builds its other tests (keepTestExes); with none, they are a step
-			b = append(b, wrap("cargo test"+sel+" --locked --release --doc")...)
-		}
-		if !harness && tested { // a harness is compiled here and run against the installed app elsewhere
-			tests = wrap("cargo test" + sel + " --locked --release --no-fail-fast " + targets)
+		if !f.historical {
+			b = wrap("cargo clippy" + sel + " --no-deps --locked --release -- -D warnings")
+			build = append(compile, app...)
+		} else {
+			noRunCmd := "cargo test" + sel + " --locked --release --no-run" + either(harness, "", " "+targets)
+			b, build = wrap("cargo clippy"+sel+" --all-targets --no-deps --locked --release -- -D warnings", noRunCmd), append(compile, app...)
+			tested := harness || over.onePass || f.hasTests(crate, own)
+			if over.onePass {
+				b = wrap(noRunCmd)
+			} else if !tested { // the build step compiles it, and there is nothing else to compile
+				b = wrap("cargo clippy" + sel + " --all-targets --no-deps --locked --release -- -D warnings")
+			}
+			if f.cfg.docTests && hasLib && !tested { // Gate runs a crate's doc tests as it builds its other tests (keepTestExes); with none, they are a step
+				b = append(b, wrap("cargo test"+sel+" --locked --release --doc")...)
+			}
+			if !harness && tested { // a harness is compiled here and run against the installed app elsewhere
+				tests = wrap("cargo test" + sel + " --locked --release --no-fail-fast " + targets)
+			}
 		}
 	}
 	ws.Setup, ws.B, ws.Build = stage(over, "setup", setup), stage(over, "b", b), stage(over, "build", build)

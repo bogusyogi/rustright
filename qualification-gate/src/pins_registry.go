@@ -9,6 +9,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -176,21 +177,58 @@ func registryBody(ctx context.Context, address, accept string) ([]byte, string) 
 	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "gate")
 	client := *http.DefaultClient
+	client.Timeout = 4 * time.Second
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for attempt := 0; ; attempt++ {
+		var retryAfter string
+		raw, why, transient := registryAttempt(&client, req, &retryAfter)
+		if !transient || attempt >= 2 || stopping.Load() {
+			return raw, why
+		}
+		delay := time.Duration(150<<attempt) * time.Millisecond
+		if retryAfter != "" {
+			seconds, e := strconv.ParseUint(retryAfter, 10, 31)
+			if e == nil {
+				delay = max(delay, time.Duration(seconds)*time.Second)
+			} else if date, e := http.ParseTime(retryAfter); e == nil {
+				delay = max(delay, time.Until(date))
+			} else {
+				return nil, why
+			}
+			if delay > 4*time.Second {
+				return nil, why
+			}
+		}
+		if ctx.Err() != nil {
+			return nil, why
+		}
+		history.emit("gate.input.observed", time.Now(), M{"input_kind": "registry_retry", "path_id": digestOf(address), "ordinal": attempt + 1, "reason": "transient", "wait_ms": delay.Milliseconds()}, "")
+		select {
+		case <-ctx.Done():
+			return nil, why
+		case <-time.After(delay):
+		}
+	}
+}
+func registryAttempt(client *http.Client, req *http.Request, retryAfter *string) ([]byte, string, bool) {
 	answer, err := client.Do(req)
 	if err != nil {
-		return nil, "registry did not answer"
+		return nil, "registry did not answer", req.Context().Err() == nil
 	}
 	defer answer.Body.Close()
 	if answer.StatusCode != http.StatusOK {
-		return nil, "registry did not return a successful response"
+		if answer.StatusCode == http.StatusNotFound {
+			return nil, "registry entry absent", false
+		}
+		*retryAfter = answer.Header.Get("Retry-After")
+		return nil, "registry did not return a successful response", slices.Contains([]int{408, 429, 500, 502, 503, 504}, answer.StatusCode)
 	}
 	const limit = 32 << 20
 	raw, err := io.ReadAll(io.LimitReader(answer.Body, limit+1))
 	if err != nil || len(raw) > limit {
-		return nil, "registry response was incomplete or too large"
+		return nil, "registry response was incomplete or too large", err != nil && req.Context().Err() == nil
 	}
-	return raw, ""
+	return raw, "", false
 }
 
 // Compare numeric identifiers without overflowing machine integers.

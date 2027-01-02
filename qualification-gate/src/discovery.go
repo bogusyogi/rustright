@@ -176,9 +176,13 @@ func (b *blobReader) close() {
 }
 
 // discoverPlan is the step list internal/discover makes from a commit's files, as JSON, and what it came from.
-func discoverPlan(repo string, files map[string]bool, blobs map[string]string, budget ...float64) (plan, source string, found bool, err error) {
+func discoverPlan(repo string, files map[string]bool, blobs map[string]string, historical bool, budget ...float64) (plan, source string, found bool, err error) {
 	reader := &blobReader{repo: repo, blobs: blobs, deadline: deadlineOf(budget)}
-	plan, source, found, err = discover.Discover(files, reader.read)
+	resolve := discover.Discover
+	if historical {
+		resolve = discover.DiscoverHistorical
+	}
+	plan, source, found, err = resolve(files, reader.read)
 	reader.close()
 	if err == nil && reader.err != nil {
 		err = fmt.Errorf("could not read the commit's files: %v", reader.err)

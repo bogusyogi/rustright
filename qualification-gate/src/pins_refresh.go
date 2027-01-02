@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,18 +10,41 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Pin preparation is an authoring step. Never write a checkout after it
 // enters qualification, or substitute a newer tree for a requested commit.
 func liveBuild(a *parsed) bool {
-	return a.one("to", "build") == "build" && (a.one("commit", "") == "" || pinned) &&
-		os.Getenv("GITHUB_ACTIONS") != "true" && !slices.Contains([]string{"true", "1", "yes"}, strings.ToLower(os.Getenv("CI")))
+	return !a.flag["release"] && a.one("to", "build") == "build" && (a.one("commit", "") == "" || pinned) &&
+		!pinCI()
 }
 
+func pinCI() bool {
+	for _, k := range []string{"GITHUB_ACTIONS", "CI"} {
+		if !slices.Contains([]string{"", "false", "no", "0"}, strings.ToLower(strings.TrimSpace(os.Getenv(k)))) {
+			return true
+		}
+	}
+	return false
+}
+
+// A repair proposal can describe changes to the exact head. It never
+// applies them, admits a build, or grants manual upgrade privileges.
+func repairProposal(a *parsed) bool {
+	return a.flag["rightkit"] && a.flag["dry-run"] && a.flag["json"] && a.one("repair-plan", "") != ""
+}
+func mechanicalBuild(a *parsed) bool { return repairProposal(a) || liveBuild(a) && !a.flag["rightkit"] }
+
 func lockRightKit(a *parsed, seconds int) int {
+	if pinCI() && !a.flag["dry-run"] {
+		return refused(a, refusal{"CI requires committed dependencies"})
+	}
 	if a.flag["offline"] || len(a.val["workspace"]) != 0 {
 		return refused(a, refusal{"gate lock --rightkit checks one entire consumer online, including its shared locks"})
+	}
+	if repairProposal(a) {
+		a.val["commit"] = []string{a.one("repair-plan", "")}
 	}
 	r, err := beginRun(a)
 	if err != nil {
@@ -29,9 +53,22 @@ func lockRightKit(a *parsed, seconds int) int {
 	if err = notBuiltHere(r.repo); err != nil {
 		return refused(a, err)
 	}
+	if repairProposal(a) {
+		head, e := gitLine(r.repo, "rev-parse", "HEAD")
+		if e != nil || head != r.sha || r.sha != a.one("repair-plan", "") || folderProblem(r.repo, r.sha) != "" {
+			return refused(a, refusal{"repair plan requires the exact clean checked-out commit"})
+		}
+	}
 	next, code := r.preparePins(a, seconds)
 	if code != exitOK {
 		return code
+	}
+	if repairProposal(a) {
+		if folderProblem(r.repo, r.sha) != "" {
+			return refused(a, refusal{"checkout changed during planning"})
+		}
+		printJSON(M{"schema": "gate.repair/1", "commit": r.sha, "tree": r.tree, "files": next.repairFiles, "status": "proposed"})
+		return exitOK
 	}
 	if a.flag["dry-run"] {
 		a.show(M{"status": "pass", "commit": r.sha, "tree": r.tree, "pins": r.pins, "dry_run": true, "would_update": next.updated}, func(M) {
@@ -55,12 +92,28 @@ func lockRightKit(a *parsed, seconds int) int {
 }
 
 func (r *stageRun) preparePins(a *parsed, seconds int) (*stageRun, int) {
+	started := time.Now()
 	deadline := now() + float64(seconds)
+	mechanical := mechanicalBuild(a) && r.hasMechanical()
+	verdict := "failed"
 	var next *stageRun
+	defer func() {
+		if next == nil {
+			next = r
+		}
+		if verdict == "failed" && history != nil {
+			history.mu.Lock()
+			history.repairFailed = true
+			history.mu.Unlock()
+			recordPinRows(r, "refused")
+		}
+		history.interval("repair", "development", started, time.Now(), M{"status": verdict, "input_count": len(next.updated)})
+	}()
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
 		r.pins = observePins(r.repo, r.sha)
-		if r.pins["status"] == "current" && len(objs(r.pins["age_updates"])) == 0 {
+		if !mechanical && r.pins["status"] == "current" && len(objs(r.pins["age_updates"])) == 0 {
+			verdict = "current"
 			return r, exitOK
 		}
 		next, err = r.refreshPins(a, deadline)
@@ -69,14 +122,18 @@ func (r *stageRun) preparePins(a *parsed, seconds int) (*stageRun, int) {
 		}
 	}
 	if err != nil {
-		r.preflight = M{"status": "fail", "repo": r.repo, "tree": r.tree, "commit": r.sha, "error": "RightKit refresh: " + err.Error()}
+		r.preflight = M{"status": "fail", "repo": r.repo, "tree": r.tree, "commit": r.sha, "error": "Development repair: " + err.Error()}
 		if lines := pinLines(r.pins); len(lines) > 0 {
 			eprint(strings.Join(lines, "\n"))
 		}
 		return r, r.reportPreflight(a)
 	}
-	if !a.flag["dry-run"] {
-		eprint("RightKit updated before qualification: " + strings.Join(next.updated, ", "))
+	verdict = "current"
+	if len(next.updated) > 0 {
+		verdict = "refreshed"
+	}
+	if !a.flag["dry-run"] && len(next.updated) > 0 {
+		eprint("Gate repaired before qualification: " + strings.Join(next.updated, ", "))
 	}
 	return next, exitOK
 }
@@ -103,9 +160,7 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 		return nil, fmt.Errorf("another dependency refresh is active in this repository")
 	}
 	defer lock.release()
-	if runs, _ := runsIn(r.repo); len(runs) != 0 {
-		return nil, fmt.Errorf("another run is using this checkout")
-	}
+
 	if why := folderProblem(r.repo, r.sha); why != "" {
 		return nil, fmt.Errorf("%s", why)
 	}
@@ -119,8 +174,17 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 		case "current":
 			continue
 		case "retired":
-			return nil, fmt.Errorf("%s: %s", str(row, "lock"), str(row, "reason"))
+			return nil, fmt.Errorf("%s: %s: %s", str(row, "lock"), str(row, "name"), str(row, "reason"))
+		case "local-drift":
+			plan.locks[str(row, "lock")] = true
+			continue
 		case "behind", "withdrawn":
+			if (!a.flag["rightkit"] || repairProposal(a)) && (row["kind"] == "crate" || row["kind"] == "npm") {
+				old, v := str(row, "locked"), str(row, "latest")
+				if !sameLine(old, v) || verOrder(v, old) <= 0 || strings.Contains(strings.SplitN(v, "+", 2)[0], "-") {
+					return nil, fmt.Errorf("%s: %s %s -> %s needs an explicit compatible dependency decision (%s)", str(row, "lock"), str(row, "name"), old, v, str(row, "status"))
+				}
+			}
 			if str(row, "latest") != "" {
 				file := str(row, "lock")
 				plan.rows[file] = append(plan.rows[file], row)
@@ -158,6 +222,14 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 	if err := plan.resolve(!a.flag["dry-run"]); err != nil {
 		return nil, err
 	}
+	if mechanicalBuild(a) && r.hasMechanical() {
+		if err := plan.mechanical(); err != nil {
+			return nil, err
+		}
+		if len(plan.after) == 0 && r.pins["status"] == "current" {
+			return r, nil
+		}
+	}
 	if now() >= deadline || stopping.Load() {
 		return nil, fmt.Errorf("stopped before the checkout changed")
 	}
@@ -180,6 +252,21 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 			return nil, fmt.Errorf("%s", why)
 		}
 		r.updated = slices.Sorted(maps.Keys(plan.after))
+		if repairProposal(a) {
+			size := 0
+			for _, file := range r.updated {
+				raw := []byte(plan.after[file])
+				size += len(raw)
+				if !files[file] || len(r.updated) > 64 || size > 4<<20 {
+					return nil, fmt.Errorf("repair outside existing-file or size limit: %s", file)
+				}
+				reason := repairReason(file)
+				if reason == "" {
+					reason = "dependency_refresh"
+				}
+				r.repairFiles = append(r.repairFiles, M{"path": file, "reason": reason, "before": sha256Hex([]byte(plan.before[file])), "after": sha256Hex(raw), "contents": base64.StdEncoding.EncodeToString(raw)})
+			}
+		}
 		return r, nil
 	}
 	return plan.apply(a)
@@ -341,5 +428,6 @@ func (u *pinPlan) apply(a *parsed) (next *stageRun, err error) {
 		return nil, fmt.Errorf("could not confirm current pins in the updated tree: %s", strings.Join(pinLines(next.pins), "\n"))
 	}
 	next.updated = changed
+	u.recordRefresh(changed)
 	return next, nil
 }

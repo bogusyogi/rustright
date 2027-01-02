@@ -1,4 +1,4 @@
-//go:build gate_hosted
+//go:build gate_hosted || gate_local
 
 // simple-gate orders, caches and reports repository steps and brokers one build per workspace. The same executable is also Stage 1's rustc tripwire.
 package main

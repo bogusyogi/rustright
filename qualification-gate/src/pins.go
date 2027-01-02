@@ -33,7 +33,7 @@ func observePins(repo, sha string) (doc M) {
 			doc = M{"status": "not-checked", "reason": "pin discovery did not complete", "pins": []M{}}
 		}
 	}()
-	return checkPins(repo, sha)
+	return inspectPins(repo, sha, true)
 }
 
 func (r *stageRun) admitPins() bool {
@@ -46,22 +46,35 @@ func (r *stageRun) admitPins() bool {
 	if r.pins["status"] == "current" {
 		return true
 	}
-	why := "RightKit pins are stale or unverified. Run gate lock --rightkit in the consumer, resolve any reported conflicts & retry."
+	why := "Dependency inputs are stale or unverified. Resolve the reported conflict in a development checkout and commit corrected inputs before qualification."
 	r.preflight = M{"repo": r.repo, "commit": r.sha, "tree": r.tree, "status": "fail", "error": why}
 	return false
 }
 
 func checkPins(repo, sha string, staged ...map[string]string) M {
+	return inspectPins(repo, sha, false, staged...)
+}
+
+func inspectPins(repo, sha string, advisory bool, staged ...map[string]string) M {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), pinsWait)
 	defer cancel()
 	deadline := now() + pinsWait.Seconds()
-	unknown := func(why string) M {
+	var queries time.Time
+	discovery := "incomplete"
+	occurrence := started.UTC().Format("20060102T150405.000000000Z")
+	defer func() {
+		if queries.IsZero() {
+			history.interval("pin_discovery", "pins", started, time.Now(), M{"occurrence": occurrence, "status": discovery, "timed_out": ctx.Err() == context.DeadlineExceeded})
+		}
+	}()
+	unknown := func(code, why string) M {
+		discovery = code
 		return M{"status": "not-checked", "reason": why, "pins": []M{}}
 	}
 	files, blobs, err := commitFiles(repo, sha, deadline)
 	if err != nil {
-		return unknown("cannot list the commit's dependency files")
+		return unknown("list_failed", "cannot list the commit's dependency files")
 	}
 	reader := &blobReader{repo: repo, blobs: blobs, deadline: deadline}
 	read := func(file string) string {
@@ -79,9 +92,11 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 	include, err := discover.DependencyScope(cfg)
 	if err != nil {
 		reader.close()
-		return unknown("could not establish dependency discovery scope")
+		return unknown("scope_failed", "could not establish dependency discovery scope")
 	}
 	var pins []pin
+	local := localCargo{map[string]map[string]any{}, map[string]string{}}
+	external := map[string]string{}
 	ageRules := map[string]string{}
 	for file := range blobs {
 		if !include(file) {
@@ -91,9 +106,15 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 		case "Cargo.toml", "package.json", "pnpm-workspace.yaml", "Package.swift", "project.pbxproj", "Cargo.lock", "pnpm-lock.yaml", "Package.resolved", "go.mod", ".gate.toml", "project.yml", "project.yaml":
 			if ctx.Err() != nil || stopping.Load() || reader.err != nil {
 				reader.close()
-				return unknown("dependency discovery was interrupted")
+				return unknown("interrupted", "dependency discovery was interrupted")
 			}
 			text := read(file)
+			if advisory && (path.Base(file) == "Cargo.lock" || path.Base(file) == "pnpm-lock.yaml") {
+				external[file] = text
+			}
+			if path.Base(file) == "Cargo.toml" || path.Base(file) == "Cargo.lock" {
+				local.add(file, text)
+			}
 			if path.Base(file) == "pnpm-workspace.yaml" && strings.Contains(text, "minimumReleaseAgeExclude") {
 				ageRules[path.Join(path.Dir(file), "pnpm-lock.yaml")] = text
 			}
@@ -102,6 +123,10 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 			}
 		}
 	}
+	if len(external) > 0 {
+		defer externalWarnings(external)
+	}
+	drift := local.drift()
 	var producers []M
 	if len(pins) > 0 && files["Cargo.toml"] && files["pnpm-workspace.yaml"] && files["package.json"] {
 		owned := producerPins(repo, files, read)
@@ -116,11 +141,12 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 	}
 	reader.close()
 	if reader.err != nil || ctx.Err() != nil || stopping.Load() {
-		return unknown("could not finish reading dependency files")
+		return unknown("read_incomplete", "could not finish reading dependency files")
 	}
 	// Producer-owned pins have been accounted for. There is nothing to ask
 	// a registry when no consumer pins remain.
-	if len(pins) == 0 {
+	if len(pins) == 0 && len(drift) == 0 {
+		discovery = "no_consumer_pins"
 		counts := M{}
 		doc := M{"status": "current", "counts": counts, "pins": []M{}, "seconds": time.Since(started).Seconds(),
 			"discovery_seconds": time.Since(started).Seconds(), "registry_seconds": map[string]float64{}}
@@ -145,11 +171,6 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 	}
 	// Launch the public sources together. A large Cargo lock must not
 	// consume the deadline before the Go proxy or Git tag query even starts.
-	type request struct {
-		published
-		source   string
-		finished float64
-	}
 	// Abbreviated npm metadata omits publication times. Only ask for the
 	// full document if a workspace has a matching, incomplete exact selector.
 	dates := map[string]bool{}
@@ -158,7 +179,7 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 			dates[one.name] = true
 		}
 	}
-	answers := map[string]*request{}
+	answers := map[string]*pinRequest{}
 	queues := map[string]chan pin{}
 	for _, one := range pins {
 		if one.retired() || one.version == "" || one.source != "" && one.registryKind() != "swift" || answers[key(one)] != nil {
@@ -168,7 +189,7 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 		if source == "tool" {
 			source = "go"
 		}
-		answers[key(one)] = &request{published: published{why: "not reached before the deadline"}, source: source}
+		answers[key(one)] = &pinRequest{published: published{why: "not reached before the deadline"}, source: source}
 		if queues[source] == nil {
 			queues[source] = make(chan pin, len(pins))
 		}
@@ -190,7 +211,7 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 		}()
 	}
 	var all sync.WaitGroup
-	queries := time.Now()
+	queries = time.Now()
 	for _, pending := range queues {
 		close(pending)
 		for range min(12, len(pending)) {
@@ -200,13 +221,22 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 						return
 					}
 					result := answers[key(one)]
+					result.began = time.Now()
 					result.published = askRegistry(ctx, one, dates[one.name])
-					result.finished = time.Since(queries).Seconds()
+					result.ended = time.Now()
+					result.finished = result.ended.Sub(queries).Seconds()
 				}
 			})
 		}
 	}
 	all.Wait()
+	end := time.Now()
+	if history != nil {
+		stop := ctx.Err()
+		limit, _ := ctx.Deadline()
+		history.interval("pin_discovery", "pins", started, queries, M{"occurrence": occurrence, "status": "complete", "input_count": len(pins), "timed_out": !queries.Before(limit)})
+		history.pinRegistry(occurrence, queries, end, answers, stop)
+	}
 	// Per-source wall times overlap. A timeout is never a valid answer.
 	registrySeconds := map[string]float64{}
 	for _, q := range answers {
@@ -215,7 +245,11 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 		}
 	}
 	var ages []M
-	rows, counts, status := []M{}, M{}, "current"
+	rows, counts, status := drift, M{}, "current"
+	if len(drift) > 0 {
+		counts["local-drift"] = len(drift)
+		status = "stale"
+	}
 	for _, one := range pins {
 		says := published{}
 		if known := answers[key(one)]; known != nil {
@@ -277,6 +311,8 @@ func pinLines(doc M) (lines []string) {
 				continue
 			case "retired", "other-source":
 				line += " — " + str(row, "reason")
+			case "local-drift":
+				line += " differs from its local manifest"
 			case "withdrawn":
 				line += " was WITHDRAWN"
 			case "different":
@@ -296,7 +332,7 @@ func pinLines(doc M) (lines []string) {
 		}
 	}
 	if len(lines) > 0 {
-		lines = append([]string{fmt.Sprintf("Blocked: %d of %d RightKit pins need updates", len(lines), len(rows))}, lines...)
+		lines = append([]string{fmt.Sprintf("Blocked: %d of %d dependency pins need updates", len(lines), len(rows))}, lines...)
 	}
 	if len(unasked) > 0 {
 		lines = append(lines, fmt.Sprintf("NOT checked: %d of %d RightKit packages", len(unasked), len(rows)))
@@ -306,4 +342,62 @@ func pinLines(doc M) (lines []string) {
 		lines = []string{fmt.Sprintf("All %d RightKit pins match their sources", len(rows))}
 	}
 	return lines
+}
+
+type pinRequest struct {
+	published
+	source       string
+	began, ended time.Time
+	finished     float64
+}
+
+// Each source shares the same query start and deadline. Count unique lookups,
+// including never-started work, separately from rows in the lockfiles.
+func (h *historyWriter) pinRegistry(occurrence string, start, end time.Time, answers map[string]*pinRequest, stop error) {
+	type stats struct {
+		completed, failed, unrun int
+		last                     time.Time
+	}
+	counts := map[string]*stats{}
+	for _, q := range answers {
+		role := q.source
+		switch role {
+		case "crate", "npm", "swift", "go":
+		default:
+			role = "other"
+		}
+		if counts[role] == nil {
+			counts[role] = &stats{}
+		}
+		n := counts[role]
+		if q.began.IsZero() {
+			n.unrun++
+			continue
+		}
+		if q.ended.After(n.last) {
+			n.last = q.ended
+		}
+		if q.why != "" {
+			n.failed++
+		} else {
+			n.completed++
+		}
+	}
+	if len(counts) == 0 {
+		h.interval("pin_registry", "none", start, end, M{"occurrence": occurrence, "input_count": 0, "status": "skipped"})
+		return
+	}
+	for source, n := range counts {
+		until := n.last
+		if n.unrun > 0 {
+			until = end
+		}
+		data := M{"occurrence": occurrence, "input_count": n.completed + n.failed + n.unrun, "completed": n.completed, "failed": n.failed, "unrun": n.unrun}
+		if n.unrun+n.failed > 0 && stop == context.DeadlineExceeded {
+			data["reason"] = "shared_deadline"
+		} else if n.unrun+n.failed > 0 && stop == context.Canceled {
+			data["reason"] = "shared_cancelled"
+		}
+		h.interval("pin_registry", source, start, until, data)
+	}
 }

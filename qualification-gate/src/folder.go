@@ -184,6 +184,9 @@ var held *folderHold
 // holdFolder begins this run's claim on a checkout. Nothing is held yet: enter does that.
 func holdFolder(route, root, sha string) *folderHold {
 	id := either(detachedID != "", detachedID, newID())
+	if history != nil {
+		id = history.native
+	}
 	held = &folderHold{lock: &OsLock{path: p("running", id+".lock")},
 		rec: M{"run_id": id, "requester": requester(), "route": route, "commit": sha, "folder": realPath(root), "pid": os.Getpid(), "pid_start": leaderStart(os.Getpid())}}
 	stepsFile = stepsOf(id)
@@ -207,6 +210,7 @@ func (h *folderHold) enter() string {
 		h.leave()
 		return "could not record the run: " + err.Error()
 	}
+	history.admit()
 	return ""
 }
 
@@ -225,6 +229,7 @@ func (h *folderHold) leave() {
 
 // Refuse duplicate requests across checkouts by workspace, or by commit for remote.
 func (h *folderHold) claimBuild(rkey string, selected []*Workspace) (release func(), err error) {
+	history.selection(selected)
 	liveRuns("asked")                               // what dead runs left is ended first: it can take longer than others wait for the lock below
 	one := &OsLock{path: p("asked", "asking.lock")} // two that ask at the same moment are looked at one after the other
 	if !acquireSoon(one) {

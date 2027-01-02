@@ -41,8 +41,21 @@ func cachePath(k string) string { return p("cache", k[:2], k+".json") }
 func stepIdent(rkey, wsID, step string) string { return rkey + "/" + wsID + "/" + step }
 
 func cacheGet(k string, accepts ...func(M) bool) bool {
-	record := readJSON(cachePath(k))
-	return str(record, "key") == k && str(record, "status") == "pass" && (len(accepts) == 0 || accepts[0](record))
+	return cacheRecordDecision(readJSON(cachePath(k)), k, accepts...) == "hit"
+}
+
+func cacheRecordDecision(record M, key string, accepts ...func(M) bool) string {
+	switch {
+	case record == nil:
+		return "record_missing_or_unreadable"
+	case str(record, "key") != key:
+		return "key_mismatch"
+	case str(record, "status") != "pass":
+		return "record_not_pass"
+	case len(accepts) > 0 && !accepts[0](record):
+		return "revision_mismatch"
+	}
+	return "hit"
 }
 
 // cachePut records that a step passed for this key: the next run of the same inputs is not run again.

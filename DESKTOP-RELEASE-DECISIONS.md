@@ -1,9 +1,16 @@
 # Desktop release decisions
 
+Owner-authorized local iteration (2 January 2027) may build the committed
+Gate with tools/build-local.py and a distinct development version. Verify
+the source stamp, sign on each host, verify publisher and digest, drain
+Gate, then use version --install-bin and check default selection. Keep the
+published installation separate. Real app builds qualify this iteration.
+Hosted qualification still governs public releases. No local Gate test suite.
+
 This is the local operating contract for RustRight agents. It records required behavior. Verify implementation against real targets before claiming qualification. Owner source [OD-05, OD-10 & OD-18](https://github.com/bogusyogi/orthic/blob/9bea8ba99760b4058928c607274fd7f4c16c84aa/OWNER-DECISIONS.md#L49), [E2E standard D1–D11](https://github.com/bogusyogi/rightkit/blob/main/docs/E2E-TESTING-STANDARD.md) & [control ADR](https://github.com/bogusyogi/rightkit/blob/main/docs/design/ADR-0005-one-control-service-in-every-app.md).
 
-Gate itself is CI-only (31 December 2026). Locally use compile-free preflight,
-`gate remote` & evidence verification. Never build, test, benchmark or replay
+For public release Gate is CI-only. Outside authorized iteration use compile-free preflight,
+`gate remote` & evidence verification. Outside that exception never build, test, benchmark or replay
 Gate locally. Linux builds all targets. GitHub-hosted Linux, macOS & Windows
 test with fixtures. Signing uses the attested CI products.
 
@@ -15,7 +22,7 @@ Keep a single Go Gate. Return the selected build and its verified inputs, exact 
 
 Adrian set a new desktop QA architecture on 21 December 2026. The authority is RightKit [`docs/design/SUITE-QA-ARCHITECTURE.md`](https://github.com/bogusyogi/rightkit/blob/main/docs/design/SUITE-QA-ARCHITECTURE.md), recorded as the OD-10 amendment in [`OWNER-DECISIONS.md`](https://github.com/bogusyogi/orthic/blob/master/OWNER-DECISIONS.md). It takes effect per app once the HeardRight pilot validates it. Until an app migrates, the sections below still govern that app.
 
-- Gate stays a build tool. It builds the shipped app and the thin `<app>-dev` entry point from one compile, proves the dev build recompiles no unchanged product crate & stores both hashes. It never admits, runs or judges QA.
+- Updated 2 January 2027. Gate selects one entry per desktop build. Default to the private `<app>-dev` entry. Select production with `--release`. Preserve separate artifact identities & reuse unchanged dependencies. Gate never admits, runs or judges QA.
 - The shipped app carries no QA code. An agent tests the dev entry point through `right-ctl` & judges the result. The app never grades itself.
 - QA & publication are independent. For a migrated app this replaces "Use the same production binary for personal use & background QA", the automatic PASS a publish needs & "Owner approval of each exact runner" below. Publication keeps Adrian's explicit approval & every signing, provenance & integrity check.
 - Production signing, notarization & every upload route refuse a build that contains the QA entry point.
@@ -56,6 +63,43 @@ Turn every failure into a regression assertion. Keep frozen suites immutable. Re
 - One build of a kind at a time: a `gate build` or `gate ci` is refused with `same-build:` when another run of the same command, queued or running, has one of its workspaces of that repository, in any folder and of any commit. The owner waits for that run or stops it with `gate cancel <run_id>`, which also stops one that waits in line. Preflights are never refused. A `gate remote` compiles nothing here and is refused only while another one of the same commit is going, so the tips of several branches go to CI side by side.
 - A compile runs at normal priority. Lowered priority was tried on 22 December 2026 and removed: on the busy Dell a below-normal process had not finished `whoami` after 15 seconds, so any other load, such as another app's tests, would have stopped the compile everyone waits for.
 - On the Mac and Linux, Rust and web tests run at a lower priority, so they do not fight a compile for the processor (Adrian, 23 December 2026). On Windows they run at normal priority: it gives a lower one no time while a compile wants every core, and on the busy Dell a test step of a few milliseconds was stopped at its 15 s limit (24 December 2026). Go's tests are left out: they may start builds, and what those compile would be lowered with them.
-- Rust tests are compiled after everything an app needs, one such compile at a time, at the back of the machine's line. An app's build waits for one of them at most. A compile of tests that has let others go first for 30 minutes takes its run's own place.
+- [Rust test admission](docs/rust-test-policy.md) applies to all existing & new Rust tests before any build. Only owner-approved Rust tests are compiled after everything an app needs, one such compile at a time, at the back of the machine's line. An app's build waits for one of them at most. A compile of tests that has let others go first for 30 minutes takes its run's own place.
 - A build of Go alone waits for no Rust build of its repository. Two builds of the same Go workspace wait for each other: they share its outputs folder.
 - A stored compile counts only while its test programs exist; when they are gone it is compiled again.
+
+### Local iteration telemetry
+
+Use observed_utc and monotonic_ns within one clock_domain. A gate.wait.open
+and gate.wait.close with acquired=true pair with a gate.input.observed of
+input_kind lane_release by occurrence. A declared_package input uses role
+for the Cargo package name and input_count for declarations in that workspace.
+Use selection and workspace_count for request and effective workspace rows.
+Command inputs pair by command_id and event start/end under stage_id. Count
+shared commands once. Command elapsed time nests inside the logical stage.
+Cargo artifact occurrences take precedence over text lines. Missing values
+are unknown. A cached stage did not itself run a compiler.
+
+### Local recovery and work budgets
+
+A tripwire-guarded Go test or vet step receives a fresh private Cargo
+intermediate directory. Its product paths stay unchanged. On failure
+`cargo_recovery.status=isolated` leaves any older shared marker untouched.
+Other failures request conservative recovery. Interrupted compiles still
+require the shared fingerprint sweep under the sole compile lease.
+
+Join `command_budget` to the logical step by stage_id. Its started_at is
+the budget decision, role is request or workspace, reported_ms is the cap
+offered to the selected handler and work_ms is request work already charged.
+A delegated step can reuse a shared command. Count real process launches from
+command events only. Queue credit ends at acquisition, before reaping.
+The 590 second work budget and workspace caps still apply.
+
+### Development dependency preparation
+
+An implicit local development build prepares dependencies before the compile lane.
+Stage compatible RightKit crate & npm changes and local Cargo lock drift together.
+Recheck the resolved graph before replacement and again on the effective tree.
+Explicit commits, CI, --release and packages must use committed inputs unchanged.
+Keep existing cache keys. Record dependency_file events with path identity &
+before/after hashes and dependency_change events with cause, hashed package identity,
+old version (basis) & new version (step) where available. Never log raw specifiers.
