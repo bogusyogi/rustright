@@ -78,3 +78,18 @@ Command inputs pair by command_id and event start/end under stage_id. Count
 shared commands once. Command elapsed time nests inside the logical stage.
 Cargo artifact occurrences take precedence over text lines. Missing values
 are unknown. A cached stage did not itself run a compiler.
+
+### Local recovery and work budgets
+
+A tripwire-guarded Go test or vet step receives a fresh private Cargo
+intermediate directory. Its product paths stay unchanged. On failure
+`cargo_recovery.status=isolated` leaves any older shared marker untouched.
+Other failures request conservative recovery. Interrupted compiles still
+require the shared fingerprint sweep under the sole compile lease.
+
+Join `command_budget` to the logical step by stage_id. Its started_at is
+the budget decision, role is request or workspace, reported_ms is the cap
+offered to the selected handler and work_ms is request work already charged.
+A delegated step can reuse a shared command. Count real process launches from
+command events only. Queue credit ends at acquisition, before reaping.
+The 590 second work budget and workspace caps still apply.

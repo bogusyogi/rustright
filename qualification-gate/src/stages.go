@@ -1193,10 +1193,19 @@ func flagsOf(row M) (flags []string) {
 
 // inLine is how long this run has waited for the compile lane, and inLineSince when its present wait began (0: it does not wait).
 var inLine, inLineSince atomic.Int64
+var lineClock struct {
+	sync.Mutex
+	start time.Time
+}
 
 // inLineS is that wait in seconds, the present one with it.
 func inLineS() float64 {
-	since := inLineSince.Load() // read first: a wait that ends now is counted twice for a moment, and never missed
+	lineClock.Lock()
+	defer lineClock.Unlock()
+	if !lineClock.start.IsZero() {
+		return float64(inLine.Load())/1e9 + time.Since(lineClock.start).Seconds()
+	}
+	since := inLineSince.Load()
 	waited := float64(inLine.Load()) / 1e9
 	if since != 0 {
 		waited += time.Since(time.Unix(0, since)).Seconds()

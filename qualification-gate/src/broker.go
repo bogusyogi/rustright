@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -92,30 +94,59 @@ func clearUnfinished() string {
 	if !exists(unfinishedFile()) && !exists(compilingFile()) {
 		return "skipped"
 	}
-	left := false // the note stays until every unfinished unit is out, so a sweep that stops is done again
-	units, _ := filepath.Glob(filepath.Join(buildDir(), "*", "build", "*", "*", "fingerprint"))
-	more, _ := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", "*", "*", "fingerprint"))
-	for _, records := range append(units, more...) {
-		entries, _ := os.ReadDir(records)
-		for _, e := range entries {
-			name := e.Name()
-			if e.IsDir() || strings.HasPrefix(name, "dep-") || strings.HasPrefix(name, "output-") || strings.HasSuffix(name, ".json") || name == "invoked.timestamp" {
-				continue
-			}
-			if info, err := e.Info(); err == nil && info.Size() == 0 {
-				if err := os.RemoveAll(filepath.Dir(records)); err != nil {
-					left = true
-					logLine("broker", "could not take out the unfinished unit "+filepath.Dir(records)+": "+err.Error())
+	// Keep the compile lease until every reader and removal has completed.
+	// A failed inspection is not evidence of a clean target.
+	units, err := filepath.Glob(filepath.Join(buildDir(), "*", "build", "*", "*", "fingerprint"))
+	more, err2 := filepath.Glob(filepath.Join(buildDir(), "*", "*", "build", "*", "*", "fingerprint"))
+	if err != nil || err2 != nil {
+		return "removal_failed"
+	}
+	dirs := append(units, more...)
+	var left atomic.Bool
+	var workers sync.WaitGroup
+	todo := make(chan string, 32)
+	for range min(len(dirs), max(1, min(6, budgetNow()))) {
+		workers.Go(func() {
+			for dir := range todo {
+				if err := sweepFingerprint(dir); err != nil && !os.IsNotExist(err) {
+					left.Store(true)
+					logLine("broker", "could not inspect or remove unfinished unit "+dir+": "+err.Error())
 				}
-				break
 			}
+		})
+	}
+	for _, dir := range dirs {
+		todo <- dir
+	}
+	close(todo)
+	workers.Wait()
+	if left.Load() {
+		return "removal_failed"
+	}
+	remove(unfinishedFile())
+	remove(compilingFile())
+	return "swept"
+}
+
+func sweepFingerprint(records string) error {
+	entries, err := os.ReadDir(records)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || strings.HasPrefix(name, "dep-") || strings.HasPrefix(name, "output-") || strings.HasSuffix(name, ".json") || name == "invoked.timestamp" {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		if info.Size() == 0 {
+			return os.RemoveAll(filepath.Dir(records))
 		}
 	}
-	if !left {
-		remove(unfinishedFile())
-		remove(compilingFile())
-	}
-	return either(left, "removal_failed", "swept")
+	return nil
 }
 
 // Use shared Go caches, limit parallelism and require the installed toolchain (owner, 12 December).
@@ -211,7 +242,10 @@ func takeLane(lane *OsLock, job M) string {
 		return ""
 	}
 	came, why := time.Now(), ""
+	lineClock.Lock()
+	lineClock.start = came
 	inLineSince.Store(came.UnixNano())
+	lineClock.Unlock()
 	if lane.last {
 		why = takeTestTurn(lane, came)
 	}
@@ -220,12 +254,16 @@ func takeLane(lane *OsLock, job M) string {
 		why = takeJobLock(lane, M{}, "the machine's compile lane", 50*time.Millisecond)
 		done(why)
 	}
-	inLine.Add(time.Since(came).Nanoseconds()) // counted before it ends: a test beside it must not lose this time for a moment
+	lineClock.Lock()
+	waited := time.Since(came)
+	inLine.Add(waited.Nanoseconds())
 	inLineSince.Store(0)
+	lineClock.start = time.Time{}
+	lineClock.Unlock()
 	reapStart := time.Now()
 	liveRuns("asked") // the build in front may have been killed while this one waited: its compiler is ended first
 	if d, ok := num(job, "deadline"); ok {
-		job["deadline"] = d + time.Since(came).Seconds()
+		job["deadline"] = d + waited.Seconds() // reaping is work, not time in line
 	}
 	history.preparation(job, "reap_asked", reapStart, either(why == "", "acquired", "not_acquired"))
 	return why
@@ -787,6 +825,21 @@ func testsTargetDir(target string, built, testing []planStep) string {
 	return target
 }
 
+// Guarded Go tests can read the built product but have no need to write
+// shared Cargo intermediates. Unknown shell/tool paths retain recovery.
+var goTestWork = regexp.MustCompile(`(?:^|[[:space:]&;])go(?:\.exe)?[[:space:]]+(?:test|vet)(?:[[:space:]]|$)`)
+
+func privateTestBuild(env Env, cmd, jobDir string) (Env, string) {
+	if env["GATE_LANE"] != "test" || env["GATE_TRIPWIRE"] != "test" || env["RUSTC_WRAPPER"] == "" || env["RUSTDOC"] != env["RUSTC_WRAPPER"] || !goTestWork.MatchString(cmd) || namesCargo.MatchString(strings.ToLower(cmd)) || strings.Contains(strings.ToUpper(cmd), "CARGO_BUILD_BUILD_DIR") {
+		return env, ""
+	}
+	dir, err := os.MkdirTemp(jobDir, "test-cargo-")
+	if err != nil {
+		return env, ""
+	}
+	return env.with("CARGO_BUILD_BUILD_DIR", dir), dir
+}
+
 var compilesTests = regexp.MustCompile(`\bcargo\s+test\b`)
 
 var namesCargo = regexp.MustCompile(`\b(?:cargo|rustc)\b`)
@@ -807,14 +860,24 @@ func usesCargo(repo, sha string, steps []planStep) bool {
 
 // Bound each step by its workspace cap & request deadline (G16, RR-04).
 func capFor(job M, ws *Workspace) float64 {
+	limit, _, _ := stepBudget(job, ws)
+	return limit
+}
+
+func stepBudget(job M, ws *Workspace) (float64, float64, string) {
 	limit := float64(ws.TimeoutS)
+	reason := "workspace"
+	remaining := -1.0
 	if d, ok := num(job, "deadline"); ok {
 		if line, ok := num(job, "in_line"); ok { // tested beside the compiles of other parts: what those wait in line is not its time
 			d += inLineS() - line
 		}
-		limit = min(limit, d-now())
+		remaining = max(0, d-now())
+		if remaining <= limit {
+			limit, reason = remaining, "request"
+		}
 	}
-	return max(limit, 0)
+	return max(limit, 0), remaining, reason
 }
 
 // dropInputs removes the staged inputs, which are read-only, and never what a link among them leads to.
@@ -973,14 +1036,23 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			var seconds float64
 			var timedOut, handled, docsPassed bool
 			var sharedCounts string
+			commandEnv, privateDir := privateTestBuild(env, runCmd, jobDir)
+			var limit, left float64
+			var reason string
+			var budgetAt time.Time
+			capNow := func() float64 {
+				budgetAt = time.Now()
+				limit, left, reason = stepBudget(job, ws)
+				return limit
+			}
 			if cargo && step.Class == "test" {
-				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, env, logPath, capFor(job, ws), retained...)
+				code, seconds, timedOut, handled = runTestExes(step.Cmd, cwd, target, commandEnv, logPath, capNow(), retained...)
 			} else if lint, _ := job["lint_with"].(*jointLint); lint != nil && isLint.MatchString(step.Cmd) {
-				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capFor(job, ws))
+				code, seconds, timedOut, handled = lint.run(step.Cmd, cwd, env, logPath, capNow())
 			} else if groups, _ := job["cargo_steps"].(map[string]*jointCargo); groups != nil && cargo && step.Class != "test" {
 				features, _ := job["cargo_features"].(cargoFeatures)
 				group := groups[features.normalized(step.Cmd, ws.ID)]
-				code, seconds, timedOut, handled, docsPassed = group.run(ws.ID, runCmd, cwd, env, logPath, capFor(job, ws))
+				code, seconds, timedOut, handled, docsPassed = group.run(ws.ID, runCmd, cwd, env, logPath, capNow())
 				if handled && group.counts != "" {
 					sharedCounts = group.counts
 					group.counts = ""
@@ -988,8 +1060,23 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 			}
 			if !handled {
 				var elapsed float64
-				code, elapsed, timedOut = runLogged(runCmd, false, cwd, env, logPath, capFor(job, ws))
+				code, elapsed, timedOut = runLogged(runCmd, false, cwd, commandEnv, logPath, capNow())
 				seconds += elapsed
+			}
+			if span.h != nil {
+				d := M{"input_kind": "command_budget", "stage_id": span.fields["stage_id"], "job_id": job["id"], "role": reason, "reported_ms": limit * 1000, "status": either(privateDir != "", "private_test", "standard"), "timed_out": timedOut, "delegated": handled, "started_at": historyStamp(budgetAt)}
+				if left >= 0 {
+					d["work_ms"] = max(0, buildCapS-left) * 1000
+				}
+				span.h.emit("gate.input.observed", time.Now(), d, "")
+			}
+			if timedOut {
+				appendLine(logPath, fmt.Sprintf("Gate limit: %s, %.3f s available, workspace cap %d s, request work remaining %.3f s", reason, limit, ws.TimeoutS, left))
+			}
+			if privateDir != "" {
+				if err := os.RemoveAll(privateDir); err != nil {
+					logLine("broker", "could not remove private test build directory: "+err.Error())
+				}
 			}
 			unbind()
 			if span.h != nil {
@@ -1042,7 +1129,12 @@ func runSteps(job M, steps []planStep, failed bool, cwd string, env Env, jobDir 
 				entry["status"] = "pass"
 			} else {
 				failed = true
-				noteUnfinished()
+				if privateDir == "" {
+					noteUnfinished()
+				}
+				if span.h != nil {
+					span.h.emit("gate.input.observed", time.Now(), M{"input_kind": "cargo_recovery", "stage_id": span.fields["stage_id"], "job_id": job["id"], "status": either(privateDir != "", "isolated", "requested")}, "")
+				}
 				stepFailure(entry, code, timedOut)
 				files, _ := job["changed"].([]string)
 				entry["tail"] = either(problem != "", problem, logTail(logPath)) + either(len(files) > 0, "\nfiles changed while this ran, which may be why: "+someOf(files), "")
