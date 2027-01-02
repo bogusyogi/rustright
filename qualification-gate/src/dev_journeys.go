@@ -32,7 +32,11 @@ func (c *Config) devTesters(ids []string) ([]string, error) {
 			}
 			break
 		}
-		if strings.HasSuffix(id, "-cli") || strings.HasSuffix(id, "-service") || strings.HasSuffix(id, "-daemon") || id == "cli" || c.committed[path.Join(w.Dir, "src/main.rs")] || c.committed[path.Join(w.Dir, "main.go")] && w.Kind == "go" && len(w.Build) > 0 {
+		if strings.HasSuffix(id, "-cli") || strings.HasSuffix(id, "-service") || strings.HasSuffix(id, "-daemon") || id == "cli" || c.committed[path.Join(w.Dir, "src/main.rs")] || c.committed[path.Join(w.Dir, "main.go")] && w.Kind == "go" && slices.ContainsFunc(w.Build, func(step Step) bool {
+			// Hosted bundle verification produces no application executable.
+			return w.Dir != "qualification-gate/src" || len(step.Outputs) != 0 ||
+				(step.Cmd != "python3 -B ../../tools/qualification/native.py verify" && step.Cmd != "python -B ../../tools/qualification/native.py verify")
+		}) {
 			app = id
 		}
 	}
