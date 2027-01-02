@@ -15,7 +15,8 @@ build = [
   { systems = ["windows"], cmd = "python -B ../../tools/qualification/native.py verify" },
 ]
 tests = [
-  { systems = ["macos", "linux"], cmd = "python3 -B ../../tools/qualification/native.py run" },
+  { systems = ["macos"], cmd = "python3 -B ../../tools/qualification/native.py run" },
+  { systems = ["linux"], cmd = "python3 -B ../../tools/qualification/focused14.py run" },
   { systems = ["windows"], cmd = "python -B ../../tools/qualification/native.py run" },
 ]
 

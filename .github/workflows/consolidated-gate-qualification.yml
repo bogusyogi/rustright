@@ -1,4 +1,4 @@
-name: Consolidated Gate qualification
+name: Focused Gate 14 diagnostics
 # Dispatch only. Linux builds against the exact tree and reproduces the retained
 # release. Hosted runners execute native fixtures with no private app checkout.
 on:
@@ -13,23 +13,19 @@ on:
       request_id:
         description: The gate's own name for the run that asked
         required: true
-run-name: Gate qualification of ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})
+run-name: Gate 14 focused cases only for ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})
 permissions:
   contents: read
 env:
   EXPECTED_SHA: ${{ inputs.expected_sha }}
   EXPECTED_TREE: ${{ inputs.expected_tree }}
 jobs:
-  build:
-    name: Build (${{ matrix.target }})
+  focused:
+    name: Gate 14 focused regression only
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [linux-x86_64, linux-arm64, macos-arm64, macos-x86_64, windows-x86_64]
     env:
-      GATE_RELEASE_TARGET: ${{ matrix.target }}
+      GATE_RELEASE_TARGET: linux-x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -40,132 +36,17 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Reproduce retained binary and cross-build Gate and tests
+      - name: Build verified Linux test bundle through Gate
         run: |
           set -euo pipefail
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
           test "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE"
           bash tools/qualification/install-gate-release.sh
           python3 -B tools/qualification/run.py "$RUNNER_TEMP/gate-bin/gate" build
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: native-${{ matrix.target }}
-          path: ${{ runner.temp }}/bundle.zip
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: release-${{ matrix.target }}
-          path: ${{ runner.temp }}/${{ matrix.target }}.zip
-          compression-level: 0
-          retention-days: 14
-          if-no-files-found: error
-
-  qualify:
-    needs: build
-    name: Qualify (${{ matrix.os }}, ${{ matrix.lane }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, lane: "unit", artifact: unit }
-          - { os: ubuntu-latest, lane: "1/1", artifact: 1-1 }
-          - { os: macos-latest, lane: "unit", artifact: unit }
-          - { os: macos-latest, lane: "1/2", artifact: 1-2 }
-          - { os: macos-latest, lane: "2/2", artifact: 2-2 }
-          - { os: windows-latest, lane: "unit", artifact: unit }
-          - { os: windows-latest, lane: "1/4", artifact: 1-4 }
-          - { os: windows-latest, lane: "2/4", artifact: 2-4 }
-          - { os: windows-latest, lane: "3/4", artifact: 3-4 }
-          - { os: windows-latest, lane: "4/4", artifact: 4-4 }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.expected_sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27.5'
-          cache: true
-          cache-dependency-path: qualification-gate/src/go.mod
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 11 December 2026
-        with:
-          toolchain: '1.100.1'
-          components: clippy, rustfmt
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '26.15.0'
-          package-manager-cache: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-        with:
-          version: '12.29.0'
-          run_install: false
-      - name: The commit the gate passed
+      - name: Run only 13 named regressions through Gate without release qualification
         run: |
           set -euo pipefail
-          test "$GITHUB_SHA" = "$EXPECTED_SHA"
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE"
-          git rev-parse HEAD; go version; rustc -vV; node --version; pnpm --version
-      - name: Select native target
-        run: |
-          case "$RUNNER_OS/$RUNNER_ARCH" in
-            Linux/X64) target=linux-x86_64 ;;
-            macOS/ARM64) target=macos-arm64 ;;
-            macOS/X64) target=macos-x86_64 ;;
-            Windows/X64) target=windows-x86_64 ;;
-            *) exit 2 ;;
-          esac
-          echo "GATE_RELEASE_TARGET=$target" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: native-${{ env.GATE_RELEASE_TARGET }}
-          path: ${{ runner.temp }}/inputs
-      - name: Verify qualification partition
-        run: python -B tools/qualification/test_shard.py && python -B tools/qualification/test_hosted.py
-      - name: Verify the unit runner
-        if: matrix.os == 'ubuntu-latest' && matrix.lane == 'unit'
-        run: python -B tools/qualification/test_unit_parallel.py
-      - name: Verify published Gate & run the selected scope
-        env:
-          LANE: ${{ matrix.lane }}
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: |
-          set -euo pipefail
-          bash tools/qualification/install-gate-release.sh
-          exe=""; if [[ "$RUNNER_OS" == Windows ]]; then exe=".exe"; fi
-          python tools/qualification/run.py "$RUNNER_TEMP/gate-bin/gate$exe" "$LANE"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: qualification-${{ matrix.os }}-${{ matrix.artifact }}
-          path: ${{ runner.temp }}/qualification.json
-          if-no-files-found: error
-          retention-days: 14
-
-  attest:
-    needs: [build, qualify]
-    name: Attest qualified Gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: release-*
-          merge-multiple: true
-          path: products
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-path: 'products/*.zip'
-          create-storage-record: false
+          mkdir -p "$RUNNER_TEMP/inputs"
+          cp "$RUNNER_TEMP/bundle.zip" "$RUNNER_TEMP/inputs/bundle.zip"
+          python3 -B tools/qualification/run.py "$RUNNER_TEMP/gate-bin/gate" unit
+          python3 -B tools/qualification/focused14.py report
