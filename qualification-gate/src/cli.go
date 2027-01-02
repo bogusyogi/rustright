@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.48-dev.3"
+var version = "0.6.48-dev.4"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -465,6 +465,10 @@ func storedReply(args []string, emit func(M)) int {
 	}
 	tree, _ := treeOf(repo, sha)
 	ids := a.val["workspace"]
+	if err := cfg.rustTestPolicy(); err != nil {
+		eprint("gate stored: " + err.Error())
+		return exitFailed
+	}
 	if err := storedSelectors(cfg, ids); err != nil {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
@@ -765,6 +769,9 @@ func inspectSteps(a *parsed) int {
 		return exitUsage
 	}
 	list := func(in []string) []string { return append([]string{}, in...) }
+	if err := cfg.rustTestPolicy(); err != nil {
+		return refused(a, err)
+	}
 	checks, workspaces := []M{}, []M{}
 	for _, c := range cfg.Checks {
 		checks = append(checks, M{"id": c.ID, "kind": c.Kind, "dir": c.Dir, "cmd": c.Cmd, "reads": list(c.Reads), "standard": c.Standard,

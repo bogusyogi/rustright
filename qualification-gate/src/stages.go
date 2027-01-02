@@ -81,6 +81,15 @@ func openRun(a *parsed) (*stageRun, error) {
 		return nil, refusal{err.Error()}
 	}
 	history.snapshot(run, a.val["workspace"])
+	// Lock repair never qualifies a build. No build verb accepts --rightkit.
+	if !a.flag["rightkit"] {
+		span := history.stage("preflight", "", "", 0)
+		if err := run.cfg.rustTestPolicy(); err != nil {
+			span.finish(M{"status": "refused"})
+			return nil, err
+		}
+		span.finish(M{"status": "pass"})
+	}
 	return run, nil
 }
 
@@ -269,7 +278,7 @@ func cmdPreflight(a *parsed) int {
 // preflightInTurn runs the checks. They compile nothing and only read the checkout, so a preflight waits for
 // no build and for no preflight but one of the same commit, whose passes it then finds stored.
 func (r *stageRun) preflightInTurn(must bool) (passed bool, err error) {
-	span := history.stage("preflight", "", "", r.tries)
+	span := history.stage("preflight", "", "", r.tries+1)
 	defer func() { span.finish(M{"status": either(passed, "pass", "fail")}) }()
 	if !r.admitPins() {
 		return false, nil

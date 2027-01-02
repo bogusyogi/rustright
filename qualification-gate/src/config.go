@@ -143,6 +143,7 @@ func (w *Workspace) steps(class string) []Step {
 }
 
 type Config struct {
+	policyBlobs  map[string]string
 	CI           *CI         `json:"ci,omitempty"`
 	Checks       []Check     `json:"checks"`
 	Workspaces   []Workspace `json:"workspaces"`
@@ -885,7 +886,12 @@ type stepList func() (*Config, string, error)
 func readOnce(repo, sha string) stepList {
 	var cfg *Config
 	source, err := "", error(nil)
-	read := sync.OnceFunc(func() { cfg, source, err = resolveConfig(repo, sha) })
+	read := sync.OnceFunc(func() {
+		cfg, source, err = resolveConfig(repo, sha)
+		if err == nil {
+			err = cfg.rustTestPolicy()
+		}
+	})
 	return func() (*Config, string, error) { read(); return cfg, source, err }
 }
 
@@ -916,6 +922,7 @@ func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error)
 	if err != nil {
 		return nil, "", err
 	}
+	cfg.policyBlobs = blobs
 	cfg.repo, cfg.sha, cfg.deadline, cfg.committed = repo, sha, now()+stepTimeoutS, files
 	return cfg, "commit: " + label, nil
 }
