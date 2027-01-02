@@ -25,7 +25,16 @@ func (r *stageRun) selectedBuild(a *parsed) ([]*Workspace, error) {
 			return nil, err
 		}
 	}
-	return r.selected(ids, false)
+	selected, err := r.selected(ids, false)
+	if err != nil {
+		return nil, err
+	}
+	for _, ws := range selected {
+		if err := r.cfg.admitWorkspaceTests(ws, a.one("to", "build"), false); err != nil {
+			return nil, err
+		}
+	}
+	return selected, nil
 }
 
 func (c *Config) buildIDs(request []string, release, packaging bool, host string) ([]string, error) {

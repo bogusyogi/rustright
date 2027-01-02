@@ -18,7 +18,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.48-dev.6"
+var version = "0.6.48-dev.7"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -469,12 +469,6 @@ func storedReply(args []string, emit func(M)) int {
 	// A named artifact lookup can attest a historic build without authorizing
 	// a new build, a package, or a repository-wide pass.
 	historical := to == "build" && len(ids) == 1 && ids[0] != "" && a.one("commit", "") == sha && len(sha) == 40
-	if !historical {
-		if err := cfg.rustTestPolicy(); err != nil {
-			eprint("gate stored: " + err.Error())
-			return exitFailed
-		}
-	}
 	if err := storedSelectors(cfg, ids); err != nil {
 		eprint("gate stored: " + err.Error())
 		return exitUsage
@@ -494,6 +488,14 @@ func storedReply(args []string, emit func(M)) int {
 	}
 	build, buildDigest := stage("build")
 	tests, testDigest := stage("test")
+	archive := historical && build != nil && str(build, "test_policy") == "" && str(build, "commit") == sha && str(build, "tree") == tree
+	if archive {
+		cfg, _, err = resolveConfigMode(repo, sha, true)
+		if err != nil {
+			eprint(err.Error())
+			return exitFailed
+		}
+	}
 	standard := storedStandardCheck(repo, sha, standardCommitReadOnly)
 	// Resolve the repository, configuration and receipt pair once. Check
 	// each selection against its own admitting preflight and test keys.
@@ -556,6 +558,12 @@ func storedReply(args []string, emit func(M)) int {
 				spaces[ws.ID] = M{"stored": kept, "not_stored": missing}
 				continue
 			}
+			if !archive {
+				if err := cfg.admitWorkspaceTests(&ws, to, false); err != nil {
+					eprint(err.Error())
+					return nil, exitFailed
+				}
+			}
 			steps, err := workspacePlan(repo, sha, cfg, &ws, to, false)
 			if err != nil {
 				eprint("gate stored: " + err.Error())
@@ -601,6 +609,13 @@ func storedReply(args []string, emit func(M)) int {
 			}
 		}
 		out["workspaces"] = spaces
+		if !archive && to != "check" {
+			out["rust_tests"] = "not-run"
+			out["rust_migration"] = "open"
+			if len(required) == 0 && out["tests_status"] == "pass" {
+				out["tests_status"] = "not-required"
+			}
+		}
 		out["status"] = either(code == exitOK, "pass", "not-stored")
 		return out, code
 	}
@@ -624,8 +639,8 @@ func storedReply(args []string, emit func(M)) int {
 	}
 	if len(ids) < 2 {
 		out, code := verify(a.one("workspace", ""))
-		if historical && code == exitOK && !receiptBackedArtifact(out, build, tests, ids[0], sha, tree) {
-			if err := cfg.rustTestPolicy(); err != nil {
+		if archive && code == exitOK && !receiptBackedArtifact(out, build, tests, ids[0], sha, tree) {
+			if err := cfg.admitWorkspaceTests(cfg.workspace(ids[0]), to, false); err != nil {
 				eprint("gate stored: no exact historical artifact proof: " + err.Error())
 				return exitFailed
 			}

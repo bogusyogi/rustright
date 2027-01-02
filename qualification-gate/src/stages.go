@@ -822,6 +822,12 @@ func compileQueueWaits(queue string) bool {
 // the compile lane, then Stage 3 without it. The lane went back after each, and other apps compiled between the parts of one build
 // (Adrian, 22 December 2026). It writes build.json and test.json, and gives the exit code and the document it answers with.
 func (r *stageRun) buildAndTest(to string, selected []*Workspace, say bool) (int, M) {
+	for _, ws := range selected {
+		if err := r.cfg.admitWorkspaceTests(ws, to, false); err != nil {
+			eprint(err.Error())
+			return exitFailed, M{"status": "refused", "reason": err.Error()}
+		}
+	}
 	resetBuildTimings()
 	var changed []string
 	r.began = either(r.began == 0, now(), r.began)
@@ -1370,7 +1376,7 @@ func (r *stageRun) buildDoc(selected []*Workspace, results map[string]M) M {
 		}
 		spaces[ws.ID], all = space, all && ok
 	}
-	return M{"schema": "rustright.build/1", "run_id": newID(), "commit": r.sha, "tree": r.tree, "preflight_digest": r.preflightDigest,
+	return M{"schema": "rustright.build/1", "run_id": newID(), "test_policy": "workload-v1", "rust_tests": "not-run", "rust_migration": "open", "commit": r.sha, "tree": r.tree, "preflight_digest": r.preflightDigest,
 		"preflight_receipt": r.preflightReceipt, "status": either(all, "pass", "fail"), "workspaces": spaces}
 }
 
@@ -1392,7 +1398,7 @@ func (r *stageRun) testDoc(selected []*Workspace, results map[string]M) M {
 			outcomes = append(outcomes, M{"workspace": ws.ID, "name": name, "status": status, "seconds": seconds, "log": str(step, "log"), "key": str(step, "key")})
 		}
 	}
-	return M{"schema": testReceiptSchema, "commit": r.sha, "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
+	return M{"schema": testReceiptSchema, "commit": r.sha, "test_policy": "workload-v1", "rust_tests": "not-run", "rust_migration": "open", "tree": r.tree, "status": either(pass == len(outcomes), "pass", "fail"),
 		"outcomes": outcomes, "counts": M{"pass": pass, "fail": len(outcomes) - pass, "total": len(outcomes)}}
 }
 

@@ -311,9 +311,9 @@ func (c *Config) withTesters(ids []string) ([]string, error) {
 }
 
 func (c *Config) admitTestPolicy(a *parsed) error {
-	rust := c.rustTestPolicy()
+
 	if a.flag["release"] || a.one("to", "build") == "package" {
-		return rust
+		return nil
 	}
 	ids := a.val["workspace"]
 	if len(ids) == 0 {
@@ -328,11 +328,5 @@ func (c *Config) admitTestPolicy(a *parsed) error {
 		}
 	}
 	_, qa := c.devTesters(ids)
-	if qa != nil && rust != nil {
-		return refusal{qa.Error() + "\n" + rust.Error()}
-	}
-	if qa != nil {
-		return qa
-	}
-	return rust
+	return qa
 }

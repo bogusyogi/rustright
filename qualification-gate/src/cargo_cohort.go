@@ -468,7 +468,7 @@ func jointGroups(members []int, selected []*Workspace, features cargoFeatures, t
 			all = append(all, selected[i].ID)
 		}
 	}
-	for _, names := range cohortChunks(all, 7000, "cargo clippy", " --all-targets --no-deps --locked --release --keep-going --message-format=json -- -D warnings") {
+	for _, names := range cohortChunks(all, 7000, "cargo clippy", " --no-deps --locked --release --keep-going --message-format=json -- -D warnings") {
 		for len(names) > 1 && len(features.selection(names)) > 7800 {
 			groups, names = append(groups, names[:len(names)/2]), names[len(names)/2:]
 		}

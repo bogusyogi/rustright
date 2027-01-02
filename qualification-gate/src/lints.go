@@ -26,7 +26,7 @@ type jointLint struct {
 }
 
 // A crate whose command names features is linted alone, for beside the others its features would be theirs.
-var crateLint = regexp.MustCompile(`^cargo clippy -p ([\w-]+)( --all-targets --no-deps --locked --release -- -D warnings)$`)
+var crateLint = regexp.MustCompile(`^cargo clippy -p ([\w-]+)( --no-deps --locked --release -- -D warnings)$`)
 
 // lintTogether gives the jobs whose crates one command can lint that command to share: of one folder, with the same setup and toolchain.
 func (r *stageRun) lintTogether(to string, selected []*Workspace, jobs []M) {

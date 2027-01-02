@@ -216,6 +216,12 @@ func runLogged(cmd string, direct bool, cwd string, env Env, logPath string, tim
 	}
 	defer out.Close()
 	fmt.Fprintf(out, "$ %s\n", cmd)
+	// A synthesized command has no independent owner decision. Fail closed
+	// even if the planner never saw its final form.
+	if rustTestCmd.MatchString(cleanRustCmd.Replace(cmd)) {
+		fmt.Fprintln(out, "gate: Rust test command has no execution approval")
+		return 1, since(), false
+	}
 	if direct && len(args) == 0 {
 		if args = words(cmd); len(args) == 0 {
 			fmt.Fprintln(out, "not plain words: this command is run without a shell, and is not run at all")

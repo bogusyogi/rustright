@@ -616,7 +616,11 @@ func (c *Config) contextFor(dir, kind string, tools bool) Context {
 				c.fingerprint(exec.Command("cargo", "-V"), where, quiet)}
 		}
 	}
-	for _, cmd := range c.Fingerprints {
+	for i, cmd := range c.Fingerprints {
+		if err := c.admitCommand(fmt.Sprintf("fingerprint/%d", i+1), dir, cmd); err != nil {
+			failure = err
+			break
+		}
 		ctx.Fingerprints = append(ctx.Fingerprints, [2]string{cmd, c.fingerprint(shellCommand(cmd), where, env)})
 	}
 	if rust {
@@ -889,15 +893,15 @@ func readOnce(repo, sha string) stepList {
 	source, err := "", error(nil)
 	read := sync.OnceFunc(func() {
 		cfg, source, err = resolveConfig(repo, sha)
-		if err == nil {
-			err = cfg.rustTestPolicy()
-		}
 	})
 	return func() (*Config, string, error) { read(); return cfg, source, err }
 }
 
 // resolveConfig resolves the commit's step list. Every list is held to the standard: one that names no standard check is given the row.
 func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error) {
+	return resolveConfigMode(repo, sha, false, budget...)
+}
+func resolveConfigMode(repo, sha string, historical bool, budget ...float64) (*Config, string, error) {
 	files, blobs, err := commitFiles(repo, sha, budget...)
 	if err != nil {
 		return nil, "", fmt.Errorf("could not list the commit's files: %v", err)
@@ -905,7 +909,7 @@ func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error)
 	if files[retiredConfig] {
 		return nil, "", &ConfigError{[]string{retiredMessage}}
 	}
-	text, label, found, err := discoverPlan(repo, files, blobs, budget...)
+	text, label, found, err := discoverPlan(repo, files, blobs, historical, budget...)
 	if err != nil {
 		return nil, "", &ConfigError{[]string{err.Error()}}
 	}

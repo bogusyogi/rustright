@@ -354,7 +354,7 @@ func checkSteps(steps []planStep, onePass, noCache bool) ([]planStep, string) {
 		if !slices.Contains(c.sel, "--release") && !slices.Contains(c.sel, "--profile") {
 			words = append(words, "--release")
 		}
-		cmd := strings.Join(words, " ") + " --all-targets --no-deps --locked -- -D warnings"
+		cmd := strings.Join(words, " ") + " --no-deps --locked -- -D warnings"
 		if !seen[cmd] {
 			seen[cmd] = true
 			name := fmt.Sprintf("b:%d", len(seen))
@@ -403,6 +403,9 @@ func execute(job M, jobDir string, pause func()) M {
 		cfg.deadline = deadline
 		cfg.history = str(job, "history")
 		cfg.ctxMu.Unlock()
+	}
+	if err := cfg.admitWorkspaceTests(ws, to, checkOnly); err != nil {
+		return refuse(err.Error())
 	}
 	if err := cfg.checkContext(true, to, []string{wsID}); err != nil {
 		return refuse(err.Error())

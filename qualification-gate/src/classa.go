@@ -56,8 +56,19 @@ func planChecks(repo, sha string, cfg *Config, named []string, lint bool) ([]*pl
 		if named != nil && check.ofOnePackage() && !cfg.asksPackage(check, named) {
 			continue
 		}
+		if err := cfg.admitCommand("check/"+check.ID, check.Dir, check.Cmd); err != nil {
+			return nil, err
+		}
 		selected = append(selected, check)
 		union = append(union, check.Reads...)
+	}
+	if slices.ContainsFunc(selected, func(c *Check) bool { return !c.needsNoSetup() }) {
+		setup, owner := cfg.setupOfChecks(lint, selected)
+		for i, s := range setup {
+			if err := cfg.admitCommand(fmt.Sprintf("%s/setup/%d", owner, i+1), ".", s.Cmd); err != nil {
+				return nil, err
+			}
+		}
 	}
 	slices.Sort(union)
 	pairs, err := objectIDs(repo, sha, slices.Compact(union))

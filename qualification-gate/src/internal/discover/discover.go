@@ -89,15 +89,16 @@ type document struct {
 }
 
 type finder struct {
-	tables map[string]map[string]any
-	files  map[string]bool
-	read   func(string) string
-	dirs   map[string]bool // every folder that holds a committed file
-	cfg    *gateConfig
-	used   map[string]bool
-	all    []string            // every committed file, sorted
-	names  map[string][]string // a crate's named files (named), once
-	apps   map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
+	historical bool
+	tables     map[string]map[string]any
+	files      map[string]bool
+	read       func(string) string
+	dirs       map[string]bool // every folder that holds a committed file
+	cfg        *gateConfig
+	used       map[string]bool
+	all        []string            // every committed file, sorted
+	names      map[string][]string // a crate's named files (named), once
+	apps       map[string][]string // each folder whose right-release.config builds an app, and the workspaces that build it (releaseSteps)
 
 	installs []any // what the lints need installed first (lintChecks)
 	unread   error // a file that says what to build and could not be read: the repository is refused
@@ -106,6 +107,14 @@ type finder struct {
 // Discover reads the committed files (paths from the repository's root, with '/') and gives the step list as JSON. A commit with neither .gate.toml nor a native manifest
 // is not found: there is nothing to run. gate.json is retired and is refused by the callers.
 func Discover(files map[string]bool, read func(rel string) string) (planJSON, source string, found bool, err error) {
+	return discoverMode(files, read, false)
+}
+
+// DiscoverHistorical reconstructs old artifact keys only for stored evidence.
+func DiscoverHistorical(files map[string]bool, read func(rel string) string) (planJSON, source string, found bool, err error) {
+	return discoverMode(files, read, true)
+}
+func discoverMode(files map[string]bool, read func(rel string) string, historical bool) (planJSON, source string, found bool, err error) {
 	hasTOML := files[".gate.toml"]
 	source = "native-manifests"
 	var cfg *gateConfig
@@ -125,7 +134,7 @@ func Discover(files map[string]bool, read func(rel string) string) (planJSON, so
 		texts[rel] = read(rel)
 		return texts[rel]
 	}
-	f := &finder{files: files, read: cached, cfg: cfg, dirs: map[string]bool{}, used: map[string]bool{}, all: sortedKeys(files),
+	f := &finder{historical: historical, files: files, read: cached, cfg: cfg, dirs: map[string]bool{}, used: map[string]bool{}, all: sortedKeys(files),
 		names: map[string][]string{}}
 	for name := range files {
 		for d := path.Dir(name); d != "."; d = path.Dir(d) {

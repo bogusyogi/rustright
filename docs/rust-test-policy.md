@@ -22,9 +22,9 @@ Preserve the decision in the private owner record. Gate maintainers verify the o
 
 ## Boundaries
 
-Gate checks the selected repository snapshot, including unselected workspaces, before ordinary preflight, builds, checks, campaign or CI dispatch and before returning stored proof except for the exact artifact lookup below. It checks the broker plan again. It also checks dry-run plans. Lock maintenance alone grants no pass. A preflight stage with ordinal zero is language admission. Normal preflight attempts start at one. An admission pass says nothing about the remaining checks.
+Gate checks the effective workload before cache reuse and again in the broker. Selecting Go tests or compiling production Rust remains valid alongside legacy Rust test sources. Source fixtures, test modules, documentation examples & unselected recipes do not request execution. Cargo discovery generates production Clippy and build steps only. A selected explicit Rust test command, including test compilation, fails admission. No exception is currently enabled. Enabling any future exception also requires binding the final execution guard to the exact decision. No other command inherits it.
 
-The rule recognizes Rust integration sources, attributes, common macros, documentation fences, Cargo targets, test commands in resolved steps & common script forms. It can conservatively refuse an ambiguous test plan. Generated code, arbitrary scripts and commands outside Gate cannot be proven safe by source matching. Treat undiscovered tests as violations and improve detection. No claim of OS-level prevention. A build must retain the distinct behavior in real Go assertions before removing a Rust suite. No test waiver changes private QA isolation or release requirements.
+Build and test receipts identify the workload policy, Rust tests as not run & migration as open. Passing selected Go assertions leaves all unported guarantees open. Preserve those guarantees before retiring old suites. Direct commands and selected shell scripts are inspected. Static inspection cannot establish behavior inside arbitrary programs or dynamically constructed commands. Private QA isolation and release requirements still apply.
 
 ## Product development builds
 
