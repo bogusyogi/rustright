@@ -68,9 +68,13 @@ func suiteLegacyPins(files map[string]bool, read func(string) string) map[string
 			visit(doc, "")
 		case "Cargo.lock":
 			packages, _ := doc["package"].([]any)
+			producer := file == "Cargo.lock" && localQAProducer(files, read, packages)
 			for _, item := range packages {
 				pkg, _ := item.(map[string]any)
 				name, _ := pkg["name"].(string)
+				if name == "rightkit-qa" && producer {
+					continue
+				}
 				if suiteRetiredPackage(name, file, files) {
 					add(file, "package", name, []any{pkg["version"], pkg["source"]})
 				}
@@ -98,4 +102,71 @@ func suiteRetiredPackage(name, file string, files map[string]bool) bool {
 	owner := files["crates/rightkit-control/Cargo.toml"] && files["crates/rightkit-qa-host/Cargo.toml"]
 	privateOwner := owner && (file == "Cargo.lock" || file == "crates/rightkit-qa-host/Cargo.toml")
 	return name == "rightkit-qa" || name == "rightkit-control" && !privateOwner
+}
+
+// Cargo.lock also lists workspace members. Only RightKit's own unreferenced
+// QA member is a producer. Every manifest dependency remains subject to Q1.
+func localQAProducer(files map[string]bool, read func(string) string, packages []any) bool {
+	const member = "crates/rightkit-qa"
+	const manifest = member + "/Cargo.toml"
+	if !files[manifest] || !files["Cargo.toml"] || !nativeRightKit(files, read) {
+		return false
+	}
+	root, err := discover.ParseTOML(read("Cargo.toml"))
+	if err != nil {
+		return false
+	}
+	ws, _ := root["workspace"].(map[string]any)
+	members, _ := ws["members"].([]any)
+	if len(members) != 1 || members[0] != "crates/*" {
+		return false
+	}
+	if excluded, ok := ws["exclude"]; ok {
+		list, ok := excluded.([]any)
+		if !ok {
+			return false
+		}
+		for _, entry := range list {
+			pattern, ok := entry.(string)
+			if !ok || path.Clean(pattern) != pattern || strings.ContainsAny(pattern, "\\*?[") || pattern == member || pattern == "crates" || pattern == "." {
+				return false
+			}
+		}
+	}
+	doc, err := discover.ParseTOML(read(manifest))
+	if err != nil || doc["workspace"] != nil {
+		return false
+	}
+	pkg, _ := doc["package"].(map[string]any)
+	version, _ := pkg["version"].(string)
+	if pkg["name"] != "rightkit-qa" || pkg["workspace"] != nil || version == "" {
+		return false
+	}
+	found := false
+	for _, item := range packages {
+		row, ok := item.(map[string]any)
+		if !ok {
+			return false
+		}
+		if row["name"] == "rightkit-qa" {
+			if found || row["version"] != version || row["source"] != nil || row["checksum"] != nil {
+				return false
+			}
+			found = true
+		}
+		if deps, ok := row["dependencies"]; ok {
+			list, ok := deps.([]any)
+			if !ok {
+				return false
+			}
+			for _, dep := range list {
+				name, _ := dep.(string)
+				fields := strings.Fields(name)
+				if len(fields) == 0 || fields[0] == "rightkit-qa" {
+					return false
+				}
+			}
+		}
+	}
+	return found
 }
