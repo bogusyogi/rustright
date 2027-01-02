@@ -192,7 +192,7 @@ var testsWaitAtMost = 30 * time.Minute
 
 // Account for earlier test compilers only after admission. Other locks keep normal aging.
 func takeTestTurn(lane *OsLock, came time.Time) string {
-	turn := &OsLock{path: sharedPath("compile-tests.lock")}
+	turn := &OsLock{path: sharedPath("compile-tests.lock"), floor: came.UnixNano()}
 	done := history.wait("test_lane", turn)
 	why := takeJobLock(turn, M{}, "the compile of another build's tests", 50*time.Millisecond)
 	done(why)
