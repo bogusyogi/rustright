@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -17,7 +18,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.48-dev.5"
+var version = "0.6.48-dev.6"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -465,9 +466,14 @@ func storedReply(args []string, emit func(M)) int {
 	}
 	tree, _ := treeOf(repo, sha)
 	ids := a.val["workspace"]
-	if err := cfg.rustTestPolicy(); err != nil {
-		eprint("gate stored: " + err.Error())
-		return exitFailed
+	// A named artifact lookup can attest a historic build without authorizing
+	// a new build, a package, or a repository-wide pass.
+	historical := to == "build" && len(ids) == 1 && ids[0] != "" && a.one("commit", "") == sha && len(sha) == 40
+	if !historical {
+		if err := cfg.rustTestPolicy(); err != nil {
+			eprint("gate stored: " + err.Error())
+			return exitFailed
+		}
 	}
 	if err := storedSelectors(cfg, ids); err != nil {
 		eprint("gate stored: " + err.Error())
@@ -618,6 +624,12 @@ func storedReply(args []string, emit func(M)) int {
 	}
 	if len(ids) < 2 {
 		out, code := verify(a.one("workspace", ""))
+		if historical && code == exitOK && !receiptBackedArtifact(out, build, tests, ids[0], sha, tree) {
+			if err := cfg.rustTestPolicy(); err != nil {
+				eprint("gate stored: no exact historical artifact proof: " + err.Error())
+				return exitFailed
+			}
+		}
 		emit(out)
 		return code
 	}
@@ -625,6 +637,35 @@ func storedReply(args []string, emit func(M)) int {
 	code := combineStored(out, ids, verify)
 	emit(out)
 	return code
+}
+
+// Require the original receipt chain and the same outputs that verify
+// just checked against the current artifact seals. No legacy cache-only proof.
+func receiptBackedArtifact(out, build, tests M, id, sha, tree string) bool {
+	for _, r := range []M{out, build, tests} {
+		if r["commit"] != sha || r["tree"] != tree || r["status"] != "pass" {
+			return false
+		}
+	}
+	if out["class_a"] != "pass" || out["build_status"] != "pass" || out["tests_status"] != "pass" ||
+		str(out, "build_digest") == "" || str(out, "test_digest") == "" || str(out, "preflight_digest") == "" ||
+		tests["build_digest"] != out["build_digest"] || build["preflight_digest"] != out["preflight_digest"] {
+		return false
+	}
+	space := resultWorkspace(build, id)
+	kept := objs(resultWorkspace(out, id)["stored"])
+	if space["status"] != "pass" || len(kept) == 0 {
+		return false
+	}
+	for _, k := range kept {
+		if !slices.ContainsFunc(objs(space["steps"]), func(step M) bool {
+			return step["status"] == "pass" && step["name"] == k["step"] && step["folder"] == k["folder"] &&
+				reflect.DeepEqual(step["sha256"], k["sha256"])
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 func combineStored(out M, ids []string, verify func(string) (M, int)) int {
