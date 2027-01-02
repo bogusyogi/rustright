@@ -23,7 +23,7 @@ type historyWriter struct {
 	done                                              chan bool
 	repos                                             map[string]string
 	closed                                            bool
-	terminalSeen                                      bool
+	terminalSeen, repairFailed                        bool
 	origin, native, request, clock, route, executable string
 	buildCommit                                       string
 	sha, tree, config                                 string
@@ -331,9 +331,12 @@ func finishHistory(code int) {
 		return
 	}
 	h.mu.Lock()
-	done := h.terminalSeen
+	done, failed := h.terminalSeen, h.repairFailed
 	h.mu.Unlock()
-	if !done {
+	if !done && failed && code != exitOK {
+		t := time.Now()
+		h.emit("gate.terminal.observed", t, M{"exit_code": code, "finished_at": historyStamp(t), "clock_basis": "process_monotonic", "process_ms": float64(t.Sub(h.started)) / float64(time.Millisecond), "missing": M{"receipt": "not_emitted"}}, "fail")
+	} else if !done {
 		h.emit("gate.execution.close", time.Now(), M{"exit_code": code, "missing": M{"receipt": "not_emitted"}}, "unknown")
 	}
 	h.close()

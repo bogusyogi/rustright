@@ -164,11 +164,15 @@ func (u *pinPlan) recordRefresh(changed []string) {
 	for _, age := range objs(u.run.pins["age_updates"]) {
 		history.emit("gate.input.observed", time.Now(), M{"input_kind": "dependency_change", "reason": "release_age", "role": "npm", "path_id": digestOf(age["file"]), "input_sha256": digestOf(age["name"]), "status": "refreshed", "step": age["version"]}, "")
 	}
-	for _, row := range objs(u.run.pins["pins"]) {
+	recordPinRows(u.run, "refreshed")
+}
+
+func recordPinRows(r *stageRun, verdict string) {
+	for _, row := range objs(r.pins["pins"]) {
 		if row["status"] == "current" {
 			continue
 		}
-		d := M{"input_kind": "dependency_change", "reason": row["status"], "role": row["kind"], "path_id": digestOf(row["lock"]), "input_sha256": digestOf(row["name"]), "status": "refreshed"}
+		d := M{"input_kind": either(verdict == "refreshed", "dependency_change", "dependency_conflict"), "reason": row["status"], "role": row["kind"], "path_id": digestOf(row["lock"]), "input_sha256": digestOf(row["name"]), "status": verdict}
 		for k, v := range map[string]string{"basis": "locked", "step": "latest"} {
 			if value := str(row, v); wholeVer.MatchString(value) && len(value) < 64 {
 				d[k] = value

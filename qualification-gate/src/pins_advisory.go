@@ -112,8 +112,11 @@ func stableAdvisory(s string) bool {
 
 func externalWarnings(locks map[string]string) {
 	end := time.Now().Add(25 * time.Millisecond)
-	checked, misses := 0, 0
+	checked, misses, warnings := 0, 0, 0
 	defer func() {
+		if warnings > 3 {
+			eprint(fmt.Sprintf("%d more external version warnings in telemetry (unchanged)", warnings-3))
+		}
 		history.emit("gate.input.observed", time.Now(), M{"input_kind": "external_sample", "role": "external", "status": "sampled", "completed": checked, "unrun": misses, "reason": "cached_metadata"}, "")
 	}()
 	for file, text := range locks {
@@ -179,7 +182,10 @@ func externalWarnings(locks map[string]string) {
 			if verOrder(latest, old) <= 0 {
 				continue
 			}
-			eprint(fmt.Sprintf("Warning: external %s %s %s -> %s in cached metadata (unchanged)", kind, name, old, latest))
+			warnings++
+			if warnings <= 3 {
+				eprint(fmt.Sprintf("Warning: external %s %s %s -> %s in cached metadata (unchanged)", kind, name, old, latest))
+			}
 			history.emit("gate.input.observed", time.Now(), M{"input_kind": "external_" + kind, "role": "external", "status": "warning", "reason": "cached_newer", "path_id": digestOf(file), "input_sha256": digestOf(name), "basis": old, "step": latest}, "")
 		}
 	}

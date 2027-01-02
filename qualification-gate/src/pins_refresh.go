@@ -77,6 +77,12 @@ func (r *stageRun) preparePins(a *parsed, seconds int) (*stageRun, int) {
 		if next == nil {
 			next = r
 		}
+		if verdict == "failed" && history != nil {
+			history.mu.Lock()
+			history.repairFailed = true
+			history.mu.Unlock()
+			recordPinRows(r, "refused")
+		}
 		history.interval("repair", "development", started, time.Now(), M{"status": verdict, "input_count": len(next.updated)})
 	}()
 	var err error
@@ -92,7 +98,7 @@ func (r *stageRun) preparePins(a *parsed, seconds int) (*stageRun, int) {
 		}
 	}
 	if err != nil {
-		r.preflight = M{"status": "fail", "repo": r.repo, "tree": r.tree, "commit": r.sha, "error": "RightKit refresh: " + err.Error()}
+		r.preflight = M{"status": "fail", "repo": r.repo, "tree": r.tree, "commit": r.sha, "error": "Development repair: " + err.Error()}
 		if lines := pinLines(r.pins); len(lines) > 0 {
 			eprint(strings.Join(lines, "\n"))
 		}
@@ -130,9 +136,7 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 		return nil, fmt.Errorf("another dependency refresh is active in this repository")
 	}
 	defer lock.release()
-	if runs, _ := runsIn(r.repo); len(runs) != 0 {
-		return nil, fmt.Errorf("another run is using this checkout")
-	}
+
 	if why := folderProblem(r.repo, r.sha); why != "" {
 		return nil, fmt.Errorf("%s", why)
 	}

@@ -9,6 +9,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -179,11 +180,25 @@ func registryBody(ctx context.Context, address, accept string) ([]byte, string) 
 	client.Timeout = 4 * time.Second
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	for attempt := 0; ; attempt++ {
-		raw, why, transient := registryAttempt(&client, req)
+		var retryAfter string
+		raw, why, transient := registryAttempt(&client, req, &retryAfter)
 		if !transient || attempt >= 2 || stopping.Load() {
 			return raw, why
 		}
 		delay := time.Duration(150<<attempt) * time.Millisecond
+		if retryAfter != "" {
+			seconds, e := strconv.ParseUint(retryAfter, 10, 31)
+			if e == nil {
+				delay = max(delay, time.Duration(seconds)*time.Second)
+			} else if date, e := http.ParseTime(retryAfter); e == nil {
+				delay = max(delay, time.Until(date))
+			} else {
+				return nil, why
+			}
+			if delay > 4*time.Second {
+				return nil, why
+			}
+		}
 		if ctx.Err() != nil {
 			return nil, why
 		}
@@ -195,7 +210,7 @@ func registryBody(ctx context.Context, address, accept string) ([]byte, string) 
 		}
 	}
 }
-func registryAttempt(client *http.Client, req *http.Request) ([]byte, string, bool) {
+func registryAttempt(client *http.Client, req *http.Request, retryAfter *string) ([]byte, string, bool) {
 	answer, err := client.Do(req)
 	if err != nil {
 		return nil, "registry did not answer", req.Context().Err() == nil
@@ -205,7 +220,8 @@ func registryAttempt(client *http.Client, req *http.Request) ([]byte, string, bo
 		if answer.StatusCode == http.StatusNotFound {
 			return nil, "registry entry absent", false
 		}
-		return nil, "registry did not return a successful response", slices.Contains([]int{408, 429, 500, 502, 503, 504}, answer.StatusCode) && answer.Header.Get("Retry-After") == ""
+		*retryAfter = answer.Header.Get("Retry-After")
+		return nil, "registry did not return a successful response", slices.Contains([]int{408, 429, 500, 502, 503, 504}, answer.StatusCode)
 	}
 	const limit = 32 << 20
 	raw, err := io.ReadAll(io.LimitReader(answer.Body, limit+1))
