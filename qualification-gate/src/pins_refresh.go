@@ -134,6 +134,7 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 			return nil, fmt.Errorf("%s: %s: %s", str(row, "lock"), str(row, "name"), str(row, "reason"))
 		case "local-drift":
 			plan.locks[str(row, "lock")] = true
+			continue
 		case "behind", "withdrawn":
 			if !a.flag["rightkit"] && (row["kind"] == "crate" || row["kind"] == "npm") {
 				old, v := str(row, "locked"), str(row, "latest")
