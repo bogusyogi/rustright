@@ -1,8 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -61,6 +64,7 @@ func (c *localCargo) drift() (rows []M) {
 		}
 		seen := map[string]bool{}
 		versions := map[string]string{}
+		manifests := map[string]map[string]any{}
 		var visit func(string)
 		visit = func(file string) {
 			if seen[file] {
@@ -89,6 +93,7 @@ func (c *localCargo) drift() (rows []M) {
 					version = ""
 				}
 				versions[name] = version
+				manifests[name] = doc
 			}
 			var edges func(map[string]any)
 			edges = func(table map[string]any) {
@@ -132,7 +137,7 @@ func (c *localCargo) drift() (rows []M) {
 					}
 				}
 			}
-			if v := versions[name]; v != "" && v != old && wholeVer.MatchString(v) && wholeVer.MatchString(old) {
+			if v := versions[name]; v != "" && (v != old || missingEdge(manifests[name], block)) && wholeVer.MatchString(v) && wholeVer.MatchString(old) {
 				rows = append(rows, M{"kind": "local", "lock": lock, "name": name, "locked": old, "latest": v, "status": "local-drift", "direct": true})
 			}
 		}
@@ -147,6 +152,10 @@ func (u *pinPlan) recordRefresh(changed []string) {
 	}
 	for i, file := range changed {
 		d := M{"input_kind": "dependency_file", "path_id": digestOf(file), "ordinal": i, "input_count": len(changed), "status": "refreshed", "reason": "dependency_refresh", "result_sha256": sha256Hex([]byte(u.after[file]))}
+		if reason := repairReason(file); reason != "" {
+			d["reason"] = reason
+			d["input_kind"] = "mechanical_file"
+		}
 		if u.files[file] {
 			d["input_sha256"] = sha256Hex([]byte(u.before[file]))
 		}
@@ -167,4 +176,107 @@ func (u *pinPlan) recordRefresh(changed []string) {
 		}
 		history.emit("gate.input.observed", time.Now(), d, "")
 	}
+}
+
+// Match G08: only unconditional normal/build edges, including target tables.
+// Cargo resolves optional features and dev dependencies, never infer them here.
+func missingEdge(doc map[string]any, block string) bool {
+	listed := map[string]bool{}
+	for line := range strings.SplitSeq(block, "\n") {
+		if m := cargoNeed.FindStringSubmatch(line); m != nil {
+			listed[m[1]] = true
+		}
+	}
+	tabs := []map[string]any{doc}
+	targets, _ := doc["target"].(map[string]any)
+	for _, t := range targets {
+		table, _ := t.(map[string]any)
+		tabs = append(tabs, table)
+	}
+	for _, t := range tabs {
+		for _, kind := range []string{"dependencies", "build-dependencies"} {
+			deps, _ := t[kind].(map[string]any)
+			for key, v := range deps {
+				spec, _ := v.(map[string]any)
+				if spec["optional"] == true || spec["workspace"] == true {
+					continue
+				}
+				if n, ok := spec["package"].(string); ok {
+					key = n
+				}
+				if !listed[key] {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// A lock hit does not imply a local archive hit. Only use a missing cache
+// entry as evidence to request Gate's existing locked fetch, never to repin.
+func (r *stageRun) fetchMissing(selected []*Workspace) error {
+	root := os.Getenv("CARGO_HOME")
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil
+		}
+		root = filepath.Join(home, ".cargo")
+	}
+	root = filepath.Join(root, "registry/cache/index.crates.io-1949cf8c6b5b557f")
+	if !filepath.IsAbs(root) {
+		return nil
+	}
+	deadline := now() + 120
+	seen := map[string]bool{}
+	probed := map[string]string{}
+	for _, ws := range selected {
+		if ws.Kind != "" && ws.Kind != "cargo" {
+			continue
+		}
+		lock, _ := lockOf(r.repo, r.sha, "fetch", ws, deadline, probed)
+		if lock == "" || seen[lock] || !r.cfg.committed[lock] {
+			continue
+		}
+		seen[lock] = true
+		raw, err := gitRunUntil(r.repo, nil, "", deadline, "show", r.sha+":"+lock)
+		if err != nil {
+			return err
+		}
+		for block := range strings.SplitSeq(normalLF(raw), "[[package]]\n") {
+			header, _, _ := strings.Cut(block, "dependencies =")
+			if !strings.Contains(header, `source = "registry+https://github.com/rust-lang/crates.io-index"`) {
+				continue
+			}
+			var name, v string
+			for line := range strings.SplitSeq(header, "\n") {
+				if m := cargoLine.FindStringSubmatch(line); m != nil {
+					if m[1] == "name" {
+						name = m[2]
+					} else if m[1] == "version" {
+						v = m[2]
+					}
+				}
+			}
+			if !externalName.MatchString(name) || strings.Contains(name, "/") || !wholeVer.MatchString(v) {
+				continue
+			}
+			if _, err = os.Stat(filepath.Join(root, name+"-"+v+".crate")); !os.IsNotExist(err) {
+				continue
+			}
+			if why := folderProblem(r.repo, r.sha); why != "" {
+				return fmt.Errorf("%s", why)
+			}
+			start := time.Now()
+			env := stepEnv(r.cfg.Env).with("GATE_HOME", home(), "GATE_COMMIT", r.sha, "GATE_LANE", "fetch", "RUSTC_WRAPPER", "", "CARGO_TERM_COLOR", "never")
+			row, code := fetchWorkspace(r.repo, r.sha, r.rkey, newID(), ws, env, deadline, lock)
+			history.interval("dependency_fetch", "cargo", start, time.Now(), M{"status": row["status"], "reason": "missing_archive", "path_id": digestOf(lock), "input_sha256": digestOf(name)})
+			if code != exitOK {
+				return fmt.Errorf("locked fetch failed for %s (%s %s), see %s", lock, name, v, str(row, "log"))
+			}
+			break
+		}
+	}
+	return nil
 }

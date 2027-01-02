@@ -656,6 +656,14 @@ func cmdBuild(a *parsed) int {
 			if run, code = run.preparePins(a, 300); code != exitOK {
 				return code
 			}
+			fresh := *run
+			selected, e = fresh.selectedBuild(a)
+			if e != nil {
+				return refused(a, e)
+			}
+			if e = run.fetchMissing(selected); e != nil {
+				return refused(a, e)
+			}
 		}
 	}
 	code, doc, run, preflight := run.buildRequest(a)

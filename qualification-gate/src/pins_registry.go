@@ -176,16 +176,22 @@ func registryBody(ctx context.Context, address, accept string) ([]byte, string) 
 	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "gate")
 	client := *http.DefaultClient
+	client.Timeout = 4 * time.Second
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	for attempt := 0; ; attempt++ {
 		raw, why, transient := registryAttempt(&client, req)
 		if !transient || attempt >= 2 || stopping.Load() {
 			return raw, why
 		}
+		delay := time.Duration(150<<attempt) * time.Millisecond
+		if ctx.Err() != nil {
+			return nil, why
+		}
+		history.emit("gate.input.observed", time.Now(), M{"input_kind": "registry_retry", "path_id": digestOf(address), "ordinal": attempt + 1, "reason": "transient", "wait_ms": delay.Milliseconds()}, "")
 		select {
 		case <-ctx.Done():
 			return nil, why
-		case <-time.After(time.Duration(150<<attempt) * time.Millisecond):
+		case <-time.After(delay):
 		}
 	}
 }
@@ -196,6 +202,9 @@ func registryAttempt(client *http.Client, req *http.Request) ([]byte, string, bo
 	}
 	defer answer.Body.Close()
 	if answer.StatusCode != http.StatusOK {
+		if answer.StatusCode == http.StatusNotFound {
+			return nil, "registry entry absent", false
+		}
 		return nil, "registry did not return a successful response", slices.Contains([]int{408, 429, 500, 502, 503, 504}, answer.StatusCode) && answer.Header.Get("Retry-After") == ""
 	}
 	const limit = 32 << 20

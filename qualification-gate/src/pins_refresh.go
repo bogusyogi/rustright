@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Pin preparation is an authoring step. Never write a checkout after it
@@ -67,12 +68,22 @@ func lockRightKit(a *parsed, seconds int) int {
 }
 
 func (r *stageRun) preparePins(a *parsed, seconds int) (*stageRun, int) {
+	started := time.Now()
 	deadline := now() + float64(seconds)
+	mechanical := liveBuild(a) && !a.flag["rightkit"] && r.hasMechanical()
+	verdict := "failed"
 	var next *stageRun
+	defer func() {
+		if next == nil {
+			next = r
+		}
+		history.interval("repair", "development", started, time.Now(), M{"status": verdict, "input_count": len(next.updated)})
+	}()
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
 		r.pins = observePins(r.repo, r.sha)
-		if r.pins["status"] == "current" && len(objs(r.pins["age_updates"])) == 0 {
+		if !mechanical && r.pins["status"] == "current" && len(objs(r.pins["age_updates"])) == 0 {
+			verdict = "current"
 			return r, exitOK
 		}
 		next, err = r.refreshPins(a, deadline)
@@ -87,8 +98,12 @@ func (r *stageRun) preparePins(a *parsed, seconds int) (*stageRun, int) {
 		}
 		return r, r.reportPreflight(a)
 	}
-	if !a.flag["dry-run"] {
-		eprint("RightKit updated before qualification: " + strings.Join(next.updated, ", "))
+	verdict = "current"
+	if len(next.updated) > 0 {
+		verdict = "refreshed"
+	}
+	if !a.flag["dry-run"] && len(next.updated) > 0 {
+		eprint("Gate repaired before qualification: " + strings.Join(next.updated, ", "))
 	}
 	return next, exitOK
 }
@@ -178,6 +193,14 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 	}
 	if err := plan.resolve(!a.flag["dry-run"]); err != nil {
 		return nil, err
+	}
+	if liveBuild(a) && !a.flag["rightkit"] && r.hasMechanical() {
+		if err := plan.mechanical(); err != nil {
+			return nil, err
+		}
+		if len(plan.after) == 0 && r.pins["status"] == "current" {
+			return r, nil
+		}
 	}
 	if now() >= deadline || stopping.Load() {
 		return nil, fmt.Errorf("stopped before the checkout changed")

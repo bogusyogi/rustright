@@ -33,7 +33,7 @@ func observePins(repo, sha string) (doc M) {
 			doc = M{"status": "not-checked", "reason": "pin discovery did not complete", "pins": []M{}}
 		}
 	}()
-	return checkPins(repo, sha)
+	return inspectPins(repo, sha, true)
 }
 
 func (r *stageRun) admitPins() bool {
@@ -52,6 +52,10 @@ func (r *stageRun) admitPins() bool {
 }
 
 func checkPins(repo, sha string, staged ...map[string]string) M {
+	return inspectPins(repo, sha, false, staged...)
+}
+
+func inspectPins(repo, sha string, advisory bool, staged ...map[string]string) M {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), pinsWait)
 	defer cancel()
@@ -92,6 +96,7 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 	}
 	var pins []pin
 	local := localCargo{map[string]map[string]any{}, map[string]string{}}
+	external := map[string]string{}
 	ageRules := map[string]string{}
 	for file := range blobs {
 		if !include(file) {
@@ -104,6 +109,9 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 				return unknown("interrupted", "dependency discovery was interrupted")
 			}
 			text := read(file)
+			if advisory && (path.Base(file) == "Cargo.lock" || path.Base(file) == "pnpm-lock.yaml") {
+				external[file] = text
+			}
 			if path.Base(file) == "Cargo.toml" || path.Base(file) == "Cargo.lock" {
 				local.add(file, text)
 			}
@@ -114,6 +122,9 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 				pins = append(pins, lockedPins(file, text)...)
 			}
 		}
+	}
+	if len(external) > 0 {
+		defer externalWarnings(external)
 	}
 	drift := local.drift()
 	var producers []M
