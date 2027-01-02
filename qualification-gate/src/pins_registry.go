@@ -177,20 +177,33 @@ func registryBody(ctx context.Context, address, accept string) ([]byte, string) 
 	req.Header.Set("User-Agent", "gate")
 	client := *http.DefaultClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for attempt := 0; ; attempt++ {
+		raw, why, transient := registryAttempt(&client, req)
+		if !transient || attempt >= 2 || stopping.Load() {
+			return raw, why
+		}
+		select {
+		case <-ctx.Done():
+			return nil, why
+		case <-time.After(time.Duration(150<<attempt) * time.Millisecond):
+		}
+	}
+}
+func registryAttempt(client *http.Client, req *http.Request) ([]byte, string, bool) {
 	answer, err := client.Do(req)
 	if err != nil {
-		return nil, "registry did not answer"
+		return nil, "registry did not answer", req.Context().Err() == nil
 	}
 	defer answer.Body.Close()
 	if answer.StatusCode != http.StatusOK {
-		return nil, "registry did not return a successful response"
+		return nil, "registry did not return a successful response", slices.Contains([]int{408, 429, 500, 502, 503, 504}, answer.StatusCode) && answer.Header.Get("Retry-After") == ""
 	}
 	const limit = 32 << 20
 	raw, err := io.ReadAll(io.LimitReader(answer.Body, limit+1))
 	if err != nil || len(raw) > limit {
-		return nil, "registry response was incomplete or too large"
+		return nil, "registry response was incomplete or too large", err != nil && req.Context().Err() == nil
 	}
-	return raw, ""
+	return raw, "", false
 }
 
 // Compare numeric identifiers without overflowing machine integers.

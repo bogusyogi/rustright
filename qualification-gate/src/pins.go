@@ -46,7 +46,7 @@ func (r *stageRun) admitPins() bool {
 	if r.pins["status"] == "current" {
 		return true
 	}
-	why := "RightKit pins are stale or unverified. Run gate lock --rightkit in the consumer, resolve any reported conflicts & retry."
+	why := "Dependency inputs are stale or unverified. Resolve the reported conflict in a development checkout and commit corrected inputs before qualification."
 	r.preflight = M{"repo": r.repo, "commit": r.sha, "tree": r.tree, "status": "fail", "error": why}
 	return false
 }
@@ -91,6 +91,7 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 		return unknown("scope_failed", "could not establish dependency discovery scope")
 	}
 	var pins []pin
+	local := localCargo{map[string]map[string]any{}, map[string]string{}}
 	ageRules := map[string]string{}
 	for file := range blobs {
 		if !include(file) {
@@ -103,6 +104,9 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 				return unknown("interrupted", "dependency discovery was interrupted")
 			}
 			text := read(file)
+			if path.Base(file) == "Cargo.toml" || path.Base(file) == "Cargo.lock" {
+				local.add(file, text)
+			}
 			if path.Base(file) == "pnpm-workspace.yaml" && strings.Contains(text, "minimumReleaseAgeExclude") {
 				ageRules[path.Join(path.Dir(file), "pnpm-lock.yaml")] = text
 			}
@@ -111,6 +115,7 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 			}
 		}
 	}
+	drift := local.drift()
 	var producers []M
 	if len(pins) > 0 && files["Cargo.toml"] && files["pnpm-workspace.yaml"] && files["package.json"] {
 		owned := producerPins(repo, files, read)
@@ -129,7 +134,7 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 	}
 	// Producer-owned pins have been accounted for. There is nothing to ask
 	// a registry when no consumer pins remain.
-	if len(pins) == 0 {
+	if len(pins) == 0 && len(drift) == 0 {
 		discovery = "no_consumer_pins"
 		counts := M{}
 		doc := M{"status": "current", "counts": counts, "pins": []M{}, "seconds": time.Since(started).Seconds(),
@@ -229,7 +234,11 @@ func checkPins(repo, sha string, staged ...map[string]string) M {
 		}
 	}
 	var ages []M
-	rows, counts, status := []M{}, M{}, "current"
+	rows, counts, status := drift, M{}, "current"
+	if len(drift) > 0 {
+		counts["local-drift"] = len(drift)
+		status = "stale"
+	}
 	for _, one := range pins {
 		says := published{}
 		if known := answers[key(one)]; known != nil {
@@ -291,6 +300,8 @@ func pinLines(doc M) (lines []string) {
 				continue
 			case "retired", "other-source":
 				line += " — " + str(row, "reason")
+			case "local-drift":
+				line += " differs from its local manifest"
 			case "withdrawn":
 				line += " was WITHDRAWN"
 			case "different":
@@ -310,7 +321,7 @@ func pinLines(doc M) (lines []string) {
 		}
 	}
 	if len(lines) > 0 {
-		lines = append([]string{fmt.Sprintf("Blocked: %d of %d RightKit pins need updates", len(lines), len(rows))}, lines...)
+		lines = append([]string{fmt.Sprintf("Blocked: %d of %d dependency pins need updates", len(lines), len(rows))}, lines...)
 	}
 	if len(unasked) > 0 {
 		lines = append(lines, fmt.Sprintf("NOT checked: %d of %d RightKit packages", len(unasked), len(rows)))

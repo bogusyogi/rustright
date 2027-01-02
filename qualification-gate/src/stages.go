@@ -635,6 +635,11 @@ func cmdBuild(a *parsed) int {
 	if err := notBuiltHere(run.repo, run.cfg.Workspaces...); err != nil {
 		return refused(a, err)
 	}
+	if a.flag["release"] || pinCI() {
+		if why := needsCommit(run.repo, run.sha, "a release or CI build"); why != "" {
+			return refused(a, refusal{why})
+		}
+	}
 	if a.one("to", "build") == "package" {
 		if why := needsCommit(run.repo, run.sha, "a package"); why != "" {
 			return refused(a, refusal{why})

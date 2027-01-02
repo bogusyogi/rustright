@@ -14,11 +14,23 @@ import (
 // Pin preparation is an authoring step. Never write a checkout after it
 // enters qualification, or substitute a newer tree for a requested commit.
 func liveBuild(a *parsed) bool {
-	return a.one("to", "build") == "build" && (a.one("commit", "") == "" || pinned) &&
-		os.Getenv("GITHUB_ACTIONS") != "true" && !slices.Contains([]string{"true", "1", "yes"}, strings.ToLower(os.Getenv("CI")))
+	return !a.flag["release"] && a.one("to", "build") == "build" && (a.one("commit", "") == "" || pinned) &&
+		!pinCI()
+}
+
+func pinCI() bool {
+	for _, k := range []string{"GITHUB_ACTIONS", "CI"} {
+		if !slices.Contains([]string{"", "false", "no", "0"}, strings.ToLower(strings.TrimSpace(os.Getenv(k)))) {
+			return true
+		}
+	}
+	return false
 }
 
 func lockRightKit(a *parsed, seconds int) int {
+	if pinCI() && !a.flag["dry-run"] {
+		return refused(a, refusal{"CI requires committed dependencies"})
+	}
 	if a.flag["offline"] || len(a.val["workspace"]) != 0 {
 		return refused(a, refusal{"gate lock --rightkit checks one entire consumer online, including its shared locks"})
 	}
@@ -119,8 +131,16 @@ func (r *stageRun) refreshPins(a *parsed, deadline float64) (*stageRun, error) {
 		case "current":
 			continue
 		case "retired":
-			return nil, fmt.Errorf("%s: %s", str(row, "lock"), str(row, "reason"))
+			return nil, fmt.Errorf("%s: %s: %s", str(row, "lock"), str(row, "name"), str(row, "reason"))
+		case "local-drift":
+			plan.locks[str(row, "lock")] = true
 		case "behind", "withdrawn":
+			if !a.flag["rightkit"] && (row["kind"] == "crate" || row["kind"] == "npm") {
+				old, v := str(row, "locked"), str(row, "latest")
+				if !sameLine(old, v) || verOrder(v, old) <= 0 || strings.Contains(strings.SplitN(v, "+", 2)[0], "-") {
+					return nil, fmt.Errorf("%s: %s %s -> %s needs an explicit compatible dependency decision (%s)", str(row, "lock"), str(row, "name"), old, v, str(row, "status"))
+				}
+			}
 			if str(row, "latest") != "" {
 				file := str(row, "lock")
 				plan.rows[file] = append(plan.rows[file], row)
@@ -341,5 +361,6 @@ func (u *pinPlan) apply(a *parsed) (next *stageRun, err error) {
 		return nil, fmt.Errorf("could not confirm current pins in the updated tree: %s", strings.Join(pinLines(next.pins), "\n"))
 	}
 	next.updated = changed
+	u.recordRefresh(changed)
 	return next, nil
 }

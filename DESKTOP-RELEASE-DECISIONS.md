@@ -93,3 +93,13 @@ offered to the selected handler and work_ms is request work already charged.
 A delegated step can reuse a shared command. Count real process launches from
 command events only. Queue credit ends at acquisition, before reaping.
 The 590 second work budget and workspace caps still apply.
+
+### Development dependency preparation
+
+An implicit local development build prepares dependencies before the compile lane.
+Stage compatible RightKit crate & npm changes and local Cargo lock drift together.
+Recheck the resolved graph before replacement and again on the effective tree.
+Explicit commits, CI, --release and packages must use committed inputs unchanged.
+Keep existing cache keys. Record dependency_file events with path identity &
+before/after hashes and dependency_change events with cause, hashed package identity,
+old version (basis) & new version (step) where available. Never log raw specifiers.
