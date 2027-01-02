@@ -17,7 +17,7 @@ import (
 )
 
 // version is the gate's version. It is in no cache key.
-var version = "0.6.48-dev.4"
+var version = "0.6.48-dev.5"
 
 // commit is the gate's own commit, set by `go build -ldflags "-X main.commit=<sha>"`; otherwise it is read from
 // what Go records of the build. Every build between version bumps shares one version string, so this distinguishes builds.
@@ -598,6 +598,24 @@ func storedReply(args []string, emit func(M)) int {
 		out["status"] = either(code == exitOK, "pass", "not-stored")
 		return out, code
 	}
+	if to != "check" {
+		for _, id := range ids {
+			if w := cfg.workspace(id); w != nil && cfg.privateEntry(w) {
+				testers, err := cfg.devTesters([]string{id})
+				if err != nil {
+					eprint("gate stored: " + err.Error())
+					return exitFailed
+				}
+				for _, tid := range testers {
+					proof, rc := verify(tid)
+					if rc != exitOK || proof["status"] != "pass" || proof["tests_status"] != "pass" || proof["build_status"] != "pass" || proof["class_a"] != "pass" {
+						eprint("gate stored: missing matching Go journey build and vet proof for " + tid)
+						return exitFailed
+					}
+				}
+			}
+		}
+	}
 	if len(ids) < 2 {
 		out, code := verify(a.one("workspace", ""))
 		emit(out)
@@ -769,7 +787,7 @@ func inspectSteps(a *parsed) int {
 		return exitUsage
 	}
 	list := func(in []string) []string { return append([]string{}, in...) }
-	if err := cfg.rustTestPolicy(); err != nil {
+	if err := cfg.admitTestPolicy(a); err != nil {
 		return refused(a, err)
 	}
 	checks, workspaces := []M{}, []M{}

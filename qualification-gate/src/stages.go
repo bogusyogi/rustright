@@ -84,7 +84,7 @@ func openRun(a *parsed) (*stageRun, error) {
 	// Lock repair never qualifies a build. No build verb accepts --rightkit.
 	if !a.flag["rightkit"] {
 		span := history.stage("preflight", "", "", 0)
-		if err := run.cfg.rustTestPolicy(); err != nil {
+		if err := run.cfg.admitTestPolicy(a); err != nil {
 			span.finish(M{"status": "refused"})
 			return nil, err
 		}
@@ -1409,7 +1409,11 @@ func runCI(a *parsed, route string) int {
 		}
 	}
 	defer holdFolder(route, run.repo, run.sha).leave()
-	selected, err := run.selected(a.val["workspace"], route == "remote") // remote takes no --workspace: CI runs every workspace
+	ids, err := run.cfg.withTesters(a.val["workspace"])
+	if err != nil {
+		return refused(a, err)
+	}
+	selected, err := run.selected(ids, route == "remote") // remote takes no --workspace: CI runs every workspace
 	if err != nil {
 		return refused(a, err)
 	}

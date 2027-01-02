@@ -144,6 +144,7 @@ func (w *Workspace) steps(class string) []Step {
 
 type Config struct {
 	policyBlobs  map[string]string
+	qaPlan       string
 	CI           *CI         `json:"ci,omitempty"`
 	Checks       []Check     `json:"checks"`
 	Workspaces   []Workspace `json:"workspaces"`
@@ -923,6 +924,7 @@ func resolveConfig(repo, sha string, budget ...float64) (*Config, string, error)
 		return nil, "", err
 	}
 	cfg.policyBlobs = blobs
+	cfg.qaPlan = text
 	cfg.repo, cfg.sha, cfg.deadline, cfg.committed = repo, sha, now()+stepTimeoutS, files
 	return cfg, "commit: " + label, nil
 }

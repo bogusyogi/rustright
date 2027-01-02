@@ -19,6 +19,12 @@ func (r *stageRun) selectedBuild(a *parsed) ([]*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !a.flag["release"] {
+		ids, err = r.cfg.withTesters(ids)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return r.selected(ids, false)
 }
 
