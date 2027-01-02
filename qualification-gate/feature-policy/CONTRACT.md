@@ -66,3 +66,40 @@ blocked outside Gate.
 4. Full owner inventory is reviewed separately in the private workspace; integrate
    the exact reviewed policy hash. Do not activate rejection against a draft or
    incomplete policy.
+
+## Version convergence and drift telemetry
+
+The same approved policy owns the resolved version, source and checksum for each
+dependency cohort. An external registry publication alone is a freshness warning,
+not approval to upgrade. Record available version and policy version in Membrane
+without changing the lock. An app attempting to resolve an unapproved version is
+version drift: report the package/source, approved and observed versions,
+consumer/workspace, lock path and revision, machine, target/profile, policy
+revision and reason in telemetry before admission. Repair eligible deterministic
+lock/declaration drift back to the approved version through Gate's existing
+repair route; otherwise reject with the exact conflict and required policy
+decision. Explicit SHA/release inputs remain immutable; eligible CI repairs create
+and qualify a new commit.
+
+An approved compatible dependency upgrade is one coordinated policy revision,
+not separate per-app decisions. Resolve the new version against all affected
+owned consumers and approved compatibility cohorts, update the policy and
+affected manifests/locks, warm the new exact compile identities on Mac and
+Dell through Gate, and revalidate before admitting new-policy builds. Maintain
+the previous policy for already-bound immutable revisions and explicit approved
+compatibility exceptions; dormant owner migrations are not activated just to
+change pins. Retain historical cache artifacts according to existing cache
+retention, not as active dependency policy. Record old/new versions, policy
+revision, affected consumer count, updated/pending locks, warmup successes and
+failures, and actual subsequent reuse. Gate must never silently elect a newer
+transitive version because a lock refresh happened to select it; support
+precise target resolution for compatible transitive versions, with an exact
+conflict when the resolver cannot honor the approved target.
+
+Acceptance control: a newly published external version leaves admitted builds
+on their approved version and produces a telemetry warning. A consumer trying
+the unapproved version is deterministically repaired or rejected, never allowed
+to silently split the ecosystem. A deliberate approved upgrade converges all
+eligible consumers and warms both native caches; an incompatible version is
+explicitly scoped, not silently upgraded. A build bound to an old explicit
+revision is not rewritten.
